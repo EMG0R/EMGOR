@@ -1,0 +1,15 @@
+[Unit]
+Description=NEPTR netbridge: PRIME <-> neuralgrid AppleMIDI initiator, ALSA seq client neuralgrid-in
+After=demiurge.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/EMGOR/projects/PMOR/neptr_engine/netbridge/venv/bin/python %h/EMGOR/projects/PMOR/neptr_engine/netbridge/bridge.py %h/demiurge/netbridge.conf
+Restart=on-failure
+RestartSec=5
+Nice=10
+CPUQuota=10%
+
+[Install]
+WantedBy=default.target

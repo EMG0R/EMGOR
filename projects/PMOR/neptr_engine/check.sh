@@ -83,4 +83,17 @@ step "router / coexistence / contract (test_router)" bash -c "$LIM $B/test_route
 # `pmor-engine run` (JACK + ALSA-seq) is NEVER started by this script: it needs the live graph. Linkage is checked only.
 step "pmor-engine links JACK/ALSA/liblo (ldd, not run)" bash -c "ldd $B/pmor-engine | grep -q libjack && ldd $B/pmor-engine | grep -q libasound && ! ldd $B/pmor-engine | grep -q 'not found'"
 
+# ---- REV gate / clock phase lock / state persistence (offline, real pmor_core)
+step "revgate (REV with a silent last beat passes dry; REV with audio is bit-identical to the core)" bash -c "$LIM $B/test_revgate | tee $B/test_revgate.log | tail -1 | grep -q '^0 failed'"
+for i in 0 1 2 3 4 5; do step "clocklock scenario $i (pmor_core clock is process-global: one scenario per process)" bash -c "$LIM $B/test_clocklock $i | tee $B/test_clocklock$i.log | tail -1 | grep -q '^0 failed'"; done
+state_rt() { local d; d=$(mktemp -d /tmp/neptr_state_XXXXXX); $LIM "$B/test_state" write "$d/s.json" "$d/a.f32" >/dev/null && $LIM "$B/test_state" restore "$d/s.json" "$d/b.f32" >/dev/null && $LIM "$B/test_state" control "$d/c.f32" \
+    && cmp -s "$d/a.f32" "$d/b.f32" && ! cmp -s "$d/a.f32" "$d/c.f32" && [ "$("$B/f32stat" "$d/a.f32" | awk '{print ($4>0)}')" = 1 ] && echo "  restored process renders bit-identical to the writer (sha $(sha256sum "$d/a.f32" | cut -c1-12)), audible, and differs from a no-restore control"; local rc=$?; rm -rf "$d"; return $rc; }
+step "state: write, restart (fresh process), restore -> identical next blocks" state_rt
+state_unit() { local d; d=$(mktemp -d /tmp/neptr_state_XXXXXX); $LIM "$B/test_state" unit "$d" | tail -3 | grep -q "^0 failed"; local rc=$?; rm -rf "$d"; return $rc; }
+step "state: format, truncation refusal, debounce (<=1 write/interval), atomic rename" state_unit
+no_tx() { ! grep -n "snd_seq_event_output\|snd_seq_ev_set_source\|snd_seq_ev_set_subs" "$here/src"/*.h "$here/src"/*.cpp; }
+step "engine never transmits MIDI (no seq output calls in src/)" no_tx
+# ---- netbridge (python venv; loopback only: private seq clients nbt_*, responder on 127.0.0.1; never the live pool, never neuralgrid)
+if [ -x "$here/netbridge/venv/bin/python" ]; then step "netbridge loopback test" bash -c "cd $here/netbridge && timeout 120 venv/bin/python test_netbridge.py | tail -3 | grep -q ' 0 failed'"; fi
+
 echo; printf '%s\n' "${results[@]}"; echo; [ $fails -eq 0 ] && echo "ALL PASS" || echo "$fails FAILED"; exit $fails

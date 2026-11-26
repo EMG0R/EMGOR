@@ -24,6 +24,10 @@
 #include "render.h"
 #include "pmor_hostctl.h"
 #include "pmor_slotload.h"
+#include <time.h>
+#include <vector>
+#include <utility>
+#include "clock_lock.h"
 
 namespace neptr {
 
@@ -45,6 +49,33 @@ public:
     bool silenceMetro = true;           // PMOR's record metronome never sounds through the engine. Scenario/golden mode turns it off.
     std::atomic<uint32_t> dropped {0};  // events lost to a full queue
     std::atomic<uint32_t> blocks {0};
+    // REV gate (neuralgrid slot 26 / PMOR FX bank 1 pad 4 = FX id 4). pmor_core's REV replays the capture ring (last beat, up to the last 16th) and the ring only
+    // fills while REV is NOT held, so REV pressed with a silent last beat renders pure silence (same on the PMOR hardware: tests/test_fxmidi, fx_v2.cpp).
+    // With revGate on, such a press is passed dry instead (the HE_FX_ON for id 4 is not forwarded; the release is harmless). A REV with audio in the last beat is
+    // untouched, bit-identical to the core. Default OFF so the golden/scenario paths stay bit-exact; `run` turns it on (conf rev_gate).
+    bool  revGate = false;
+    float revGateThresh = 1e-4f;                          // peak of the engine output counted as "something captured" (-80 dBFS)
+    std::atomic<uint32_t> revGated {0};                   // presses passed dry
+
+    // ---- clock phase lock (clock_lock.h). Off by default (offline/golden paths untouched); `run` turns it on (conf clock_lock).
+    // The MIDI thread calls clockIn() with the wall-time of the seq event; it is converted to the engine sample domain via the (wall, output frame)
+    // pair the audio callback publishes at every process() entry (seqlock), then handed to the audio thread through an SPSC ring drained at the top of each block.
+    bool lockOn = false;
+    ClockLock lock;
+    std::atomic<uint32_t> lockDrops {0};
+    static int64_t wallNs() { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000000ll + t.tv_nsec; }
+    void clockIn(ClockLock::Kind k, uint16_t spp = 0) {                     // MIDI thread only
+        uint32_t s0, s1; int64_t w; uint32_t pos;
+        do { s0 = tm_.seq.load(std::memory_order_acquire); w = tm_.wall; pos = tm_.pos; s1 = tm_.seq.load(std::memory_order_acquire); } while ((s0 & 1u) || s0 != s1);
+        if (!tm_.valid.load(std::memory_order_acquire)) return;               // audio callback has not run yet: no time base
+        pushClock(k, pos + (uint32_t)((wallNs() - w) * 48ll / 1000000ll), spp);   // 48000 frames/s = 48 per ms; (ns * 48) / 1e6
+    }
+    bool pushClock(ClockLock::Kind k, uint32_t stamp, uint16_t spp = 0) {   // single producer
+        size_t w = cw_.load(std::memory_order_relaxed), r = cr_.load(std::memory_order_acquire);
+        if (((w + 1) % CQ) == r) { lockDrops++; return false; }
+        cq_[w] = { (uint8_t)k, stamp, spp }; cw_.store((w + 1) % CQ, std::memory_order_release); return true;
+    }
+    uint32_t renderedSamples() const { return rendered_; }
 
     // same order as hw/boot.cpp and tests/scenario.cpp. notesOnly = generation happens ONLY on PMOR / neuralgrid; the engine plays the notes it is sent.
     void boot(bool notesOnly = true) {
@@ -55,11 +86,17 @@ public:
         g_render_notes_only = notesOnly;
         pmorSchemaInit();
         fill_ = BLOCK; fsrOwned_ = false; fsrTarget_ = fsrCur_ = 0.f;
+        memset(pk_, 0, sizeof pk_); pkN_ = 0; revOn_ = false;
+        lock.resetAll(); rendered_ = 0; cr_ = cw_ = 0;
     }
 
     bool ev(uint8_t t, uint16_t id, float v) override { return queue(t, id, v); }
+    // Param shadow for persistence (producer side only, never the audio thread): last HE_PARAM value per id.
+    std::atomic<uint32_t> paramVer {0};
+    void paramSnapshot(std::vector<std::pair<uint16_t, float>>& out) { lock_(); for (uint32_t i = 0; i < 65536u; i++) if (pset_[i]) out.push_back({(uint16_t)i, pval_[i]}); unlock_(); }
     bool queue(uint8_t t, uint16_t id, float v) {            // any producer thread
         lock_();
+        if (t == pmorhc::HE_PARAM) { pval_[id] = v; pset_[id] = 1; paramVer++; }
         size_t w = pw_.load(std::memory_order_relaxed), r = pr_.load(std::memory_order_acquire);
         bool ok = ((w + 1) % PQ) != r;
         if (ok) { pq_[w] = { t, id, v }; pw_.store((w + 1) % PQ, std::memory_order_release); } else dropped++;
@@ -79,6 +116,11 @@ public:
 
     // Audio callback: any frame count. Renders full 64-frame core blocks into a one-block stash and hands out exactly `nframes`.
     void process(float* l, float* r, size_t nframes) {
+        if (lockOn) {                                          // publish (wall time, first output frame of this callback); core sample c == output frame c
+            const uint32_t pos = rendered_ - (uint32_t)(fill_ < BLOCK ? BLOCK - fill_ : 0);
+            const uint32_t q = tm_.seq.load(std::memory_order_relaxed);
+            tm_.seq.store(q + 1, std::memory_order_release); tm_.wall = wallNs(); tm_.pos = pos; tm_.seq.store(q + 2, std::memory_order_release); tm_.valid.store(true, std::memory_order_release);
+        }
         size_t o = 0;
         while (o < nframes) {
             if (fill_ >= BLOCK) { renderBlock(sl_, sr_, BLOCK); fill_ = 0; }
@@ -90,6 +132,11 @@ public:
 
     // one core block (n <= BLOCK): reseed, slot mailbox, queued events, FSR slew, pmorRenderBlock
     void renderBlock(float* l, float* r, size_t n, const float* line = nullptr) {
+        if (lockOn) {
+            size_t rd = cr_.load(std::memory_order_relaxed); const size_t w = cw_.load(std::memory_order_acquire);
+            while (rd != w) { const CEv& c = cq_[rd]; lock.feed((ClockLock::Kind)c.k, c.stamp, c.spp); rd = (rd + 1) % CQ; }
+            cr_.store(rd, std::memory_order_release);
+        }
         int64_t rs = reseed_.exchange(-1, std::memory_order_acq_rel);
         if (rs >= 0) pmorReseed((uint32_t)rs);
         slots.apply();
@@ -105,7 +152,11 @@ public:
         static const float zero[BLOCK] = {0};
         if (silenceMetro) metro.level = 0.f;
         pmorRenderBlock(line ? line : zero, l, r, n);
-        blocks.fetch_add(1, std::memory_order_relaxed);
+        if (revGate && !revOn_) {                              // peak history of what the ring would hold (it only records while REV is off)
+            float m = 0.f; for (size_t i = 0; i < n; i++) { float a = fabsf(l[i]), b = fabsf(r[i]); if (a > m) m = a; if (b > m) m = b; }
+            pk_[pkN_ % PKN] = m; pkN_++;
+        }
+        blocks.fetch_add(1, std::memory_order_relaxed); rendered_ += (uint32_t)n;
     }
 
 private:
@@ -114,13 +165,37 @@ private:
     void apply_(const Ev& e) {
         switch (e.t) {
             case EX_FSR:    fsrTarget_ = e.v < 0.f ? 0.f : e.v > 1.f ? 1.f : e.v; fsrOwned_ = true; break;
-            case EX_BPM:    clockSetBpm(e.v); break;
+            case EX_BPM:    clockSetBpm(e.v); lock.wireTempo(rendered_); break;
             case EX_START:  clockReanchorNow(); pmorSetTransportRun(true); break;
             case EX_STOP:   break;                              // the engine's grid keeps counting; notes are released by the router
             case EX_RESEED: pmorReseed((uint32_t)e.v & 0x0FFFFFFFu); break;
+            case pmorhc::HE_FX_ON:
+                if (e.id == FX_REV_ID) {
+                    if (revGate && revWindowSilent_()) { revGated++; break; }          // empty buffer: dry pass-through
+                    revOn_ = true;
+                }
+                pmorhc::apply(st_, e); break;
+            case pmorhc::HE_FX_OFF:
+                if (e.id == FX_REV_ID) revOn_ = false;
+                pmorhc::apply(st_, e); break;
             default:        pmorhc::apply(st_, e); break;
         }
     }
+    static constexpr uint32_t FX_REV_ID = 4;               // bank 0 pad 4 ("REV" in fx_v2.cpp)
+    static constexpr uint32_t PKN = 2048;                  // peak history, blocks (2.7 s: covers a beat + a step down to ~45 BPM)
+    float pk_[PKN]; uint32_t pkN_ = 0; bool revOn_ = false;
+    bool revWindowSilent_() const {                        // the reverse loop reads le = step_ms*192 samples before the last 16th boundary
+        uint32_t stepMs = (uint32_t)(clk.step_samples * (1000.f / SR) + 0.5f); if (stepMs < 1u) stepMs = 1u;
+        uint32_t need = (stepMs * 192u + (uint32_t)clk.step_samples) / BLOCK + 2u; if (need > PKN) need = PKN; if (need > pkN_) need = pkN_;
+        for (uint32_t i = 0; i < need; i++) if (pk_[(pkN_ - 1u - i) % PKN] > revGateThresh) return false;
+        return true;
+    }
+    struct CEv { uint8_t k; uint32_t stamp; uint16_t spp; };
+    static constexpr size_t CQ = 512;
+    CEv cq_[CQ]; std::atomic<size_t> cw_ {0}, cr_ {0};
+    struct TimeMap { std::atomic<uint32_t> seq {0}; int64_t wall = 0; uint32_t pos = 0; std::atomic<bool> valid {false}; } tm_;
+    float pval_[65536]; uint8_t pset_[65536] = {0};
+    uint32_t rendered_ = 0;                                // samples rendered so far == the core's own sample index of the NEXT block's first sample
     Ev pq_[PQ];
     std::atomic<size_t> pw_ {0}, pr_ {0};
     std::atomic<int64_t> reseed_ {-1};

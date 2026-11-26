@@ -3,7 +3,11 @@
 // This reader never sends anything: port 0 is readable only so the launcher's `aconnect <client>:0 "Midi Through"` succeeds.
 // Presence (the pool strips senders, so disconnect = "the client left the seq graph"): system Announce is subscribed; on any client/port exit or
 // unsubscribe, and every 2 s, the clients are re-scanned. PMOR = a client whose card has USB vendor cafe (or a name containing "pmor");
-// neuralgrid = a client or port whose name contains "neuralgrid" (rtpmidid's `neuralgrid-in`). present -> absent calls Router::sourceGone(src).
+// neuralgrid = a client or port whose name contains "neuralgrid" (the netbridge's `neuralgrid-in`). present -> absent calls Router::sourceGone(src).
+// PMOR is detected by USB vendor cafe ONLY (never by name: our own client `pmor_engine` and the clock relay `pmor-relay-in` both contain "pmor"; that made pmor=1 with no PMOR plugged in).
+// CLOCK: port 1 `clock` is subscribed DIRECTLY to the `demiurge_clock` client (rescanned every 2 s). F8/FA/FB/FC/F2 are accepted from that client's events ONLY and feed the
+// phase lock (clock_lock.h); realtime arriving through the pool (port 0, sender stripped) is ignored when the lock is on, so no other source's F8 can move the grid.
+// OUTPUT: this client never transmits (opened INPUT-only; there is no seq output call anywhere in src/). The launcher also wires `pmor_engine:0 -> Midi Through`; nothing ever travels that way.
 #pragma once
 #include <alsa/asoundlib.h>
 #include <limits.h>
@@ -20,7 +24,7 @@ namespace neptr {
 
 class PoolIn {
 public:
-    explicit PoolIn(Router& r) : r_(r) {}
+    explicit PoolIn(Router& r, EngineCore* core = nullptr) : r_(r), core_(core) {}
     std::atomic<bool> run {true};
     std::atomic<uint32_t> events {0}, pmorPresent {0}, ngPresent {0};
     bool verbose = false;
@@ -31,6 +35,7 @@ public:
         snd_seq_set_client_name(seq, clientName);
         const int mine = snd_seq_create_simple_port(seq, "in", SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE | SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ,
                                                     SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION);
+        clockPort_ = snd_seq_create_simple_port(seq, "clock", SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE, SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION);
         snd_seq_connect_from(seq, mine, SND_SEQ_CLIENT_SYSTEM, SND_SEQ_PORT_SYSTEM_ANNOUNCE);
         scan_(seq, true);
         time_t lastScan = time(nullptr);
@@ -39,14 +44,16 @@ public:
             if (poll(&pfd, 1, 250) > 0) {
                 snd_seq_event_t* ev = nullptr; bool rescan = false;
                 while (snd_seq_event_input(seq, &ev) >= 0 && ev) {
+                    if (ev->dest.port == clockPort_) { clockEvent_(ev); continue; }
+                    const bool lockOn = core_ && core_->lockOn;
                     switch (ev->type) {
                         case SND_SEQ_EVENT_NOTEON:     events++; r_.in(0x90 | (ev->data.note.channel & 15), ev->data.note.note, ev->data.note.velocity); break;
                         case SND_SEQ_EVENT_NOTEOFF:    events++; r_.in(0x80 | (ev->data.note.channel & 15), ev->data.note.note, 0); break;
                         case SND_SEQ_EVENT_CONTROLLER: events++; r_.in(0xB0 | (ev->data.control.channel & 15), ev->data.control.param, ev->data.control.value); break;
                         case SND_SEQ_EVENT_PGMCHANGE:  events++; r_.in(0xC0 | (ev->data.control.channel & 15), ev->data.control.value, 0); break;
                         case SND_SEQ_EVENT_PITCHBEND:  { events++; int v = ev->data.control.value + 8192; r_.in(0xE0 | (ev->data.control.channel & 15), v & 127, (v >> 7) & 127); } break;
-                        case SND_SEQ_EVENT_START:      r_.realtime(0xFA); break;
-                        case SND_SEQ_EVENT_STOP:       r_.realtime(0xFC); break;
+                        case SND_SEQ_EVENT_START:      if (!lockOn) r_.realtime(0xFA); break;     // lock on: transport comes from the demiurge_clock client only
+                        case SND_SEQ_EVENT_STOP:       if (!lockOn) r_.realtime(0xFC); break;
                         case SND_SEQ_EVENT_CLIENT_EXIT: case SND_SEQ_EVENT_PORT_EXIT: case SND_SEQ_EVENT_PORT_UNSUBSCRIBED: case SND_SEQ_EVENT_CLIENT_START: case SND_SEQ_EVENT_PORT_START: rescan = true; break;
                         default: break;                                   // CLOCK, CONTINUE, SONGPOS, SysEx, everything else: not for the engine
                     }
@@ -59,6 +66,18 @@ public:
     }
 
 private:
+    void clockEvent_(snd_seq_event_t* ev) {
+        if (ev->source.client != clockClient_ || !core_ || !core_->lockOn) return;       // only the demiurge_clock client, only when locking
+        using K = ClockLock::Kind;
+        switch (ev->type) {
+            case SND_SEQ_EVENT_CLOCK:    core_->clockIn(K::TICK); break;
+            case SND_SEQ_EVENT_START:    core_->clockIn(K::START); break;
+            case SND_SEQ_EVENT_CONTINUE: core_->clockIn(K::CONT); break;
+            case SND_SEQ_EVENT_STOP:     core_->clockIn(K::STOP); r_.realtime(0xFC); break;      // + release held notes (router)
+            case SND_SEQ_EVENT_SONGPOS:  core_->clockIn(K::SPP, (uint16_t)(ev->data.control.value & 0x3FFF)); break;
+            default: break;
+        }
+    }
     static std::string lower_(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
     static bool cardIsPmor_(int card) {
         char p[128]; snprintf(p, sizeof p, "/sys/class/sound/card%d/device", card); char rp[PATH_MAX]; if (!realpath(p, rp)) return false;
@@ -73,8 +92,15 @@ private:
         while (snd_seq_query_next_client(seq, ci) >= 0) {
             const int c = snd_seq_client_info_get_client(ci); if (c == SND_SEQ_CLIENT_SYSTEM) continue;
             const std::string n = lower_(snd_seq_client_info_get_name(ci)); const int card = snd_seq_client_info_get_card(ci);
-            if (n.find("pmor") != std::string::npos || (card >= 0 && cardIsPmor_(card))) pm = true;
+            if (card >= 0 && cardIsPmor_(card)) pm = true;                       // USB vendor cafe only
             if (n.find("neuralgrid") != std::string::npos) ng = true;
+            if (n == "demiurge_clock" && c != snd_seq_client_id(seq)) {              // direct subscription: demiurge_clock:* -> our port `clock`
+                clockClient_ = c; snd_seq_port_info_set_client(pi, c); snd_seq_port_info_set_port(pi, -1);
+                while (snd_seq_query_next_port(seq, pi) >= 0)
+                    if ((snd_seq_port_info_get_capability(pi) & (SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ)) == (SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ))
+                        snd_seq_connect_from(seq, clockPort_, c, snd_seq_port_info_get_port(pi));      // -EBUSY when already connected: fine
+                snd_seq_port_info_set_port(pi, -1);
+            }
             snd_seq_port_info_set_client(pi, c); snd_seq_port_info_set_port(pi, -1);
             while (snd_seq_query_next_port(seq, pi) >= 0) { const std::string pn = lower_(snd_seq_port_info_get_name(pi)); if (pn.find("neuralgrid") != std::string::npos) ng = true; }
         }
@@ -87,6 +113,9 @@ private:
         pmorPresent = pm; ngPresent = ng;
     }
     Router& r_;
+    EngineCore* core_ = nullptr;
+    int clockPort_ = -1;
+    int clockClient_ = -1;
 };
 
 }  // namespace neptr

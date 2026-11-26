@@ -13,6 +13,8 @@
 #include <string.h>
 #include <math.h>
 #include <string>
+#include <mutex>
+#include <atomic>
 #include "engine_core.h"
 
 namespace neptr {
@@ -55,6 +57,16 @@ public:
         for (int i = 0; i < 64; i++) map_[i] = m[i]; for (int k = 0; k < 4; k++) { mlo_[k] = lo[k]; mhi_[k] = hi[k]; }
         return true;
     }
+    // ---- persisted neuralgrid state (state_store.h). The shadow follows what neuralgrid COMMANDED (ch15 slot latches, CC112-115 macros, CC64); sourceGone() does not touch it,
+    // so a neuralgrid that was away at shutdown is still remembered. Written by the MIDI thread, read by the state-writer thread under mu_.
+    struct Persist { bool held[64]; int16_t mv[4]; bool mset[4]; int base; Persist() { memset(held, 0, sizeof held); for (int k = 0; k < 4; k++) { mv[k] = 64; mset[k] = false; } base = -1; } };
+    std::atomic<uint32_t> persistVer {0};
+    Persist persist() { std::lock_guard<std::mutex> g(mu_); return sh_; }
+    void restore(const Persist& p) {              // replays through the normal input path, so FX/macro/FSR events are exactly what live traffic would emit
+        for (int s = 0; s < 64; s++) if (p.held[s]) in(0xBE, s, 127);
+        for (int k = 0; k < 4; k++) if (p.mset[k]) in(0xBE, 112 + k, p.mv[k]);
+        if (p.base >= 0) in(0xBE, 64, p.base);
+    }
     int fxForSlot(int s) const { return (s >= 0 && s < 64) ? map_[s] : -1; }
 
     // ---- input: one channel message. PC passes d2 = 0.
@@ -89,6 +101,7 @@ public:
 
 private:
     EvSink& out_;
+    std::mutex mu_; Persist sh_;
     uint8_t  held_[16][128];      // per channel: 0 = not held, else the actual note sounded + 1 (octave shifts remembered)
     uint8_t  cnt_[128];           // how many channels hold the actual note
     bool     padHeld_[64];        // neuralgrid ch15 FX slots held
@@ -152,6 +165,9 @@ private:
     }
 
     void ctl15(int cc, int v) {
+        { std::lock_guard<std::mutex> g(mu_);
+          if (cc < 64) sh_.held[cc] = v >= 64; else if (cc == 64) sh_.base = v; else if (cc >= 112 && cc <= 115) { sh_.mv[cc - 112] = (int16_t)v; sh_.mset[cc - 112] = true; }
+          if (cc < 64 || cc == 64 || (cc >= 112 && cc <= 115)) persistVer++; }
         if (cc < 64) { if (padHeld_[cc] != (v >= 64)) { padHeld_[cc] = v >= 64; fxSync(); } return; }
         if (cc == 64) { base_ = v / 127.f; haveBase_ = true; fsrSync(); return; }
         if (cc >= 112 && cc <= 115) { macro(cc - 112, v); return; }

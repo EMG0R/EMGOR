@@ -7,3 +7,8 @@ Build: `cmake -S neptr_engine -B neptr_engine/build -DCMAKE_BUILD_TYPE=Release &
 Result (twink, 2026-11-26): check.sh ALL PASS: pmor-engine scn == pmor_render, 217 + 80 scenarios sha256 bit-exact; pmor_render vs the x86-captured manifest within 1e-5 except 2 known aarch64 libm cases (drumv_snare_rev, seq_generative); test_hostclient, notepad, cache, slotload, compat, recycle, savepreset, boottempo, slotsync; takes (text == SMF twin == direct reference); test_cdc 38/38 against the pty sim; test_router.
 Not verified: anything against the live graph / real PMOR / real neuralgrid; `pmor-engine run` has never been started (JACK/ALSA paths compile and link only).
 vendor/ is the old stale snapshot of max/ (macbert/max 1e7f75f): no longer used (CMake uses ../max and ../tests).
+
+## 2026-11-26 follow-up (second build)
+Next binary `bin/pmor-engine.next` (sha256 8cc48e02f3f42cd8..., built on twink, check.sh ALL PASS incl. goldens bit-exact; the live `/opt/demiurge/bin/pmor-engine` is untouched). Adds: REV gate (`rev_gate`), grid phase lock to demiurge_clock (`clock_lock`, `clock_lead_ms`; src/clock_lock.h), state persistence (`state`; src/state_store.h), PMOR presence by USB vendor cafe only, default `run` with no args, stage wrapper copy in stage/pmor_engine.sh.
+Network MIDI bridge: netbridge/ (AppleMIDI initiator + ALSA seq client neuralgrid-in, POOL_SHARING.md, user unit installed disabled, 28/28 loopback checks). Tests added to check.sh: revgate, clocklock x6, state x2, no-transmit grep; netbridge test runs from netbridge/venv on PRIME.
+Not verified live: the wall-clock stamp path of the phase lock, the bridge against the real neuralgrid (no handshake was sent), `run` of the next binary.

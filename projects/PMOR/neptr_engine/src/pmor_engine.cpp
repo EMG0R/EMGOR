@@ -7,7 +7,7 @@
 //        CDC host against PMOR (or the pty simulator): HELLO STUDIO, sync, pushes -> core. Renders (and discards) blocks on a wall clock so control applies; NO audio device.
 //        stdin: "tempo <bpm>", "join <spp16>", "param <id> <v>", "quit"; stdout: events and a final STATUS line.
 //   pmor-engine find [--root R]     list PMOR CDC ports (sysfs only, opens nothing)
-//   pmor-engine run [--conf FILE]   THE DEMIURGE STAGE: JACK client `pmor_engine` (out_0/out_1) + ALSA-seq client `pmor_engine` reading the shared MIDI pool
+//   pmor-engine [run] [--conf FILE]   (no arguments = run)   THE DEMIURGE STAGE: JACK client `pmor_engine` (out_0/out_1) + ALSA-seq client `pmor_engine` reading the shared MIDI pool
 //        (PMOR ch1-6 + neuralgrid ch9/11/15 merged by channel, see ng_router.h), optional PMOR CDC host and OSC. Never started by tests.
 // Only `run` opens JACK/ALSA; every other command is offline (no audio device, no MIDI device).
 #include <stdio.h>
@@ -90,7 +90,7 @@ static int cmdCdc(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2) { fprintf(stderr, "usage: pmor-engine render|scn|cdc|find|run ... (see pmor_engine.cpp header)\n"); return 2; }
+    if (argc < 2) { static char* a[] = { argv[0], (char*)"run", nullptr }; return cmdRun(2, a); }   // the Demiurge launcher execs the stage file with NO arguments: default = run
     if (!strcmp(argv[1], "render")) return cmdRender(argc, argv);
     if (!strcmp(argv[1], "scn"))    return cmdScn(argc, argv);
     if (!strcmp(argv[1], "cdc"))    return cmdCdc(argc, argv);
