@@ -103,6 +103,7 @@ class Bridge:
         self.share = on(cfg["share_pool"])
         self.exclude = {x.strip().lower() for x in cfg["share_exclude"].split(",") if x.strip()}
         self.exclude.add(cfg["client_name"].lower()); self.exclude.add(cfg["pool_client"].lower())
+        self.note_off = {}
         self.stats = {"in_pass": 0, "in_drop": 0, "clock_out": 0, "share_out": 0, "clock_rej": 0, "share_rej": 0}
         self.client = None; self.out_port = None; self.share_port = None
         self.shared_src: Set[Tuple[int, int]] = set()
@@ -174,8 +175,17 @@ class Bridge:
     # -- events
     def on_net_midi(self, m: bytes) -> None:
         if not inbound_ok(m): self.stats["in_drop"] += 1; return
+        # Redundant note-off guard: neuralgrid was seen sending ~4000 pkt/s of repeated identical note-offs (2026-11-26), which overran every pool reader
+        # (arcade supervisor, csound). A note-off whose previous event on that (ch, note) was already a note-off changes nothing downstream: drop it.
+        # Unknown state (first event after start) passes, so a note held across a bridge restart still gets its off.
+        kind = m[0] & 0xF0
+        if kind in (0x80, 0x90):
+            key = (m[0] & 15, m[1]); off = kind == 0x80 or m[2] == 0
+            if off and self.note_off.get(key): self.stats["dup_off"] = self.stats.get("dup_off", 0) + 1; return
+            self.note_off[key] = off
         self.stats["in_pass"] += 1
-        self.client.event_output(bytes_to_ev(m), port=self.out_port); self.client.drain_output()   # event_output_direct alone does not flush in alsa-midi 1.0.4
+        try: self.client.event_output(bytes_to_ev(m), port=self.out_port); self.client.drain_output()   # event_output_direct alone does not flush in alsa-midi 1.0.4
+        except am.ALSAError as e: self.stats["out_err"] = self.stats.get("out_err", 0) + 1; self.log(f"netbridge: output: {e} (a subscriber left mid-drain; event dropped)")
 
     def on_seq_event(self, ev) -> None:
         dst_port = getattr(ev, "dest", None).port_id if getattr(ev, "dest", None) is not None else -1
