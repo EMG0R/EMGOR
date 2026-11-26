@@ -1,0 +1,20 @@
+# pmor-engine as a standalone user service. DISABLED and NOT STARTED by default (EMGOR's go + an audio restart are required).
+# The recommended path is the Demiurge chain stage (ACTIVATE.md): the launcher then wires JACK + the MIDI pool itself.
+# Use this unit ONLY instead of the chain stage, never both (two JACK clients named pmor_engine).
+# Install: cp to ~/.config/systemd/user/ ; systemctl --user daemon-reload ; (do not enable until the go)
+[Unit]
+Description=pmor-engine (PMOR synth/drums/sampler/FX on NEPTR)
+After=pipewire.service
+ConditionPathExists=/opt/demiurge/bin/pmor-engine
+
+[Service]
+Type=simple
+Environment=LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/pipewire-0.3/jack
+Environment=PIPEWIRE_PROPS=node.autoconnect=false
+ExecStart=/opt/demiurge/bin/pmor-engine run
+Restart=on-failure
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=default.target

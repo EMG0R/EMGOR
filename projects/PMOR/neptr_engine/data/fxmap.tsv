@@ -1,0 +1,72 @@
+# neuralgrid ch15 CC slot -> PMOR effect id (bank*16+pad). Source: neuralgrid septagraph/pi/pmor_fx_map.py (2026-11-26). '-' = unmapped.
+# Format: "slot <cc 0-63> <effect id|->"  and  "macro <cc 112-115> <low effect> <high effect>"
+# The centre 4x4 (slots 18-21, 26-29, 34-37, 42-45) is PMOR FX bank 1 exactly (ids 0-15).
+slot 0 32
+slot 1 33
+slot 2 17
+slot 3 16
+slot 4 34
+slot 5 35
+slot 6 39
+slot 7 41
+slot 8 42
+slot 9 80
+slot 10 81
+slot 11 82
+slot 12 83
+slot 13 84
+slot 14 85
+slot 15 95
+slot 16 72
+slot 17 73
+slot 18 0
+slot 19 1
+slot 20 2
+slot 21 3
+slot 22 48
+slot 23 49
+slot 24 37
+slot 25 23
+slot 26 4
+slot 27 5
+slot 28 6
+slot 29 7
+slot 30 56
+slot 31 88
+slot 32 24
+slot 33 25
+slot 34 8
+slot 35 9
+slot 36 10
+slot 37 11
+slot 38 90
+slot 39 91
+slot 40 26
+slot 41 27
+slot 42 12
+slot 43 13
+slot 44 14
+slot 45 15
+slot 46 40
+slot 47 19
+slot 48 64
+slot 49 65
+slot 50 66
+slot 51 96
+slot 52 97
+slot 53 98
+slot 54 99
+slot 55 112
+slot 56 113
+slot 57 114
+slot 58 115
+slot 59 116
+slot 60 122
+slot 61 77
+slot 62 75
+slot 63 50
+# macros: CC value below 64 engages <low>, above 64 engages <high>; depth = distance from 64 = FSR amount (crossfade). 64 = neutral.
+macro 112 0 2      # stutter: ST4 (slower) .. ST16 (faster)
+macro 113 8 5      # slow-down (HALF) .. CHOR
+macro 114 7 14     # CRUSH .. DIST
+macro 115 8 9      # HALF .. DBL

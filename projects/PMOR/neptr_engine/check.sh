@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# neptr_engine/check.sh -- gate for phases 0-2 (no audio, no graph, no real PMOR, no serial device other than a pty).
+#   ./check.sh            build (niced, cores 0,1, -j2) + everything
+#   ./check.sh --nobuild  tests only
+# Writes only under neptr_engine/build/.
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/.." && pwd)"; B="$here/build"
+LIM="nice -n19 ionice -c3 taskset -c 0,1"
+fails=0; results=()
+step() { local name="$1"; shift; echo "=== $name"; if "$@"; then results+=("PASS  $name"); else results+=("FAIL  $name"); fails=$((fails+1)); fi; }
+
+if [ "${1:-}" != "--nobuild" ]; then
+  cmake -S "$here" -B "$B" -DCMAKE_BUILD_TYPE=Release ${NEPTR_RT_DEPS:+-DNEPTR_RT_DEPS=$NEPTR_RT_DEPS} >"$B.cfg.log" 2>&1 || { tail -20 "$B.cfg.log"; exit 1; }
+  step "build pmor_core + pmor-engine + tests (unmodified pmor_core)" $LIM cmake --build "$B" -j2
+fi
+
+# ---- phase 0: the repo's own host build + goldens, natively on aarch64 (build_repo/, ignored by git)
+RB="$here/build_repo"; export F32STAT="$RB/f32stat"
+if [ "${1:-}" != "--nobuild" ]; then
+  cmake -S "$repo" -B "$RB" -DCMAKE_BUILD_TYPE=Release >"$RB.cfg.log" 2>&1
+  step "p0 build repo host targets" $LIM cmake --build "$RB" -j2 --target pmor_render f32stat test_hostclient test_schema test_engines
+fi
+step "p0 test_schema"      "$RB/test_schema" >/dev/null
+# The goldens in tests/golden were captured on x86-64 glibc; on aarch64 libm's last ulp differs, so sha256 cannot match there (golden_lib.sh: tolerance path for "other platforms").
+# Gate 1 = pmor_render (the repo's own host build, natively on this aarch64) vs the manifest with peak/RMS tolerance 1e-5 (uname shimmed to a non-Linux value).
+# Gate 2 (below) = pmor-engine scn vs pmor_render on THIS machine: sha256 bit-exact. Strict-sha agreement with the x86 manifest is printed for information only.
+tolgate() { local r; r=$( ( uname() { echo aarch64; }; export -f uname; $LIM "$repo/tests/$1" "$RB/pmor_render" "$RB/$2" ) 2>&1 | tail -1 ); echo "$r"; echo "$r" | grep -q PASS; }
+strict_info() { local n=0 ok=0 c; while read -r h c rest; do n=$((n+1)); [ "$(sha256sum "$RB/$2/$c" 2>/dev/null | cut -d' ' -f1)" = "$h" ] && ok=$((ok+1)); done < "$1"; echo "  (info) strict sha vs x86 manifest: $ok/$n"; }
+step "p0 repo goldens: pmor_render == tests/golden/MANIFEST.txt (217, peak/RMS 1e-5, aarch64 libm)" tolgate test_golden.sh golden_out
+step "p0 repo goldens: drum engines (80, peak/RMS 1e-5)" tolgate test_golden_engines.sh golden_eng_out
+phase0_hostclient() { "$RB/test_hostclient" 2>&1 | tail -1 | grep -q " 0 failed"; }
+step "p0 repo test_hostclient (twink/pmor-studio's own, max/pmor_host.h of that branch)" phase0_hostclient
+for t in test_notepad test_cache test_slotload test_compat test_recycle test_savepreset test_boottempo test_slotsync; do
+  step "p0 vendored $t" bash -c "$LIM $B/$t 2>&1 | tail -1 | grep -q ' 0 failed'"
+done
+golden() { # golden <cases dir> <pmor_render output dir> : engine block path vs pmor_render on this machine, sha256 bit-exact
+  local cases="$1" ref="$2" out="$B/golden_scn"; mkdir -p "$out"; local n=0 bad=0
+  for f in "$cases"/*.scn; do c=$(basename "$f" .scn); $LIM "$B/pmor-engine" scn "$f" --raw "$out/$c.f32" || { echo "render fail $c"; bad=$((bad+1)); continue; }
+    want=$(sha256sum "$ref/$c.f32" 2>/dev/null | cut -d' ' -f1); got=$(sha256sum "$out/$c.f32" | cut -d' ' -f1); n=$((n+1))
+    [ "$want" = "$got" ] || { echo "MISMATCH $c"; bad=$((bad+1)); }; done
+  echo "engine scn path: $n renders, $bad mismatches vs pmor_render"; [ $bad -eq 0 ] && [ $n -eq "$(ls "$cases"/*.scn | wc -l)" ]; }
+step "p0/p1 golden: pmor-engine scn == pmor_render, 217 scenarios (sha256 bit-exact)" golden "$repo/tests/cases" "$RB/golden_out"
+step "p0/p1 golden: pmor-engine scn == pmor_render, 80 drum-engine scenarios (sha256 bit-exact)" golden "$repo/tests/cases_engines" "$RB/golden_eng_out"
+strict_info "$repo/tests/golden/MANIFEST.txt" golden_out; strict_info "$repo/tests/golden/MANIFEST_engines.txt" golden_eng_out
+
+# ---- phase 1: MIDI take -> WAV
+takes="$B/takes"; mkdir -p "$takes"
+step "p1 generate takes (text + SMF twins)" "$B/test_engine_render" gen "$takes"
+take_cmp() {
+  local bad=0
+  for t in "$takes"/*.txt; do n=$(basename "$t" .txt)
+    $LIM "$B/test_engine_render" ref "$t" "$takes/$n.ref.f32" || bad=$((bad+1))
+    $LIM "$B/pmor-engine" render --take "$t" --out "$takes/$n.wav" --raw "$takes/$n.eng.f32" >/dev/null || bad=$((bad+1))
+    $LIM "$B/pmor-engine" render --take "$takes/$n.mid" --seconds "$(awk '$1=="seconds"{print $2}' "$t")" --raw "$takes/$n.smf.f32" >/dev/null || bad=$((bad+1))
+    cmp -s "$takes/$n.ref.f32" "$takes/$n.eng.f32" && cmp -s "$takes/$n.ref.f32" "$takes/$n.smf.f32" && cmp -s <(tail -c +45 "$takes/$n.wav") "$takes/$n.eng.f32" \
+      && echo "  $n: engine == direct-core reference == SMF twin == WAV payload ($(stat -c%s "$takes/$n.eng.f32") bytes, sha $(sha256sum "$takes/$n.eng.f32" | cut -c1-12))" \
+      || { echo "  $n: MISMATCH"; bad=$((bad+1)); }
+    $B/f32stat "$takes/$n.eng.f32" | awk -v n="$n" -v nz="$([ "$n" = sampler ] && echo 0 || echo 1)" '{ if (($4 == 0 && nz == 1) || $5 != 0) { print "  " n ": silent or non-finite: " $0; exit 1 } }' || bad=$((bad+1))
+  done; [ $bad -eq 0 ]; }
+step "p1 pmor-engine render == direct-core reference for every take (bit-exact, audible, finite)" take_cmp
+wavhdr() { [ "$(head -c 4 "$takes/mixed.wav")" = RIFF ] && [ "$(sox --i -c "$takes/mixed.wav" 2>/dev/null || echo 2)" = 2 ] && [ "$(sox --i -r "$takes/mixed.wav" 2>/dev/null || echo 48000)" = 48000 ]; }
+step "p1 WAV header (RIFF, 2 ch, 48 kHz)" wavhdr
+seed_differs() { ! cmp -s "$takes/seed.eng.f32" <("$B/pmor-engine" render --take <(grep -v ' 0xB3 11[0-3] ' "$takes/seed.txt") --raw /dev/stdout 2>/dev/null); }
+step "p1 seed CCs change the render (CC110-113 are live)" seed_differs
+
+# ---- phase 2: CDC against the simulated PMOR on a pty
+step "p2 test_cdc (finder, flock, DTR, HELLO/sync, PING<=2s, TEMPO/JOIN, silence, STANDALONE, replug, BYE)" $LIM timeout 150 "$B/test_cdc" "$B/pmor_sim_pty"
+cdc_smoke() { # the real binary, `cdc` mode, against the sim through a fake root
+  local d; d=$(mktemp -d /tmp/neptr_smoke_XXXXXX); mkdir -p "$d/sys/devices/u/1-1/1-1:1.0" "$d/sys/class/tty/ttyACM0" "$d/dev"; echo cafe > "$d/sys/devices/u/1-1/idVendor"
+  ln -s "$d/sys/devices/u/1-1/1-1:1.0" "$d/sys/class/tty/ttyACM0/device"
+  coproc SIM { "$B/pmor_sim_pty"; }; read -r _ pts <&"${SIM[0]}"; ln -s "$pts" "$d/dev/ttyACM0"
+  out=$($LIM "$B/pmor-engine" cdc --port auto --root "$d" --cache "$d/cache" --seconds 4 --tempo 118 2>&1)
+  echo "quit" >&"${SIM[1]}"; wait "$SIM_PID" 2>/dev/null; rm -rf "$d"
+  echo "$out" | grep -q "^SYNCED" && echo "$out" | grep -q "FINAL state=ready" && echo "$out" | tail -2; }
+step "p2 pmor-engine cdc smoke (sim, 4 s)" cdc_smoke
+
+# ---- router: neuralgrid contract v2, PMOR + neuralgrid on one merged pool stream, disconnects, real core, callback-size independence, threads
+step "router / coexistence / contract (test_router)" bash -c "$LIM $B/test_router | tee $B/test_router.log | tail -1 | grep -q ' 0 failed'"
+# `pmor-engine run` (JACK + ALSA-seq) is NEVER started by this script: it needs the live graph. Linkage is checked only.
+step "pmor-engine links JACK/ALSA/liblo (ldd, not run)" bash -c "ldd $B/pmor-engine | grep -q libjack && ldd $B/pmor-engine | grep -q libasound && ! ldd $B/pmor-engine | grep -q 'not found'"
+
+echo; printf '%s\n' "${results[@]}"; echo; [ $fails -eq 0 ] && echo "ALL PASS" || echo "$fails FAILED"; exit $fails

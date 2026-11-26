@@ -1,0 +1,119 @@
+// run_rt.h -- `pmor-engine run`: the real-time shell. A Demiurge chain stage.
+//   JACK process callback -> EngineCore::process (any nframes; the core renders its native 64-frame blocks inside). No alloc/lock/IO in the callback.
+//   Deadline accounting: each callback's wall time vs its budget (nframes / rate); overruns + worst ratio are atomics, printed by the control loop every 10 s.
+//   ALSA-seq thread -> PoolIn -> Router -> EngineCore queue (lock-free consumer side).
+//   Optional CDC host thread (conf cdc = auto|PATH): HELLO STUDIO, params pushed by PMOR -> queue (never echoed), samples -> slot mailbox.
+//   Optional OSC (conf osc_port): /pmor/param, /pmor/tempo, /pmor/join, /pmor/drum.
+// Config file (key = value, '#' comments), default ~/demiurge/pmor_engine.conf, every key optional:
+//   fxmap = PATH (default ~/demiurge/pmor_fxmap.tsv, else built-in bank 1)   cache = DIR (~/demiurge/pmor_cache)   cdc = off|auto|PATH (off)
+//   osc_port = N (off)   octprob = 0..1 (0)   follow_clock = on|off (on)   cpu = N (no pinning)   rt = N (SCHED_FIFO priority of the MIDI thread, off)
+// The stage's seq client name must equal the stage file's basename (the launcher wires Midi Through <-> `<basename>:0`): the file is pmor_engine.
+#pragma once
+#include <jack/jack.h>
+#include <lo/lo.h>
+#include <sched.h>
+#include <signal.h>
+#include <time.h>
+#include <map>
+#include <string>
+#include <thread>
+#include "engine_core.h"
+#include "ng_router.h"
+#include "pool_in.h"
+#include "cdc_host.h"
+#include "slotwire.h"
+
+namespace neptr {
+
+static EngineCore* g_rt = nullptr;
+static jack_port_t *g_oL = nullptr, *g_oR = nullptr;
+static std::atomic<uint32_t> g_cb {0}, g_overrun {0}, g_worst_ppm {0}, g_xrun {0};
+static std::atomic<bool> g_stop {false};
+
+static int rtProcess(jack_nframes_t n, void* rate) {
+    struct timespec a, b; clock_gettime(CLOCK_MONOTONIC_RAW, &a);
+    float* l = (float*)jack_port_get_buffer(g_oL, n); float* r = (float*)jack_port_get_buffer(g_oR, n);
+    g_rt->process(l, r, n);
+    clock_gettime(CLOCK_MONOTONIC_RAW, &b);
+    const double us = (b.tv_sec - a.tv_sec) * 1e6 + (b.tv_nsec - a.tv_nsec) * 1e-3, budget = n * 1e6 / (double)(uintptr_t)rate;
+    const uint32_t ppm = (uint32_t)(us / budget * 1e6);
+    if (ppm > g_worst_ppm.load(std::memory_order_relaxed)) g_worst_ppm.store(ppm, std::memory_order_relaxed);
+    if (us > budget) g_overrun.fetch_add(1, std::memory_order_relaxed);
+    g_cb.fetch_add(1, std::memory_order_relaxed);
+    return 0;
+}
+
+static std::map<std::string, std::string> readConf(const std::string& path) {
+    std::map<std::string, std::string> m; FILE* f = fopen(path.c_str(), "r"); if (!f) return m;
+    char l[512]; while (fgets(l, sizeof l, f)) {
+        char* h = strchr(l, '#'); if (h) *h = 0; char* e = strchr(l, '='); if (!e) continue; *e = 0;
+        auto trim = [](std::string s) { size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n"); return a == std::string::npos ? std::string() : s.substr(a, b - a + 1); };
+        m[trim(l)] = trim(e + 1);
+    }
+    fclose(f); return m;
+}
+
+static int cmdRun(int argc, char** argv) {
+    const char* home = getenv("HOME") ? getenv("HOME") : "."; const std::string H = home;
+    std::string confPath = H + "/demiurge/pmor_engine.conf";
+    for (int i = 2; i < argc - 1; i++) if (!strcmp(argv[i], "--conf")) confPath = argv[i + 1];
+    auto cf = readConf(confPath);
+    auto get = [&](const char* k, const std::string& d) { auto it = cf.find(k); return it == cf.end() || it->second.empty() ? d : it->second; };
+    static EngineCore core; core.boot(true); g_rt = &core;
+    static Router router(core);
+    router.followClock = get("follow_clock", "on") != "off"; router.octProb = (float)atof(get("octprob", "0").c_str());
+    const std::string fxmap = get("fxmap", H + "/demiurge/pmor_fxmap.tsv"); std::string err;
+    if (FILE* t = fopen(fxmap.c_str(), "r")) { fclose(t); if (!router.loadMap(fxmap.c_str(), &err)) fprintf(stderr, "pmor-engine: fxmap %s: %s (built-in bank-1 table kept)\n", fxmap.c_str(), err.c_str()); else fprintf(stderr, "pmor-engine: fxmap %s loaded\n", fxmap.c_str()); }
+    else fprintf(stderr, "pmor-engine: no fxmap at %s: bank 1 only\n", fxmap.c_str());
+
+    jack_status_t st; jack_client_t* jc = jack_client_open("pmor_engine", JackNoStartServer, &st);
+    if (!jc) { fprintf(stderr, "pmor-engine: no JACK server\n"); return 1; }
+    const uint32_t rate = jack_get_sample_rate(jc);
+    if (rate != 48000) fprintf(stderr, "pmor-engine: WARNING JACK rate %u != 48000: the core is natively 48 kHz (no resampler); pitch/time will be wrong\n", rate);
+    g_oL = jack_port_register(jc, "out_0", JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput, 0);
+    g_oR = jack_port_register(jc, "out_1", JACK_DEFAULT_AUDIO_TYPE, JackPortIsOutput, 0);
+    jack_set_process_callback(jc, rtProcess, (void*)(uintptr_t)rate);
+    jack_set_xrun_callback(jc, [](void*) { g_xrun++; return 0; }, nullptr);
+
+    // MIDI thread (pool reader). Optional pin + FIFO so a stuck core never delays note-ons; the audio thread is PipeWire's.
+    static PoolIn pool(router);
+    std::thread mt([&]() {
+        const int cpu = atoi(get("cpu", "-1").c_str()); if (cpu >= 0) { cpu_set_t s; CPU_ZERO(&s); CPU_SET(cpu, &s); sched_setaffinity(0, sizeof s, &s); }
+        const int rtp = atoi(get("rt", "0").c_str()); if (rtp > 0) { struct sched_param sp; sp.sched_priority = rtp; if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0) fprintf(stderr, "pmor-engine: SCHED_FIFO %d refused\n", rtp); }
+        pool.loop("pmor_engine");
+    });
+
+    static CdcHost host; static SlotWire* wire = nullptr; const std::string cdc = get("cdc", "off");
+    if (cdc != "off") {
+        host.port = cdc; wire = new SlotWire(host.client(), core, get("cache", H + "/demiurge/pmor_cache"));
+        host.client().onInfo = [](const std::string& s) { fprintf(stderr, "pmor-engine: CDC %s\n", s.c_str()); };
+        host.log = [](const std::string& s) { fprintf(stderr, "pmor-engine: cdc %s\n", s.c_str()); };
+        host.start();
+    }
+    lo_server_thread osc = nullptr;
+    if (get("osc_port", "") != "") {
+        osc = lo_server_thread_new(get("osc_port", "").c_str(), [](int, const char* m, const char* t) { fprintf(stderr, "osc error %s %s\n", m ? m : "", t ? t : ""); });
+        lo_server_thread_add_method(osc, "/pmor/param", "if", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { host.setParam((uint16_t)a[0]->i, a[1]->f); core.queue(pmorhc::HE_PARAM, (uint16_t)a[0]->i, a[1]->f); return 0; }, nullptr);
+        lo_server_thread_add_method(osc, "/pmor/tempo", "f", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { host.setTempo(a[0]->f); core.queue(EX_BPM, 0, a[0]->f); return 0; }, nullptr);
+        lo_server_thread_add_method(osc, "/pmor/join", "i", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { host.join(a[0]->i); return 0; }, nullptr);
+        lo_server_thread_add_method(osc, "/pmor/drum", "if", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { core.queue(pmorhc::HE_DRUM, (uint16_t)(a[0]->i & 15), a[1]->f); return 0; }, nullptr);
+        lo_server_thread_start(osc);
+    }
+    jack_activate(jc);                    // NO jack_connect anywhere: wiring belongs to the Demiurge launcher
+    signal(SIGINT, [](int) { g_stop = true; }); signal(SIGTERM, [](int) { g_stop = true; });
+    fprintf(stderr, "pmor-engine: running (rate %u, buffer %u, fxmap %s, cdc %s)\n", rate, jack_get_buffer_size(jc), fxmap.c_str(), cdc.c_str());
+    int tick = 0;
+    while (!g_stop) {
+        usleep(100000);
+        if (wire) wire->linkChanged();
+        if (++tick % 100 == 0) {
+            fprintf(stderr, "pmor-engine: cb=%u overrun=%u worst=%.1f%% of budget xrun=%u midi_events=%u dropped_ev=%u pmor=%u ng=%u\n", g_cb.load(), g_overrun.load(), g_worst_ppm.load() / 1e4,
+                    g_xrun.load(), pool.events.load(), core.dropped.load(), pool.pmorPresent.load(), pool.ngPresent.load());
+            g_worst_ppm = 0;
+        }
+    }
+    jack_client_close(jc); pool.run = false; mt.join(); if (cdc != "off") host.stop(); if (osc) lo_server_thread_free(osc);
+    return 0;
+}
+
+}  // namespace neptr

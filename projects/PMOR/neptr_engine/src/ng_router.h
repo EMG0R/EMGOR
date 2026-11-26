@@ -1,0 +1,190 @@
+// ng_router.h -- ONE merged MIDI stream (the shared Demiurge pool, Midi Through 14:0) -> engine events, partitioned BY CHANNEL.
+// The pool strips the sender, so a source is identified by the channels it owns (EMGOR 2026-11-26: "shared midi pool ... make sure pmor and neuralgrid dont conflict"):
+//   PMOR hardware   ch1-6 (idx0-5): ch1 drum notes 36+pad, ch2 synth notes + bend, ch3 sampler notes, ch4 CC1-6 sensors + CC110-113 seed, ch5 CC = FX id engage, ch6 FX/perform CCs
+//   neuralgrid (contract v2, one drum + one synth track)  ch9 drums (36..51), ch11 synth notes + Program Change 0-7 = algo, ch15 control (CC0-63 FX slots, CC64 FSR, CC112-115 macros, CC20-27 softpots).
+//                   ch10, 12, 13, 14 are dropped: ignored
+//   everything else (ch7 DUODECIMUS, ch8, ch16 except Demiurge's tempo wire CC120/121, Teensy body ch1 CCs) is not ours: ignored. ch1 CCs are ignored (PMOR sends only notes on ch1).
+// Realtime: FA = re-anchor the engine's own grid, FC = release held synth notes, F8/FB/F2 ignored; the engine can never emit clock, so it cannot become a master.
+// Per-source bookkeeping lets two sources share voices: a synth note is released only when no channel still holds it; sourceGone() releases everything one source holds.
+// Single-threaded by contract (one MIDI reader thread / one test thread).
+#pragma once
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#include <string>
+#include "engine_core.h"
+
+namespace neptr {
+
+enum Src { SRC_PMOR = 0, SRC_NG = 1 };
+
+class Router {
+public:
+    explicit Router(EvSink& s) : out_(s) {
+        memset(held_, 0, sizeof held_); memset(cnt_, 0, sizeof cnt_); memset(padHeld_, 0, sizeof padHeld_); memset(p5_, 0, sizeof p5_);
+        memset(applied_, 0, sizeof applied_); memset(soft_, 0, sizeof soft_);
+        for (int i = 0; i < 64; i++) map_[i] = -1;
+        loadDefaults();
+        for (int k = 0; k < 4; k++) { mv_[k] = 64; mact_[k] = false; }
+    }
+
+    // ---- config
+    bool followClock = true;      // FA re-anchor + Demiurge's ch16 tempo wire CC120/121
+    float octProb = 0.f;          // neuralgrid synth: probability a note moves +-1 octave (default 0: already applied grid-side)
+    unsigned long long dropped = 0, ignored = 0;
+
+    void loadDefaults() {          // centre 4x4 = PMOR bank 1 (slot = y*8+x, x,y in 2..5) -> ids 0-15; the rest unmapped until a table is loaded
+        for (int i = 0; i < 64; i++) map_[i] = -1;
+        for (int y = 2; y < 6; y++) for (int x = 2; x < 6; x++) map_[y * 8 + x] = (int16_t)((y - 2) * 4 + (x - 2));
+        mlo_[0] = 0; mhi_[0] = 2; mlo_[1] = 8; mhi_[1] = 5; mlo_[2] = 7; mhi_[2] = 14; mlo_[3] = 8; mhi_[3] = 9;
+    }
+    bool loadMap(const char* path, std::string* err = nullptr) {
+        FILE* f = fopen(path, "r"); if (!f) { if (err) *err = std::string("cannot open ") + path; return false; }
+        int16_t m[64]; for (auto& x : m) x = -1; int16_t lo[4] = {mlo_[0], mlo_[1], mlo_[2], mlo_[3]}, hi[4] = {mhi_[0], mhi_[1], mhi_[2], mhi_[3]};
+        char line[256]; int ln = 0; bool ok = true;
+        while (fgets(line, sizeof line, f)) {
+            ln++; char* h = strchr(line, '#'); if (h) *h = 0;
+            char a[16] = {0}, b[16] = {0}, c[16] = {0}, d[16] = {0}; int n = sscanf(line, "%15s %15s %15s %15s", a, b, c, d);
+            if (n <= 0) continue;
+            if (!strcmp(a, "slot") && n == 3) { int s = atoi(b); int e = strcmp(c, "-") ? atoi(c) : -1; if (s < 0 || s > 63 || e > 127) { ok = false; if (err) *err = "bad slot line " + std::to_string(ln); } else m[s] = (int16_t)e; }
+            else if (!strcmp(a, "macro") && n == 4) { int k = atoi(b) - 112; int l = atoi(c), hh = atoi(d); if (k < 0 || k > 3 || l < 0 || l > 127 || hh < 0 || hh > 127) { ok = false; if (err) *err = "bad macro line " + std::to_string(ln); } else { lo[k] = (int16_t)l; hi[k] = (int16_t)hh; } }
+            else { ok = false; if (err) *err = "bad line " + std::to_string(ln); }
+        }
+        fclose(f); if (!ok) return false;
+        for (int i = 0; i < 64; i++) map_[i] = m[i]; for (int k = 0; k < 4; k++) { mlo_[k] = lo[k]; mhi_[k] = hi[k]; }
+        return true;
+    }
+    int fxForSlot(int s) const { return (s >= 0 && s < 64) ? map_[s] : -1; }
+
+    // ---- input: one channel message. PC passes d2 = 0.
+    void in(int st, int d1, int d2) {
+        if (st < 0x80 || st >= 0xF0) { realtime((uint8_t)st); return; }
+        const int c = st & 15, kind = st & 0xF0;
+        d1 &= 127; d2 &= 127;
+        if (c <= 5) { pmor(c, kind, d1, d2); return; }
+        if (c == 8 || c == 10 || c == 14) { ng(c, kind, d1, d2); return; }
+        if (c == 15) { tempoWire(kind, d1, d2); return; }
+        ignored++;
+    }
+    void realtime(uint8_t b) {
+        if (b == 0xFC) { releaseAllNotes(); out_.ev(EX_STOP, 0, 0.f); }
+        else if (b == 0xFA && followClock) out_.ev(EX_START, 0, 0.f);
+    }
+
+    // ---- a source vanished (unplug / port exit / session closed): release everything it holds, reset what it controls.
+    void sourceGone(Src s) {
+        if (s == SRC_PMOR) {
+            releaseChannel(1); memset(p5_, 0, sizeof p5_); out_.ev(pmorhc::HE_BEND, 0, 0.f);
+            for (int k = 1; k <= 6; k++) out_.ev(pmorhc::HE_CTL, (uint16_t)k, k >= 3 ? 0.f : 0.f);
+            fxSync();
+        } else {
+            releaseChannel(10);
+            memset(padHeld_, 0, sizeof padHeld_); memset(soft_, 0, sizeof soft_); haveBase_ = false;
+            for (int k = 0; k < 4; k++) { mv_[k] = 64; mact_[k] = false; }
+            fxSync();
+        }
+    }
+    void releaseAllNotes() { for (int c = 0; c < 16; c++) releaseChannel(c); }
+
+private:
+    EvSink& out_;
+    uint8_t  held_[16][128];      // per channel: 0 = not held, else the actual note sounded + 1 (octave shifts remembered)
+    uint8_t  cnt_[128];           // how many channels hold the actual note
+    bool     padHeld_[64];        // neuralgrid ch15 FX slots held
+    bool     p5_[128];            // PMOR ch5 FX engage
+    bool     applied_[128];       // FX ids currently engaged in the engine by this router
+    int16_t  map_[64]; int16_t mlo_[4], mhi_[4];
+    int      mv_[4]; bool mact_[4];            // macro values (64 neutral) + active (hysteresis)
+    uint8_t  soft_[8]; bool haveBase_ = false; float base_ = 0.f;
+    float    lastFsr_ = -1.f;
+    uint32_t seed_[4] {0, 0, 0, 0};
+    int      tmsb_ = -1;
+    uint32_t rng_ = 0x9E3779B9u;
+
+    float rnd_() { rng_ ^= rng_ << 13; rng_ ^= rng_ >> 17; rng_ ^= rng_ << 5; return (rng_ & 0xFFFFFF) / 16777216.f; }
+
+    // ---- synth notes with per-channel tracking
+    void noteOn(int ch, int note, int shift, float vel) {
+        if (held_[ch][note]) noteOff(ch, note);
+        int a = note + shift; if (a < 0 || a > 127) a = note;
+        held_[ch][note] = (uint8_t)(a + 1); cnt_[a]++;
+        out_.ev(pmorhc::HE_SYN_ON, (uint16_t)a, vel);
+    }
+    void noteOff(int ch, int note) {
+        int h = held_[ch][note]; if (!h) return;
+        int a = h - 1; held_[ch][note] = 0;
+        if (cnt_[a] && --cnt_[a] == 0) out_.ev(pmorhc::HE_SYN_OFF, (uint16_t)a, 0.f);
+    }
+    void releaseChannel(int ch) { for (int n = 0; n < 128; n++) if (held_[ch][n]) noteOff(ch, n); }
+
+    // ---- PMOR
+    void pmor(int c, int kind, int d1, int d2) {
+        const bool on = kind == 0x90 && d2 > 0, off = kind == 0x80 || (kind == 0x90 && d2 == 0);
+        if (c == 1 && (on || off)) { if (on) noteOn(1, d1, 0, d2 / 127.f); else noteOff(1, d1); return; }
+        if (c == 4 && kind == 0xB0) { p5_[d1] = d2 >= 64; fxSync(); return; }                    // ch5: CC id = FX engage (tracked so two sources share holds)
+        if (c == 3 && kind == 0xB0 && d1 >= 110 && d1 <= 113) {                                  // ch4 seed CC110..113 (28 bit, applied on 113)
+            seed_[d1 - 110] = (uint32_t)d2;
+            if (d1 == 113) out_.ev(EX_RESEED, 0, (float)(((seed_[0] << 21) | (seed_[1] << 14) | (seed_[2] << 7) | seed_[3]) & 0x0FFFFFFFu));
+            return;
+        }
+        if (c == 0 && kind != 0x90 && kind != 0x80) { ignored++; return; }                        // ch1: notes only (the Teensy body owns ch1 CCs)
+        pmorhc::Ev e; if (pmorhc::decode(kind | c, d1, d2, e)) { if (!out_.ev(e.t, e.id, e.v)) dropped++; } else ignored++;
+    }
+
+    // ---- neuralgrid
+    void ng(int c, int kind, int d1, int d2) {
+        const bool on = kind == 0x90 && d2 > 0, off = kind == 0x80 || (kind == 0x90 && d2 == 0);
+        if (kind == 0xB0 && (d1 == 123 || d1 == 120) && c != 14) { releaseChannel(c); return; }   // all-notes-off on OUR channels only
+        if (c == 8) {                                                                             // drums: note 36+pad
+            if (on && d1 >= 36 && d1 <= 51) out_.ev(pmorhc::HE_DRUM, (uint16_t)(d1 - 36), d2 / 127.f); else if (!off) ignored++;
+            return;
+        }
+        if (c == 10) {                                                                            // synth
+            if (kind == 0xC0) { if (d1 < ALG_COUNT) out_.ev(pmorhc::HE_PARAM, pmorParamId(PD_SYNTH, 256), (float)d1); return; }
+            if (on) { int sh = 0; if (octProb > 0.f && rnd_() < octProb) sh = rnd_() < 0.5f ? 12 : -12; noteOn(c, d1, sh, d2 / 127.f); }
+            else if (off) noteOff(c, d1);
+            else ignored++;
+            return;
+        }
+        if (c == 14 && kind == 0xB0) { ctl15(d1, d2); return; }
+        ignored++;
+    }
+
+    void ctl15(int cc, int v) {
+        if (cc < 64) { if (padHeld_[cc] != (v >= 64)) { padHeld_[cc] = v >= 64; fxSync(); } return; }
+        if (cc == 64) { base_ = v / 127.f; haveBase_ = true; fsrSync(); return; }
+        if (cc >= 112 && cc <= 115) { macro(cc - 112, v); return; }
+        if (cc >= 20 && cc <= 27) { soft_[cc - 20] = (uint8_t)v; fsrSync(); return; }             // raw softpot: >0 = touched, replaces CC64 while touched
+        ignored++;
+    }
+    static float depth(int v) { return v >= 64 ? (v - 64) / 63.f : (64 - v) / 64.f; }
+    void macro(int k, int v) {
+        mv_[k] = v; const float d = depth(v);
+        if (!mact_[k] && d > 0.06f) mact_[k] = true; else if (mact_[k] && d < 0.03f) mact_[k] = false;
+        fxSync(); fsrSync();
+    }
+    // wanted FX = PMOR ch5 holds | neuralgrid slot holds | active macros; engage/release only on edges
+    void fxSync() {
+        bool want[128]; memset(want, 0, sizeof want);
+        for (int i = 0; i < 128; i++) want[i] = p5_[i];
+        for (int s = 0; s < 64; s++) if (padHeld_[s] && map_[s] >= 0) want[map_[s]] = true;
+        for (int k = 0; k < 4; k++) if (mact_[k]) { int e = mv_[k] < 64 ? mlo_[k] : mhi_[k]; if (e >= 0 && e < 128) want[e] = true; }
+        for (int i = 0; i < 128; i++) if (want[i] != applied_[i]) { applied_[i] = want[i]; out_.ev(want[i] ? pmorhc::HE_FX_ON : pmorhc::HE_FX_OFF, (uint16_t)i, 0.f); }
+    }
+    void fsrSync() {
+        float soft = 0.f; bool touched = false; for (int i = 0; i < 8; i++) if (soft_[i]) { touched = true; if (soft_[i] / 127.f > soft) soft = soft_[i] / 127.f; }
+        float t = touched ? soft : (haveBase_ ? base_ : 0.f);
+        for (int k = 0; k < 4; k++) if (mact_[k]) { float d = depth(mv_[k]); if (d > t) t = d; }
+        if (t != lastFsr_ && (lastFsr_ >= 0.f || t > 0.f)) { lastFsr_ = t; out_.ev(EX_FSR, 0, t); }
+    }
+    // Demiurge's canonical tempo wire (demiurge-transport.h): ch16 CC120 MSB + CC121 LSB, bpm = 40 + w * 360 / 16383
+    void tempoWire(int kind, int d1, int d2) {
+        if (!followClock || kind != 0xB0) { ignored++; return; }
+        if (d1 == 120) tmsb_ = d2;
+        else if (d1 == 121 && tmsb_ >= 0) { int w = (tmsb_ << 7) | d2; out_.ev(EX_BPM, 0, (float)(40.0 + (double)w * 360.0 / 16383.0)); }
+        else ignored++;
+    }
+};
+
+}  // namespace neptr
