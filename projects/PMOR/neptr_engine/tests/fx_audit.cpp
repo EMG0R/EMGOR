@@ -138,7 +138,7 @@ static int selftest(const char* self) {
         CHECK(worst < 0.15 * dstep, "%s: max sample step of (wet - dry) at CC 62..66 = %.5f < 0.15 x the dry signal's own max step %.4f (no click at the 64 boundary: wet starts from exactly 0)", mname[k], worst, dstep);
     }
     // momentary pads the notes-only core could not play (engine-owned): audible while held, bit-dry N blocks after release
-    struct P { int slot; const char* n; } pads[] = {{18, "ST4"}, {19, "ST8"}, {20, "ST16"}, {21, "ST32"}, {36, "BZZ"}, {34, "HALF"}, {35, "DBL"}, {45, "STOP"}};
+    struct P { int slot; const char* n; } pads[] = {{18, "ST4"}, {19, "ST8"}, {20, "ST16"}, {21, "ST32"}, {36, "BZZ"}, {34, "HALF"}, {35, "DBL"}, {45, "STOP"}, {15, "LOOP"}};
     for (auto& p : pads) {
         char a[64]; snprintf(a, sizeof a, "slot %d", p.slot); std::vector<float> x = sub(self, a, tmp);
         const double e = winRms(x, dry, T_ON + SRATE / 4, T_OFF); const long n = exactAfter(x, dry, T_OFF);

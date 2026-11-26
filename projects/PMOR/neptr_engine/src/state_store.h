@@ -76,11 +76,15 @@ private:
         double last = -1e9;
         while (run_) {
             struct timespec s = {0, 250000000}; nanosleep(&s, nullptr);
-            if (dirty_() && now_() - last >= minS_) { seenR_ = r_.persistVer.load(); seenC_ = c_.paramVer.load(); writeNow(); last = now_(); }
+            if (dirty_() && now_() - last >= minS_) {
+                seenR_ = r_.persistVer.load(); seenC_ = c_.paramVer.load(); last = now_();
+                if (!writeNow()) { seenC_--; if (!warned_) { warned_ = true; fprintf(stderr, "pmor-engine: state write to %s FAILED (disk full / read-only?): retrying every %.0f s\n", path_.c_str(), minS_); } }   // stay dirty: a failed write is retried, not forgotten
+                else warned_ = false;
+            }
         }
     }
     std::string path_; Router& r_; EngineCore& c_; double minS_;
-    std::atomic<bool> run_ {false}; std::thread th_; uint32_t seenR_ = 0, seenC_ = 0;
+    std::atomic<bool> run_ {false}; std::thread th_; uint32_t seenR_ = 0, seenC_ = 0; bool warned_ = false;
 };
 
 }  // namespace neptr

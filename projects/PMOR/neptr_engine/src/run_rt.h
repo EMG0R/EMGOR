@@ -155,6 +155,7 @@ static int cmdRun(int argc, char** argv) {
                     core.lock.snaps, core.lock.slews, core.lock.starts, core.lock.sppRepos, core.lockDrops.load(), core.revGated.load(), clk.bpm, store ? store->writes.load() : 0u);
             if (wire) fprintf(stderr, "pmor-engine: cdc=%s state=%s opens=%u closes=%u resyncs=%u busy=%u coalesced=%llu bpm_param_dropped=%u lead_ms=%.1f %s\n", cdc.c_str(), host.client().stateName(), host.opens.load(), host.closes.load(), host.resyncs.load(), host.busyRefusals.load(),
                               router.coalesced, core.bpmDropped.load(), core.lock.leadMs, body.statusLine().c_str());
+            if (core.nonFinite.load()) fprintf(stderr, "pmor-engine: WARNING %u non-finite event values refused (NaN/inf)\n", core.nonFinite.load());
             g_worst_ppm = 0;
         }
     }

@@ -65,6 +65,9 @@ static int doUnit(const char* dir) {
     CHECK(bad == 0 && reads > 100, "reader saw only complete files (%d reads, %d bad)", reads.load(), bad.load());
     // the final state on disk equals the live state (stop() flushes)
     StateData fin; StateStore::load(path, fin); Router::Persist lp = r.persist(); bool same = true; for (int i = 0; i < 64; i++) if (fin.p.held[i] != lp.held[i]) same = false; CHECK(same, "final flush matches live state");
+    // non-finite values never reach the core (a NaN param would poison the DSP): refused at queue(), counted
+    { const uint32_t n0 = core.nonFinite.load(); CHECK(!core.queue(pmorhc::HE_PARAM, 1234, NAN) && !core.queue(pmorhc::HE_PARAM, 1234, INFINITY) && !core.queue(pmorhc::HE_DRUM, 3, NAN) && core.nonFinite.load() == n0 + 3, "NaN/inf event values refused and counted"); }
+    { StateData t2; CHECK(StateStore::parse("{\"v\":1,\"fx\":[],\"macro\":[64,64,64,64],\"mset\":[0,0,0,0],\"cc64\":-1,\"params\":[[1280,nan]]}\n", t2), "a nan param parses (it is refused at queue(), not at parse)"); }
     printf("%d failed\n", fails); return fails ? 1 : 0;
 }
 int main(int argc, char** argv) {

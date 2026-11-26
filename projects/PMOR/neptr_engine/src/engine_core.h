@@ -9,6 +9,7 @@
 #include <string.h>
 #include <atomic>
 #include <math.h>
+#include <cmath>
 #include "config.h"
 #include "shared_state.h"
 #include "clock.h"
@@ -134,7 +135,9 @@ public:
     std::atomic<float> peakL {0.f}, peakR {0.f};                       // output peak since the control thread last took it (exchange 0)
     bool paramIsSet(uint16_t id) { lock_(); const bool b = pset_[id] != 0; unlock_(); return b; }      // producer side: has any source set this HE_PARAM since boot / restore
     static constexpr uint16_t ID_BPM = (uint16_t)((PD_GLOBAL << 10) | 0), ID_CLKLEAD = (uint16_t)((PD_GLOBAL << 10) | 7);
+    std::atomic<uint32_t> nonFinite {0};                       // events refused because the value was NaN/inf (OSC float, a corrupt state file, a bad CDC frame)
     bool queue(uint8_t t, uint16_t id, float v) {            // any producer thread
+        if (!std::isfinite(v)) { nonFinite++; return false; }   // a NaN param would poison the DSP state for good (pmorParamSet's clamps are false for NaN)
         if (t == pmorhc::HE_PARAM) {
             if (dropBpmParam && id == ID_BPM) { bpmDropped++; return true; }
             if (id == ID_CLKLEAD && lockOn) { float l = baseLeadMs + v; lock.leadMs = l < -20.f ? -20.f : l > 40.f ? 40.f : l; }
@@ -232,7 +235,7 @@ private:
     void unlock_() { lk_.clear(std::memory_order_release); }
     void apply_(const Ev& e) {
         switch (e.t) {
-            case EX_FSR:    fsrTarget_ = e.v < 0.f ? 0.f : e.v > 1.f ? 1.f : e.v; fsrOwned_ = true; break;
+            case EX_FSR:    fsrTarget_ = e.v < 0.f ? 0.f : e.v > 1.f ? 1.f : e.v; fsrOwned_ = true; post_.setFsr(fsrTarget_); break;
             case EX_BPM:    clockSetBpm(e.v); lock.wireTempo(rendered_); break;
             case EX_START:  clockReanchorNow(); pmorSetTransportRun(true); break;
             case EX_STOP:   break;                              // the engine's grid keeps counting; notes are released by the router

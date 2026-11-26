@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import queue
+import re
 import select
 import socket
 import threading
@@ -227,6 +228,15 @@ class Hub:
             (s.add if on else s.discard)(fid)
 
 
+_TOK = re.compile(r"[^A-Za-z0-9_.\-]")
+
+
+def tok(x, default=""):
+    """One safe token for the engine's line protocol. Control-socket commands are newline separated and space split: a name carrying \n, \t or a space would
+    inject a second command (e.g. a preset called "x\nset 1280 3 0"). Everything outside [A-Za-z0-9_.-] becomes "_", length capped at 64."""
+    return _TOK.sub("_", str(x if x is not None else default))[:64] or default
+
+
 def num(x, default=None):
     try:
         v = float(x)
@@ -343,9 +353,13 @@ def make_handler(hub, static_dir):
             self.close_connection = True
 
         def do_POST(self):
-            n = int(self.headers.get("Content-Length") or 0)
-            if n > 4096:
-                return self._send(413, {"err": "too-big"})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0 or n > 4096:
+                self.close_connection = True                     # the unread body must not be parsed as the next keep-alive request
+                return self._send(413 if n > 4096 else 400, {"err": "too-big" if n > 4096 else "length"})
             try:
                 body = json.loads(self.rfile.read(n) or b"{}")
                 assert isinstance(body, dict)
@@ -391,13 +405,13 @@ def make_handler(hub, static_dir):
                 r = self._engine("audition %s %d %.4g%s" % (kind, int(nn), vel, (" %d" % int(num(body.get("ms"), 400))) if kind == "synth" else ""))
                 return r is not None and self._send(200, r)
             if p == "/api/preset/save":
-                r = self._engine("preset_save %s %s" % (str(body.get("name", "")).replace(" ", "_"), str(body.get("scope", "all")).replace(" ", "")))
+                r = self._engine("preset_save %s %s" % (tok(body.get("name")), tok(body.get("scope"), "all")))
                 return r is not None and self._send(200, r)
             if p == "/api/preset/load":
-                r = self._engine("preset_load %s %d" % (str(body.get("name", "")).replace(" ", "_"), cid))
+                r = self._engine("preset_load %s %d" % (tok(body.get("name")), cid))
                 return r is not None and self._send(200, r)
             if p == "/api/sample/load":
-                s, f = num(body.get("slot")), str(body.get("file", "")).replace(" ", "")
+                s, f = num(body.get("slot")), tok(body.get("file"))
                 if s is None:
                     return self._send(400, {"err": "arg"})
                 r = self._engine("load_sample %d %s" % (int(s), f))

@@ -20,3 +20,6 @@ Not verified live: the wall-clock stamp path of the phase lock, the bridge again
 
 ## 2026-11-26 (web UI build)
 `bin/pmor-engine.next` rebuilt on twink with the control interface (src/control.h, loopback :8093) + web UI (web/, WEB_UI.md, `pmor-web.service` on :8092, running; shows "engine offline" until the swap). check.sh ALL PASS (goldens bit-exact; test_control 71 checks). Router now takes a mutex and has a web hold source; EngineCore records per-param source/cid and output peaks (no audio-path change). NOT swapped in: NEPTR installs it.
+
+## 2026-11-26 (audit pass, README.md)
+`bin/pmor-engine.next` rebuilt on twink, sha256 431ecaf44a1345d9168468439c8b95fe1e8e50696d314b749548f19af806c2e5 (the live binary is cfdf9a42...; the old candidate is kept as bin/pmor-engine.live-cfdf9a42). Adds: engine-owned LOOP (slot 15), NaN/inf event refusal, state-write retry. check.sh ALL PASS (goldens bit-exact, test_state, test_router, test_body, test_control, netbridge 47/47, LOOP, RT cost). Netbridge (file edit, live after its restart): link-loss detection 6 s (was 12 s), re-invite 0.2 s after, release of neuralgrid's held notes/FX on link loss, CK-silence + pool-share export tests. Web: command-injection fix for preset/sample names, 413 closes the connection; pmor-web restarted (the running process predated /api/status). Consolidated README.md.

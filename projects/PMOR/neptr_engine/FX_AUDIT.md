@@ -10,7 +10,7 @@ Reproduce: `ssh twink_neptr`, `cd ~/work/pmor_build/PMOR/neptr_engine && ./audit
 2. **Speed HALF/DBL/STOP (slots 34, 35, 45; macros CC113 low, CC115)**: identical to dry. The shadow clock only remaps which SEQUENCER step fires (`render.cpp`) and pitches sampler voices; the sequencer is off in notes-only, so nothing audible changes. Fix: engine-owned two-tap Hann delay-line tape shifter (rate 0.5 / 2 / 0.06, 85 ms window, 30 ms rate slew).
 3. **FSR-gated pads** (OCT+ OCT- ISO-LO ISO-MD ISO-HI SHUF FREEZ): strength = `max(FSR, bank amt)` (`fx_v2.cpp`); FSR is 0 until neuralgrid sends CC64, so a plain pad press is a bit-exact no-op (hardware: pad + squeeze). Fix: while one is held the router floors FSR at 0.6; neuralgrid's own CC64 wins when higher. Side effect: every other effect held at the same time also sees 0.6.
 4. **DRONE (slot 13)**: wet amount is the LIDAR value (0). Router sets lidar 0.7 while held (and 0 on release).
-5. **LOOP (slot 15, id 95)**: NOT FIXED. `E6_LOOP` writes `f6loopL[pp]` then reads the same slot: pass-through by construction. pmor_core defect (not touched: goldens). Needs a core fix by macbert/PMOR owner.
+5. **LOOP (slot 15, id 95)**: `E6_LOOP` writes `f6loopL[pp]` then reads the same slot: pass-through by construction (pmor_core defect, core untouched: goldens). FIXED engine-side (2026-11-26 audit pass): engine-owned pad P_LOOP in `post_fx.h` (the router no longer forwards id 95 to the core): the last 16 x (0.25 + 0.75 x FSR) steps are captured at the press and looped while held (seam fades 96 samples, same latch as the stutter); FSR floors at 0.6 like ISO/OCT. Measured: diff 1.46 vs dry (audible), bit-dry 8 blocks after release (check.sh step).
 6. **Macros were on/off with a threshold** (engage at depth 0.06, FSR crossfade): measured jumps at the threshold (CC114 at 48 gave 15 % diff, at 80 53 %). Now continuous (below).
 7. MUTE (slot 37) is SILENT by design. WASH (slot 43) tails 317 ms to -80 dB by design (long release coefficient).
 
@@ -43,7 +43,7 @@ Momentary: neuralgrid sends CC<slot> 127 on press, 0 on release, 0 for all 64 on
 | 12 | 83 | FBACK | ok | ok | dry in <=11 ms |  |
 | 13 | 84 | DRONE | IDENTICAL | ok | dry in <=11 ms | DRONE mix = LIDAR (0): router sets lidar 0.7 while held |
 | 14 | 85 | FREEZ | IDENTICAL | ok | dry in <=11 ms | effect strength = FSR amount (fs = max(FSR, bank amt), fx_v2.cpp) = 0 without CC64: router floors FSR at 0.6 while held |
-| 15 | 95 | LOOP | IDENTICAL | IDENTICAL | dry in <=11 ms | NOT FIXED: LOOP (fx_v2.cpp E6_LOOP) writes then reads the same ring slot = pass-through by construction; pmor_core defect, core untouched |
+| 15 | 95 | LOOP | IDENTICAL | ok | dry in <=11 ms | engine-owned (post_fx.h P_LOOP): last bar captured at the press, looped while held; core E6_LOOP (pass-through by construction) is no longer engaged |
 | 16 | 72 | LPF | ok | ok | dry in <=11 ms |  |
 | 17 | 73 | HPF | ok | ok | dry in <=11 ms |  |
 | 18 | 0 | ST4 | IDENTICAL | ok | dry in <=11 ms | notes-only core never runs the retrigger scheduler (fx.cpp fxRetrigTick returns when g_render_notes_only): engine-owned audio stutter (post_fx.h) |
@@ -127,3 +127,6 @@ neuralgrid ch9 note 44 = pad 8 = KICK A (preset 0 KSUB). Done through engine def
 | OT0 | 3.60 | 1.6 | boom decay |
 | GAIN | 1.52 | 1.5 | |
 Measured (single hit, vel 110): rms of the first 0.5 s -13.3 -> -16.4 dB (-3.1 dB); tail to -40 dB 2997 -> 1289 ms; peak -11.5 -> -11.6 dBFS (the first-5 ms peak did not drop: it is set by the saturated sweep onset; lowering GAIN lowered the body faster than the peak). Renders: `neptr_engine/renders/kick_before.wav`, `kick_after.wav` (32-bit float stereo, gitignored). KICK B (note 45, pad 9) is NOT changed. Pitch change by estimate only (zero-crossing f0 is unreliable on this sweep): listen.
+
+## Audit pass 2026-11-26 (late): synth envelope vs persisted state / CC64
+The live state file `~/demiurge/state/pmor_engine_state.json` holds `fx:[] macro:[64x4] cc64:-1` and 10 params: ALGO 0 plus the chill-kick set. No synth ADSR/PD_SYNTH param is overridden (checked against `/api/state` vs the schema defaults: the only non-default values are those 10 plus BPM). The earlier `cc64=127 persisted` note is stale: `Router::restore` is a no-op in this build and the file now carries -1. CC64/FSR cannot touch the synth anyway: `fx.ext_fsr` is read only by `fxEffective` (`fx.cpp`), which feeds the FX bus. Remaining suspects for a wrong-sounding envelope: `syn.perf_env_macro` (PMOR ch6 CC4 / a PMOR patch) and neuralgrid's note lengths; unverified by ear.

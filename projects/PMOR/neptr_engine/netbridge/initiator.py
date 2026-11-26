@@ -4,7 +4,7 @@ neuralgrid runs the RESPONDER (netmidi.py, copied from its repo). This adds the 
 wire functions. One thread, two UDP sockets (control = N, data = N+1), stdlib only.
 
 Handshake: IN ctrl -> OK, IN data -> OK, CK0 -> CK1 -> CK2, then CONNECTED.
-Liveness: CK0 every ck_interval; ck_misses unanswered CK0 -> DOWN. BY from the peer -> DOWN.
+Liveness: CK0 every ck_interval; no datagram from the peer for ck_misses*ck_interval -> DOWN, re-invite after 0.2 s. BY from the peer -> DOWN.
 Re-invite: backoff 2 s doubling to 60 s (+-10 % jitter) between failed CYCLES; one cycle tries each peer once
 (LAN first, tailnet second). Never more than one IN per peer per cycle step, so it cannot flood.
 refresh_s: while connected, re-send IN (ctrl+data) so a peer that restarted and forgot us re-adds us; the OK is ignored.
@@ -46,6 +46,7 @@ class Initiator:
         self._next = 0.0                              # next action time
         self._deadline = 0.0
         self._ck_sent = 0.0; self._ck_out = 0; self._refresh_at = 0.0
+        self._alive = 0.0                             # last time anything arrived from the peer (CK1 answer or RTP-MIDI)
         self._peer_ssrc = 0
 
     # ---- lifecycle
@@ -94,10 +95,12 @@ class Initiator:
 
     def _now(self) -> float: return time.monotonic()
 
-    def _fail(self, why: str) -> None:
+    def _fail(self, why: str, quick: bool = False) -> None:
         self.log(f"netbridge: {why}")
         self.peer = None; self._set(DOWN)
-        if self._cycle:                                   # try the next peer of this cycle after a short pause
+        if quick:                                         # lost a LIVE session: re-invite at once (one IN per peer per step, cannot flood)
+            self._next = self._now() + 0.2
+        elif self._cycle:                                   # try the next peer of this cycle after a short pause
             self._next = self._now() + 0.5
         else:
             self._next = self._now() + self._backoff * random.uniform(0.9, 1.1)
@@ -124,9 +127,10 @@ class Initiator:
             elif self.state in (CTRL, DATA, SYNC):
                 if now > self._deadline: self._fail(f"{self.peer[0]}: no answer in state {self.state}")
             elif self.state == UP:
-                if self._ck_out and now - self._ck_sent >= self.ck_interval:
-                    if self._ck_out >= self.ck_misses:
-                        self._cycle = []; self._fail(f"{self.peer[0]}: peer silent ({self._ck_out} CK unanswered)"); self._send_by_safe(); continue
+                # DOWN = nothing heard for ck_misses * ck_interval (time based, measured from the last answer, not from the
+                # CK schedule: the old count-based test needed one extra interval, 12 s instead of 9 s).
+                if now - self._alive >= self.ck_interval * self.ck_misses:
+                    self._cycle = []; self._fail(f"{self.peer[0]}: peer silent ({now - self._alive:.1f} s, {self._ck_out} CK unanswered)", quick=True); continue
                 if now - self._ck_sent >= self.ck_interval: self._ck_out += 1; self._ck0()
                 if self.refresh_s and now >= self._refresh_at:
                     self._refresh_at = now + self.refresh_s
@@ -139,8 +143,6 @@ class Initiator:
                 except OSError: continue
                 self._rx(s, data, addr)
 
-    def _send_by_safe(self) -> None: pass
-
     def _from_peer(self, addr: Addr) -> bool:
         return self.peer is not None and addr[0] == self.peer[0]
 
@@ -148,6 +150,7 @@ class Initiator:
         if not self._from_peer(addr): return
         ex = nm.parse_exchange(data)
         if ex is None:
+            if self.state == UP: self._alive = self._now()          # RTP-MIDI from the peer proves it is there
             if self.state == UP and self.on_midi:
                 for m in nm.parse_rtp_midi(data) or []:
                     try: self.on_midi(m)
@@ -171,10 +174,10 @@ class Initiator:
                 ck2 = nm.APPLEMIDI_SIGNATURE + b"CK" + struct.pack(">IBxxx", self.ssrc, 2) + struct.pack(">QQQ", t1, t2, now_u)
                 self._tx(self._dat, ck2, (self.peer[0], self.peer[1] + 1))
                 self.offset_us = ((t2 - (t1 + now_u) // 2)) * 100
-                self._ck_out = 0
-                if self.state == SYNC:
+                self._ck_out = 0; self._alive = self._now()          # OK/BY/refresh answers deliberately do NOT count: a peer that
+                if self.state == SYNC:                                # answers INs but not CKs must still be declared silent
                     self.connects += 1; self._cycle = []; self._backoff = self.backoff_min
-                    self._ck_sent = self._now(); self._refresh_at = self._now() + (self.refresh_s or 0)
+                    self._ck_sent = self._alive = self._now(); self._refresh_at = self._now() + (self.refresh_s or 0)
                     self.log(f"netbridge: connected to {self.peer[0]}:{self.peer[1]}"); self._set(UP)
             elif count == 0 and self.state in (SYNC, UP):       # peer-initiated sync: answer
                 reply = nm.APPLEMIDI_SIGNATURE + b"CK" + struct.pack(">IBxxx", self.ssrc, 1) + struct.pack(">QQQ", t1, now_u, 0)

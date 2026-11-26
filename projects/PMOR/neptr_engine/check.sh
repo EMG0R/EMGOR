@@ -97,6 +97,15 @@ no_tx() { ! grep -n "snd_seq_event_output\|snd_seq_ev_set_source\|snd_seq_ev_set
 step "control interface (test_control: schema round trip, set/echo/precedence, FX holds, presets, rate limits, loopback-only)" bash -c "$LIM timeout 120 $B/test_control | tee $B/test_control.log | tail -1 | grep -q '^PASS'"
 step "engine never transmits MIDI (no seq output calls in src/)" no_tx
 # ---- netbridge (python venv; loopback only: private seq clients nbt_*, responder on 127.0.0.1; never the live pool, never neuralgrid)
-if [ -x "$here/netbridge/venv/bin/python" ]; then step "netbridge loopback test" bash -c "cd $here/netbridge && timeout 120 venv/bin/python test_netbridge.py | tail -3 | grep -q ' 0 failed'"; fi
+if [ -x "$here/netbridge/venv/bin/python" ]; then step "netbridge loopback test" bash -c "cd $here/netbridge && timeout 240 venv/bin/python test_netbridge.py | tail -3 | grep -q ' 0 failed'"; fi
+
+# ---- LOOP (slot 15, FX id 95): pmor_core's E6_LOOP is a pass-through; the engine owns it (post_fx.h P_LOOP): audible while held, bit-dry within 16 blocks of release
+loop_pad() { local d; d=$(mktemp -d /tmp/neptr_loop_XXXXXX); $LIM "$B/fx_audit" run dry "$d/a.f32" && $LIM "$B/fx_audit" run slot 15 "$d/b.f32" && local o; o=$("$B/fx_audit" cmp "$d/a.f32" "$d/b.f32"); echo "  $o"; rm -rf "$d"
+    echo "$o" | awk '{ for (i=1;i<=NF;i++) { if ($i ~ /^diff=/) { d=$i; sub(/diff=/,"",d); if (d=="") d=$(i+1) } if ($i ~ /^bitexact=/) { b=$i; sub(/bitexact=/,"",b); sub(/blk.*/,"",b) } } exit !(d+0 > 0.3 && b+0 <= 16 && $0 !~ /IDENTICAL|SILENT|NAN|CLIP/) }'; }
+step "slot 15 LOOP: engine-owned, audible while held, bit-dry <= 16 blocks after release" loop_pad
+# ---- RT cost (offline, 256 frames, run configuration): the heaviest stack the grid can ask for must stay far from the deadline. mean < 35 %, p99 < 60 % of the 5333 us budget.
+rt_cost() { local o; for s in play all; do o=$(nice -n19 taskset -c 2 "$B/bench_rt" $s) || return 1; echo "  $o" | cut -c1-150
+    echo "$o" | awk -v s=$s '{ gsub(/[()%]/," "); for (i=1;i<=NF;i++) { if ($i=="mean") m=$(i+3); if ($i=="p99") p=$(i+2) } exit !(m < 35 && p < 60 && $0 !~ /NONFINITE/) }' || return 1; done; }
+step "RT cost: bench_rt play + all (64 slots, 4 macros, 16 pads/16th, 12 notes) well inside the 256-frame budget" rt_cost
 
 echo; printf '%s\n' "${results[@]}"; echo; [ $fails -eq 0 ] && echo "ALL PASS" || echo "$fails FAILED"; exit $fails

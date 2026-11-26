@@ -20,7 +20,7 @@ DEFAULTS = {
     "local_port": "5004", "bind": "0.0.0.0", "session_name": "PRIME-neptr",
     "client_name": "neuralgrid-in", "pool_client": "Midi Through", "clock_client": "demiurge_clock",
     "share_pool": "off", "share_exclude": "demiurge_clock, neuralgrid-in, Midi Through, System",
-    "backoff_min": "2", "backoff_max": "60", "ck_interval": "5", "ck_misses": "3", "refresh_s": "30",
+    "backoff_min": "2", "backoff_max": "10", "ck_interval": "2", "ck_misses": "3", "refresh_s": "10",
     "rescan_s": "2",
 }
 
@@ -159,6 +159,18 @@ class Bridge:
         self.shared_src = want
         self.pool_id = pool.client_id if pool else None
 
+    # -- link loss: what a vanished neuralgrid left held must be released. The seq client `neuralgrid-in` stays in the graph while the LINK is down, so the engine's
+    # own presence scan (client left the graph) never fires: a ch11 note held at the moment the WiFi dropped sounded until the peer returned, and a held FX slot stayed engaged.
+    # On a real UP -> DOWN edge the bridge injects the same release the peer sends on (re)connect: CC123 on ch11/ch9, CC0 on ch15 slots 0-63, macros CC112-115 = 64 (neutral), CC64 = 0.
+    RELEASE = ([bytes([0xBA, 123, 0]), bytes([0xB8, 123, 0])] + [bytes([0xBE, s, 0]) for s in range(64)] + [bytes([0xBE, c, 64]) for c in range(112, 116)] + [bytes([0xBE, 64, 0])])
+
+    def _net_state(self, st: str, peer) -> None:               # net thread
+        if st == "connected": self._was_up = True
+        elif st == "down" and getattr(self, "_was_up", False):
+            self._was_up = False; self.stats["release"] = self.stats.get("release", 0) + 1
+            self.log("netbridge: link lost: releasing neuralgrid's held notes/FX/macros")
+            for m in self.RELEASE: self._net_midi(m)
+
     # -- events
     def on_net_midi(self, m: bytes) -> None:
         if not inbound_ok(m): self.stats["in_drop"] += 1; return
@@ -190,7 +202,7 @@ class Bridge:
         self.clock_id = self.pool_id = None
         self.wake_r, self.wake_w = os.pipe(); os.set_blocking(self.wake_r, False)
         self.net = Initiator(parse_peers(cfg["peers"]), name=cfg["session_name"], local_port=int(cfg["local_port"]), bind=cfg["bind"],
-                             on_midi=self._net_midi, log=self.log,
+                             on_midi=self._net_midi, on_state=self._net_state, log=self.log,
                              backoff_min=float(cfg["backoff_min"]), backoff_max=float(cfg["backoff_max"]), ck_interval=float(cfg["ck_interval"]),
                              ck_misses=int(cfg["ck_misses"]), refresh_s=float(cfg["refresh_s"]))
         self.rescan(); self.net.start()

@@ -178,6 +178,17 @@ class T(unittest.TestCase):
         self.assertTrue(json.loads(self.get("/api/samples")[1])["ok"])
         self.assertEqual(self.post("/api/sample/load", {"slot": 2, "file": "k.aud"})[0], 200)
 
+    def test_06b_no_command_injection_through_names(self):
+        n0 = len(self.eng.log)
+        self.post("/api/preset/save", {"name": "x\nset 1280 3 0", "scope": "all\nfx 5 1 0"})
+        self.post("/api/preset/load", {"name": "a\tb\r\nset 1 1 0", "cid": 2})
+        self.post("/api/sample/load", {"slot": 1, "file": "k.aud\nset 1280 7 0"})
+        new = self.eng.log[n0:]
+        self.assertEqual(len(new), 3, new)                                                       # exactly one engine command per request, no injected second line
+        self.assertTrue(all(not c.startswith(("set ", "fx ")) for c in new), new)
+        # a negative / junk Content-Length is refused, and a 413 closes the connection (the unread body is never parsed as a request)
+        self.assertEqual(self.post("/api/set", None, raw=json.dumps({"id": 1, "v": 1, "pad": "x" * 5000}))[0], 413)
+
     def test_07_engine_rate_limit_is_429(self):
         self.eng.refuse.add("set")
         try:

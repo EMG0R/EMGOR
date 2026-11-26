@@ -98,9 +98,9 @@ public:
     struct View { bool fx[128]; int16_t macro[4]; bool macroAct[4]; int fsr; int notes; bool web[128]; };
     void view(View& o) {
         std::lock_guard<std::recursive_mutex> lk(mu_);
-        static const int ENG_ID[8] = {0, 1, 2, 3, 10, 8, 9, 15};
+        static const int ENG_ID[9] = {0, 1, 2, 3, 10, 8, 9, 15, 95};
         for (int i = 0; i < 128; i++) { o.fx[i] = applied_[i]; o.web[i] = webHeld_[i]; }
-        for (int c = 0; c < 8; c++) if (engApplied_[c]) o.fx[ENG_ID[c]] = true;
+        for (int c = 0; c < 9; c++) if (engApplied_[c]) o.fx[ENG_ID[c]] = true;
         for (int k = 0; k < 4; k++) { o.macro[k] = (int16_t)mv_[k]; o.macroAct[k] = mact_[k]; }
         o.fsr = haveBase_ ? (int)(base_ * 127.f + 0.5f) : -1;
         int n = 0; for (int i = 0; i < 128; i++) if (cnt_[i]) n += cnt_[i]; o.notes = n;
@@ -133,7 +133,7 @@ private:
     uint8_t  cnt_[128];           // how many channels hold the actual note
     bool     padHeld_[64];        // neuralgrid ch15 FX slots held
     bool     p5_[128];            // PMOR ch5 FX engage
-    bool     engApplied_[8]; bool needFsr_ = false, drone_ = false;
+    bool     engApplied_[9]; bool needFsr_ = false, drone_ = false;
     bool     applied_[128];       // FX ids currently engaged in the engine by this router
     int16_t  map_[64]; int16_t mlo_[4], mhi_[4];
     int      mv_[4]; bool mact_[4];            // macro values (64 neutral) + active (hysteresis)
@@ -216,10 +216,10 @@ private:
     // macros: continuous. The value goes to the engine (PostFx) which owns the wet/dry law; 64 = neutral = bit-dry. No threshold, no FX engage.
     void macro(int k, int v) { if (v == mv_[k]) return; mv_[k] = v; mact_[k] = (v != 64); out_.ev(EX_MACRO, (uint16_t)k, (float)v); }
     // Engine-owned pad effects (post_fx.h): ids the notes-only core cannot play. Only neuralgrid holds map here; PMOR's ch5 holds still go to the core (PMOR sequences its own retriggers).
-    static int engCode(int id) { switch (id) { case 0: return 0; case 1: return 1; case 2: return 2; case 3: return 3; case 10: return 4; case 8: return 5; case 9: return 6; case 15: return 7; default: return -1; } }
+    static int engCode(int id) { switch (id) { case 0: return 0; case 1: return 1; case 2: return 2; case 3: return 3; case 10: return 4; case 8: return 5; case 9: return 6; case 15: return 7; case 95: return 8; default: return -1; } }
     // wanted FX = PMOR ch5 holds | neuralgrid slot holds (momentary); engage/release only on edges
     void fxSync() {
-        bool want[128]; bool eng[8]; bool ids[128]; memset(want, 0, sizeof want); memset(eng, 0, sizeof eng); memset(ids, 0, sizeof ids);
+        bool want[128]; bool eng[9]; bool ids[128]; memset(want, 0, sizeof want); memset(eng, 0, sizeof eng); memset(ids, 0, sizeof ids);
         for (int i = 0; i < 128; i++) want[i] = p5_[i];
         for (int s = 0; s < 64; s++) if (padHeld_[s] && map_[s] >= 0) ids[map_[s]] = true;      // neuralgrid slot holds, as FX ids
         for (int i = 0; i < 128; i++) if (webHeld_[i]) ids[i] = true;                            // control-interface holds: same treatment as neuralgrid's
@@ -227,10 +227,10 @@ private:
         for (int i = 0; i < 128; i++) if (want[i] != applied_[i]) { applied_[i] = want[i]; out_.ev(want[i] ? pmorhc::HE_FX_ON : pmorhc::HE_FX_OFF, (uint16_t)i, 0.f); }
         // pads whose core effect scales with the FSR amount (s = max(FSR, bank amt) in fx_v2.cpp) are inert at FSR 0: a pad press with no CC64 squeeze did nothing (ISO-LO/MD/HI, OCT+/-, SHUF, FREEZ).
         // While one is held the engine floors the FSR at 0.6; neuralgrid's own CC64 (when higher) wins. DRONE mixes by the LIDAR value: held = lidar 0.7.
-        const bool needF = ids[24] || ids[25] || ids[26] || ids[48] || ids[49] || ids[66] || ids[85], drone = ids[84];
+        const bool needF = ids[24] || ids[25] || ids[26] || ids[48] || ids[49] || ids[66] || ids[85] || ids[95], drone = ids[84];
         if (needF != needFsr_) { needFsr_ = needF; fsrSync(); }
         if (drone != drone_) { drone_ = drone; out_.ev(pmorhc::HE_CTL, 2, drone ? 0.7f : 0.f); }
-        for (int c = 0; c < 8; c++) if (eng[c] != engApplied_[c]) { engApplied_[c] = eng[c]; out_.ev(EX_PAD, (uint16_t)c, eng[c] ? 1.f : 0.f); }
+        for (int c = 0; c < 9; c++) if (eng[c] != engApplied_[c]) { engApplied_[c] = eng[c]; out_.ev(EX_PAD, (uint16_t)c, eng[c] ? 1.f : 0.f); }
     }
     void fsrSync() {
         float t = haveBase_ ? base_ : 0.f; if (needFsr_ && t < 0.6f) t = 0.6f;       // CC64 (the grid already substitutes a touched softpot into it)

@@ -8,7 +8,7 @@
 //     113 slow/chorus v<64: wet of a half-speed tape shifter (progressive slow-down), v>64: wet of a stereo chorus
 //     114 crush/dist  v<64: wet of a bit/rate crusher, v>64: wet of a tanh distortion
 //     115 speed       continuous rate 2^((v-64)/64) in [0.5, 2] (passes 2/3 and 3/2 with a +-0.03 detent), wet = d (crossfade from 64)
-//   pad effects (EX_PAD, momentary): stutter ST4/ST8/ST16/ST32/BZZ (mul 4/2/1/0.5/0.5), HALF (rate 0.5), DBL (2), STOP (0.06): wet 1 while held, 0 on release.
+//   pad effects (EX_PAD, momentary): stutter ST4/ST8/ST16/ST32/BZZ (mul 4/2/1/0.5/0.5), HALF (rate 0.5), DBL (2), STOP (0.06), LOOP (last 16*(0.25+0.75*FSR) steps looped): wet 1 while held, 0 on release.
 #pragma once
 #include <stdint.h>
 #include <string.h>
@@ -27,7 +27,7 @@ struct LinSlew {
 class PostFx {
 public:
     static constexpr uint32_t RING = 1u << 17, RMASK = RING - 1, LOOPMAX = 110000u, SHW = 4096u;
-    enum Pad { P_ST4 = 0, P_ST8, P_ST16, P_ST32, P_BZZ, P_HALF, P_DBL, P_STOP, P_N };
+    enum Pad { P_ST4 = 0, P_ST8, P_ST16, P_ST32, P_BZZ, P_HALF, P_DBL, P_STOP, P_LOOP, P_N };
 
     PostFx() { reset(); }
     void reset() {
@@ -37,7 +37,15 @@ public:
         rateA_ = rateB_ = 1.f; tgtA_ = tgtB_ = 1.f; shA_ = Shifter(); shB_ = Shifter(); shB_.d = (float)SHW * 0.25f; chPh_ = 0.f; holdN_ = 0; holdL_ = holdR_ = 0.f; retarget_();
     }
     void macro(int k, float v) { if (k >= 0 && k < 4) { mv_[k] = v; retarget_(); } }
-    void pad(int code, bool on) { if (code >= 0 && code < P_N) { pad_[code] = on; retarget_(); } }
+    // LOOP (slot 15, FX id 95): pmor_core's E6_LOOP writes then reads the same ring slot (a pass-through by construction, fx_v2.cpp), so the engine owns it:
+    // the last bar is captured at the press and looped while held. Length = 16 steps * (0.25 + 0.75 * FSR) like the core's intended law, FSR = the engine's current
+    // FSR target (the router floors it at 0.6 while LOOP is held; neuralgrid's CC64 wins when higher). Fixed at the press so a moving FSR does not restart the loop.
+    void setFsr(float f) { fsr_ = f < 0.f ? 0.f : f > 1.f ? 1.f : f; }
+    void pad(int code, bool on) {
+        if (code < 0 || code >= P_N) return;
+        if (code == P_LOOP && on && !pad_[P_LOOP]) loopMul_ = 16.f * (0.25f + 0.75f * fsr_);
+        pad_[code] = on; retarget_();
+    }
     bool idle() const { return wSt_.idle() && wSpA_.idle() && wSpB_.idle() && wCh_.idle() && wCr_.idle() && wDi_.idle(); }
     float wetNow(int which) const { return which == 0 ? wSt_.v : which == 1 ? wSpA_.v : which == 2 ? wSpB_.v : which == 3 ? wCh_.v : which == 4 ? wCr_.v : wDi_.v; }
 
@@ -106,6 +114,7 @@ private:
         float st = mv_[0] == 64.f ? 0.f : d0, mul = mv_[0] < 64.f ? (d0 < 0.5f ? 4.f : 2.f) : (d0 < 0.5f ? 1.f : 0.5f);
         static const float PM[5] = {4.f, 2.f, 1.f, 0.5f, 0.5f};
         for (int p = 0; p < 5; p++) if (pad_[p]) { st = 1.f; mul = PM[p]; }
+        if (pad_[P_LOOP]) { st = 1.f; mul = loopMul_; }
         wSt_.t = st; mulT_ = mul;
         float rb = 0.5f, wb = mv_[1] < 64.f ? d1 : 0.f;
         if (pad_[P_HALF]) { wb = 1.f; rb = 0.5f; } else if (pad_[P_DBL]) { wb = 1.f; rb = 2.f; } else if (pad_[P_STOP]) { wb = 1.f; rb = 0.06f; }
@@ -118,7 +127,7 @@ private:
     }
     float rl_[RING], rr_[RING]; uint32_t w_ = 0;
     float ll_[LOOPMAX], lr_[LOOPMAX]; uint32_t lpos_ = 0, llen_ = 0; bool latched_ = false; float lmul_ = 0.f, mulT_ = 1.f;
-    float mv_[4]; bool pad_[P_N];
+    float mv_[4]; bool pad_[P_N]; float fsr_ = 0.f, loopMul_ = 11.2f;
     LinSlew wSt_, wSpA_, wSpB_, wCh_, wCr_, wDi_;
     float rateA_ = 1.f, rateB_ = 1.f, tgtA_ = 1.f, tgtB_ = 1.f; Shifter shA_, shB_;
     float chPh_ = 0.f, holdL_ = 0.f, holdR_ = 0.f; int holdN_ = 0;

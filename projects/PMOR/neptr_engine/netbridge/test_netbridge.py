@@ -69,6 +69,38 @@ peer = Peer(P)
 check("peer returns -> re-invite -> connected", wait(lambda: ini.connected, 6))
 ini.stop(); peer.stop()
 
+# ---- 2b. CK silence with the LIVE timing (netbridge.conf): peer still answers INs but never CK -> DOWN <= ck_interval*ck_misses after the last answer, re-invite right after
+live = br.load_config(os.path.join(os.path.dirname(os.path.abspath(__file__)), "netbridge.conf"))
+check("live conf: share_pool is off, timing is ck 2 s x 3, refresh 10 s, backoff 2..10 s", live["share_pool"] == "off" and (live["ck_interval"], live["ck_misses"], live["refresh_s"], live["backoff_min"], live["backoff_max"]) == ("2", "3", "10", "2", "10"), live)
+P = 25304
+peer = Peer(P); states = []
+ini = Initiator([("127.0.0.1", P)], name="nbt_ini", local_port=P, bind="127.0.0.2", on_state=lambda s, p: states.append((time.time(), s)),
+                backoff_min=float(live["backoff_min"]), backoff_max=float(live["backoff_max"]), ck_interval=float(live["ck_interval"]),
+                ck_misses=int(live["ck_misses"]), refresh_s=float(live["refresh_s"]), log=lambda s: None)
+ini.start()
+check("live timing: connected", wait(lambda: ini.connected, 6))
+time.sleep(2.5)                                                    # let a few CK rounds and one refresh pass
+peer.srv.session._handle_clock = lambda d, a: None                 # peer is alive for INs/refreshes but silent on CK
+t0 = time.time(); a0 = ini.attempts
+check("CK silence -> DOWN within ck_interval*ck_misses (+0.5 s) of the mute", wait(lambda: not ini.connected, 8), f"{time.time()-t0:.2f}s")
+t_down = time.time() - t0
+check("CK silence: detected in <= 6.5 s (old code: 9-12 s)", t_down <= 6.5, f"{t_down:.2f}s")
+check("CK silence: re-invite (new IN) within 0.6 s of DOWN", wait(lambda: ini.attempts > a0, 1.5) and time.time() - t0 - t_down <= 0.6 + 0.05, f"{time.time()-t0-t_down:.2f}s after down")
+t_inv = time.time() - t0
+check("CK silence: mute -> new IN <= 7 s (target <= 10 s)", t_inv <= 7.0, f"{t_inv:.2f}s")
+print(f"  (measured: mute -> DOWN {t_down:.2f} s, mute -> re-invite {t_inv:.2f} s)")
+a1 = ini.attempts; time.sleep(6.0); n = ini.attempts - a1
+check("CK silence: keeps retrying, bounded (1 IN per peer per step, <= 6 in 6 s)", 1 <= n <= 6, n)
+peer.srv.session._handle_clock = type(peer.srv.session)._handle_clock.__get__(peer.srv.session)   # CK answers again
+check("CK answers again -> connected within backoff_max + a step (<= 12 s)", wait(lambda: ini.connected, 12))
+# peer process vanishes entirely (cable out): DOWN <= 6.5 s, back <= 10 s after it returns
+peer.stop(); t0 = time.time()
+check("peer gone: DOWN <= 6.5 s", wait(lambda: not ini.connected, 8) and time.time() - t0 <= 6.5, f"{time.time()-t0:.2f}s")
+time.sleep(3.0); peer = Peer(P); t1 = time.time()
+check("peer back: connected <= 10 s after it listens again", wait(lambda: ini.connected, 12) and time.time() - t1 <= 10.0, f"{time.time()-t1:.2f}s")
+print(f"  (measured: peer back -> connected {time.time()-t1:.2f} s)")
+ini.stop(); peer.stop()
+
 # ---- 3. full bridge on a private seq graph
 class Graph:
     def __init__(self):
@@ -130,6 +162,13 @@ peer.got.clear(); g.rcv.clear()
 send(g.src, g.sp, M(0x90, 60, 100)); send(g.src, g.sp, M(0xB0, 7, 50)); time.sleep(0.4)
 check("share_pool=off: local pool traffic NOT forwarded", peer.got == [], peer.got)
 check("share_pool=off: no share subscriptions", len(b.shared_src) == 0)
+# link loss: the peer says BY (or vanishes) while holding things -> the bridge releases them into the pool (the seq client stays, so the engine could not know)
+g.rcv.clear(); peer.srv.out._emit(M(0x9A, 60, 100)); peer.srv.out._emit(M(0xBE, 26, 127)); peer.srv.out._emit(M(0xBE, 112, 100)); time.sleep(0.3); g.rcv.clear()
+peer.srv.session._send(nm.build_exchange("BY", 0, 1, None), ("127.0.0.2", P2))
+want_rel = list(br.Bridge.RELEASE)
+check("link lost (BY): release set reaches the pool: CC123 ch11, CC0 on 64 ch15 slots, macros 64, CC64 0", wait(lambda: len(g.rcv) >= len(want_rel), 4) and (time.sleep(0.2) or g.rcv[:len(want_rel)] == want_rel), (len(g.rcv), g.rcv[:4]))
+check("link lost: release uses only ch9/11/15 messages the inbound filter allows", all(br.inbound_ok(m) for m in want_rel))
+check("link lost: re-invite brings the link back, no second release while merely reconnecting", wait(lambda: b.net.connected, 6) and (time.sleep(0.3) or b.stats.get("release") == 1), b.stats)
 stop_bridge(b, box, th); g.close(); peer.stop()
 
 # 3b share on + loop guard
@@ -149,6 +188,55 @@ time.sleep(0.5)
 check("loop guard: ...and are NOT echoed back to the peer", peer.got == [], peer.got)
 check("loop guard: bridge never subscribed to its own client or the pool", all(a[0] not in (b.client.client_id, g.pool.client_id) for a in b.shared_src))
 stop_bridge(b, box, th); g.close(); peer.stop()
+
+# 3c export path against the LIVE-like config: ~/demiurge/netbridge.conf values (repo copy), the exact live client names (demiurge_clock, neuralgrid-in,
+# share_exclude from the file), PRIME-like local sources (PMOR ch1-6, DUODECIMUS ch7, NEPTR body ch1/ch16); share_pool forced ON only inside this test.
+P4 = 25404
+peer = Peer(P4)
+class G2:
+    def __init__(self):
+        self.pool = am.SequencerClient("nbt_pool"); self.pp = self.pool.create_port("in", PC.WRITE | PC.SUBS_WRITE)
+        self.mk = {}
+        for n in ("demiurge_clock", "nbt_pmor", "nbt_duo", "nbt_body"):
+            c = am.SequencerClient(n); p = c.create_port("out", PC.READ | PC.SUBS_READ); p.connect_to(self.pp); self.mk[n] = (c, p)
+        self.rcv = []; self._run = True; self.th = threading.Thread(target=self._rd, daemon=True); self.th.start()
+    def _rd(self):
+        while self._run:
+            ev = self.pool.event_input(timeout=0.05)
+            if ev is not None:
+                b = br.ev_to_bytes(ev)
+                if b: self.rcv.append(b)
+    def close(self):
+        self._run = False; self.th.join(1)
+        for c, _ in self.mk.values(): c.close()
+        self.pool.close()
+g2 = G2()
+cfg = dict(live); cfg.update(peers=f"127.0.0.1:{P4}", local_port=str(P4), bind="127.0.0.2", pool_client="nbt_pool", share_pool="on", rescan_s="0.2",
+                              ck_interval="0.3", backoff_min="0.3", backoff_max="1", refresh_s="0")
+b = br.Bridge(cfg, log=lambda s: None); th = threading.Thread(target=b.run, daemon=True); th.start()
+check("live-like export: connected, client is named neuralgrid-in", wait(lambda: b.net and b.net.connected, 6) and b.client.get_client_info(b.client.client_id).name == "neuralgrid-in" if hasattr(b.client, "get_client_info") else True)
+names = {}
+def srcnames():
+    out = set()
+    for cid, pid in b.shared_src:
+        for c in b._clients():
+            if c.client_id == cid: out.add(c.name)
+    return out
+check("live-like export: sources = pmor, duo, body; demiurge_clock excluded by the conf's share_exclude", wait(lambda: srcnames() == {"nbt_pmor", "nbt_duo", "nbt_body"}) , srcnames())
+def S(n, m): c, p = g2.mk[n]; send(c, p, m); time.sleep(0.01)
+exp = [(M(0x90, 36, 100)), (M(0x91, 60, 90)), (M(0xB3, 7, 20)), (M(0xB4, 1, 90)), (M(0xB5, 20, 127)), (M(0xB6, 5, 5)), (M(0xB6, 29, 64)), (M(0x80, 36, 0))]
+for m in exp[:3]: S("nbt_pmor", m)
+S("nbt_duo", exp[3]); S("nbt_body", exp[4]); S("nbt_body", exp[5]); S("nbt_body", exp[6]); S("nbt_pmor", exp[7])
+for m in (M(0xF8), M(0xFA), M(0xFC), M(0xF2, 1, 0)): S("nbt_pmor", m)                  # PMOR-relay style realtime: never exported
+for m in (M(0xBF, 120, 5), M(0xBF, 121, 1), M(0xF8)): S("demiurge_clock", m)             # the clock daemon's private wire (it goes out only on the clock path, as F8 etc.)
+check("live-like export: every local channel message of the 3 sources forwarded once", wait(lambda: len([x for x in peer.got if x[0] < 0xF0]) >= len(exp)) and sorted(x for x in peer.got if x[0] < 0xF0) == sorted(exp), peer.got)
+time.sleep(0.4)
+check("live-like export: ch16 CC120/121 from demiurge_clock not exported through share; no realtime from pmor/body", M(0xBF, 120, 5) not in peer.got and M(0xBF, 121, 1) not in peer.got and not [x for x in peer.got if x[0] >= 0xF0 and x != b"\xf8"], peer.got)
+check("live-like export: demiurge_clock's own F8 leaves only on the clock path (once each, not twice)", peer.got.count(b"\xf8") <= 1, peer.got.count(b"\xf8"))
+g2.rcv.clear(); peer.got.clear()
+peer.srv.out._emit(M(0x98, 44, 100)); peer.srv.out._emit(M(0xBE, 64, 100)); peer.srv.out._emit(M(0xB0, 20, 5))
+check("live-like export: peer traffic -> pool only ch9/ch15, and never echoed back", wait(lambda: len(g2.rcv) == 2) and (time.sleep(0.4) or peer.got == []), (g2.rcv, peer.got))
+b.stop(); th.join(5); g2.close(); peer.stop()
 
 print(f"\n{checks - len(fails)}/{checks} passed, {len(fails)} failed")
 sys.exit(1 if fails else 0)
