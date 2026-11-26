@@ -3,3 +3,4 @@ build_repo/
 bin/
 __pycache__/
 renders/
+web/venv/

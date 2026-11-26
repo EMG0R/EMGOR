@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0713"><title>NEPTR / PMOR engine</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header>
+  <div class="brand">NEPTR<b>PMOR</b></div>
+  <div class="chips">
+    <span id="c-eng" class="chip2">...</span><span id="c-bpm" class="chip2">- BPM</span><span id="c-lock" class="chip2">LOCK</span><span id="c-cpu" class="chip2" title="worst callback, % of budget">-%</span>
+    <span id="c-pmor" class="chip2">PMOR</span><span id="c-ng" class="chip2">NEURALGRID</span><span id="c-cdc" class="chip2">CDC -</span>
+    <button id="fine" class="chip2 btn" title="fine drag (or hold Shift)">FINE</button>
+    <canvas id="meter" width="120" height="14"></canvas>
+  </div>
+</header>
+<div id="banner">engine offline: read-only until pmor-engine runs the control-interface build</div>
+<nav id="nav"></nav><nav id="subnav" class="sub"></nav>
+<main id="main"></main>
+<div id="toast"></div>
+<script src="/app.js"></script>
+</body></html>

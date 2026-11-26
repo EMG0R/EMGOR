@@ -74,21 +74,41 @@ public:
 
     // ---- input: one channel message. PC passes d2 = 0.
     void in(int st, int d1, int d2) {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         if (st < 0x80 || st >= 0xF0) { realtime((uint8_t)st); return; }
         const int c = st & 15, kind = st & 0xF0;
         d1 &= 127; d2 &= 127;
-        if (c <= 5) { pmor(c, kind, d1, d2); return; }
-        if (c == 8 || c == 10 || c == 14) { ng(c, kind, d1, d2); return; }
-        if (c == 15) { tempoWire(kind, d1, d2); return; }
+        if (c <= 5) { SrcScope sc(PS_PMOR); pmor(c, kind, d1, d2); return; }
+        if (c == 8 || c == 10 || c == 14) { SrcScope sc(PS_NG); ng(c, kind, d1, d2); return; }
+        if (c == 15) { SrcScope sc(PS_ENGINE); tempoWire(kind, d1, d2); return; }
         ignored++;
     }
     void realtime(uint8_t b) {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         if (b == 0xFC) { releaseAllNotes(); out_.ev(EX_STOP, 0, 0.f); }
         else if (b == 0xFA && followClock) out_.ev(EX_START, 0, 0.f);
     }
 
+    // ---- web / control-interface hold (a third source next to PMOR ch5 and neuralgrid slots; called from the control thread, so everything here takes mu_).
+    // Momentary like the other two: the FX is wanted while any source holds it. The control interface releases a client's holds when its connection drops.
+    void webFx(int id, bool on) { if (id < 0 || id > 127) return; std::lock_guard<std::recursive_mutex> lk(mu_); if (webHeld_[id] == on) return; webHeld_[id] = on; fxSync(); }
+    void webMacro(int k, int v) { if (k < 0 || k > 3) return; std::lock_guard<std::recursive_mutex> lk(mu_); macro(k, v < 0 ? 0 : v > 127 ? 127 : v); }
+    void webFsr(int v) { std::lock_guard<std::recursive_mutex> lk(mu_); if (v < 0) { if (!haveBase_) return; haveBase_ = false; base_ = 0.f; } else { base_ = (v > 127 ? 127 : v) / 127.f; haveBase_ = true; } fsrSync(); }
+    // what is engaged right now (any thread): FX ids held by anyone (core ids + engine-owned pad ids), macro values, CC64 amount, notes held.
+    struct View { bool fx[128]; int16_t macro[4]; bool macroAct[4]; int fsr; int notes; bool web[128]; };
+    void view(View& o) {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
+        static const int ENG_ID[8] = {0, 1, 2, 3, 10, 8, 9, 15};
+        for (int i = 0; i < 128; i++) { o.fx[i] = applied_[i]; o.web[i] = webHeld_[i]; }
+        for (int c = 0; c < 8; c++) if (engApplied_[c]) o.fx[ENG_ID[c]] = true;
+        for (int k = 0; k < 4; k++) { o.macro[k] = (int16_t)mv_[k]; o.macroAct[k] = mact_[k]; }
+        o.fsr = haveBase_ ? (int)(base_ * 127.f + 0.5f) : -1;
+        int n = 0; for (int i = 0; i < 128; i++) if (cnt_[i]) n += cnt_[i]; o.notes = n;
+    }
+
     // ---- a source vanished (unplug / port exit / session closed): release everything it holds, reset what it controls.
     void sourceGone(Src s) {
+        std::lock_guard<std::recursive_mutex> lk(mu_);
         if (s == SRC_PMOR) {
             releaseChannel(1); memset(p5_, 0, sizeof p5_); out_.ev(pmorhc::HE_BEND, 0, 0.f);
             for (int k = 1; k <= 6; k++) out_.ev(pmorhc::HE_CTL, (uint16_t)k, 0.f);     // sensors back to rest (bipolar axes decode to 0 at centre)
@@ -103,11 +123,12 @@ public:
             fxSync(); fsrSync();
         }
     }
-    void releaseAllNotes() { for (int c = 0; c < 16; c++) releaseChannel(c); }
+    void releaseAllNotes() { std::lock_guard<std::recursive_mutex> lk(mu_); for (int c = 0; c < 16; c++) releaseChannel(c); }
 
 private:
     EvSink& out_;
-    
+    std::recursive_mutex mu_;       // the MIDI thread owns the router; the control interface (webFx/webMacro/webFsr/view) is the only other caller
+    bool webHeld_[128] = {false};
     uint8_t  held_[16][128];      // per channel: 0 = not held, else the actual note sounded + 1 (octave shifts remembered)
     uint8_t  cnt_[128];           // how many channels hold the actual note
     bool     padHeld_[64];        // neuralgrid ch15 FX slots held
@@ -198,13 +219,15 @@ private:
     static int engCode(int id) { switch (id) { case 0: return 0; case 1: return 1; case 2: return 2; case 3: return 3; case 10: return 4; case 8: return 5; case 9: return 6; case 15: return 7; default: return -1; } }
     // wanted FX = PMOR ch5 holds | neuralgrid slot holds (momentary); engage/release only on edges
     void fxSync() {
-        bool want[128]; bool eng[8]; memset(want, 0, sizeof want); memset(eng, 0, sizeof eng);
+        bool want[128]; bool eng[8]; bool ids[128]; memset(want, 0, sizeof want); memset(eng, 0, sizeof eng); memset(ids, 0, sizeof ids);
         for (int i = 0; i < 128; i++) want[i] = p5_[i];
-        for (int s = 0; s < 64; s++) if (padHeld_[s] && map_[s] >= 0) { int c = engCode(map_[s]); if (c >= 0) eng[c] = true; else want[map_[s]] = true; }
+        for (int s = 0; s < 64; s++) if (padHeld_[s] && map_[s] >= 0) ids[map_[s]] = true;      // neuralgrid slot holds, as FX ids
+        for (int i = 0; i < 128; i++) if (webHeld_[i]) ids[i] = true;                            // control-interface holds: same treatment as neuralgrid's
+        for (int i = 0; i < 128; i++) if (ids[i]) { int c = engCode(i); if (c >= 0) eng[c] = true; else want[i] = true; }
         for (int i = 0; i < 128; i++) if (want[i] != applied_[i]) { applied_[i] = want[i]; out_.ev(want[i] ? pmorhc::HE_FX_ON : pmorhc::HE_FX_OFF, (uint16_t)i, 0.f); }
         // pads whose core effect scales with the FSR amount (s = max(FSR, bank amt) in fx_v2.cpp) are inert at FSR 0: a pad press with no CC64 squeeze did nothing (ISO-LO/MD/HI, OCT+/-, SHUF, FREEZ).
         // While one is held the engine floors the FSR at 0.6; neuralgrid's own CC64 (when higher) wins. DRONE mixes by the LIDAR value: held = lidar 0.7.
-        bool needF = false, drone = false; for (int s = 0; s < 64; s++) if (padHeld_[s]) { int id = map_[s]; if (id == 24 || id == 25 || id == 26 || id == 48 || id == 49 || id == 66 || id == 85) needF = true; if (id == 84) drone = true; }
+        const bool needF = ids[24] || ids[25] || ids[26] || ids[48] || ids[49] || ids[66] || ids[85], drone = ids[84];
         if (needF != needFsr_) { needFsr_ = needF; fsrSync(); }
         if (drone != drone_) { drone_ = drone; out_.ev(pmorhc::HE_CTL, 2, drone ? 0.7f : 0.f); }
         for (int c = 0; c < 8; c++) if (eng[c] != engApplied_[c]) { engApplied_[c] = eng[c]; out_.ev(EX_PAD, (uint16_t)c, eng[c] ? 1.f : 0.f); }

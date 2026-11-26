@@ -1,0 +1,19 @@
+# pmor-web: the web UI for the local pmor-engine (neptr_engine/web/server.py). Stdlib python from web/venv. Talks ONLY to the engine's control socket 127.0.0.1:8093.
+# Listens on 0.0.0.0:8092 (LAN + tailnet, no auth by EMGOR's default). Safe to start/stop at any time: it never touches audio, MIDI or PMOR's USB.
+# Without the control-interface engine build (bin/pmor-engine.next) it just shows "engine offline" and retries every few seconds.
+[Unit]
+Description=pmor-web (web UI for the NEPTR pmor-engine)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/EMGOR/projects/PMOR/neptr_engine/web
+ExecStart=%h/EMGOR/projects/PMOR/neptr_engine/web/venv/bin/python %h/EMGOR/projects/PMOR/neptr_engine/web/server.py --host 0.0.0.0 --port 8092 --engine 127.0.0.1:8093
+Restart=always
+RestartSec=2
+Nice=10
+CPUQuota=25%
+MemoryMax=200M
+
+[Install]
+WantedBy=default.target

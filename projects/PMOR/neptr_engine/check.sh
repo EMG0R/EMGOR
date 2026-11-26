@@ -94,6 +94,7 @@ step "state: format, truncation refusal, debounce (<=1 write/interval), atomic r
 # ---- PMOR body + neuralgrid on one engine (PMOR_BODY.md): conflict rules, BodySync, CDC part against the pty simulator
 step "PMOR body + neuralgrid: rules C1-C5, BodySync, hot-plug stress, CDC against the sim (test_body)" bash -c "$LIM timeout 300 $B/test_body $B/pmor_sim_pty | tee $B/test_body.log | tail -1 | grep -q ' 0 failed'"
 no_tx() { ! grep -n "snd_seq_event_output\|snd_seq_ev_set_source\|snd_seq_ev_set_subs" "$here/src"/*.h "$here/src"/*.cpp; }
+step "control interface (test_control: schema round trip, set/echo/precedence, FX holds, presets, rate limits, loopback-only)" bash -c "$LIM timeout 120 $B/test_control | tee $B/test_control.log | tail -1 | grep -q '^PASS'"
 step "engine never transmits MIDI (no seq output calls in src/)" no_tx
 # ---- netbridge (python venv; loopback only: private seq clients nbt_*, responder on 127.0.0.1; never the live pool, never neuralgrid)
 if [ -x "$here/netbridge/venv/bin/python" ]; then step "netbridge loopback test" bash -c "cd $here/netbridge && timeout 120 venv/bin/python test_netbridge.py | tail -3 | grep -q ' 0 failed'"; fi

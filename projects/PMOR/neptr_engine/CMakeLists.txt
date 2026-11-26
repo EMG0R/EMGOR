@@ -77,7 +77,7 @@ target_link_libraries(test_router pmor_core Threads::Threads)
 target_compile_definitions(test_router PRIVATE NEPTR_FXMAP="${CMAKE_CURRENT_SOURCE_DIR}/data/fxmap.tsv")
 
 # ---- REV gate, clock phase lock, state persistence (offline, real pmor_core)
-foreach(t test_revgate test_clocklock test_state test_body)
+foreach(t test_revgate test_clocklock test_state test_body test_control)
   add_executable(${t} tests/${t}.cpp)
   target_include_directories(${t} PRIVATE ${SRC} ${V})
   target_link_libraries(${t} pmor_core Threads::Threads)
@@ -94,3 +94,8 @@ target_compile_definitions(fx_audit PRIVATE NEPTR_FXMAP="${CMAKE_CURRENT_SOURCE_
 add_executable(test_presence tests/test_presence.cpp)
 target_include_directories(test_presence PRIVATE ${SRC} ${V} ${RT_INC})
 target_link_libraries(test_presence pmor_core Threads::Threads ${RT_LIBS})
+
+# ---- control interface: unit test + a device-less server for end-to-end checks of web/server.py (tests/ctl_serve.cpp)
+add_executable(ctl_serve tests/ctl_serve.cpp)
+target_include_directories(ctl_serve PRIVATE ${SRC} ${V})
+target_link_libraries(ctl_serve pmor_core Threads::Threads)

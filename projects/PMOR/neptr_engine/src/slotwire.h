@@ -17,7 +17,7 @@ public:
         cache.cache = pmorcache::Cache::expand(cacheDir);
         sync_.emit = [this](int sl, const std::string& path, bool hasCrc, uint32_t crc, uint32_t rate, uint32_t ch) { core_.slots.post(sl, path, hasCrc, crc, rate, ch); };
         sync_.info = [this](const std::string& s) { if (c_.onInfo) c_.onInfo(s); };
-        c_.onParam = [this](uint16_t id, float v) { core_.queue(pmorhc::HE_PARAM, id, v); };
+        c_.onParam = [this](uint16_t id, float v) { SrcScope sc(PS_PMOR); core_.queue(pmorhc::HE_PARAM, id, v); };
         c_.onSynced = [this]() { if (pull && !pulled_) { pulled_ = true; c_.pullPresets(); start_(false); } sync_.push(); };
         c_.onPool = [this]() { sync_.manifestReloaded(); sync_.push(); };
         c_.onMode = [this](const std::string&) { if (pull) start_(false); };

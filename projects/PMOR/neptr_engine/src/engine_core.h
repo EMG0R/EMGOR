@@ -36,6 +36,17 @@ namespace neptr {
 // the events pmorhc defines (HE_*) plus engine-level ones
 enum ExEv : uint8_t { EX_FSR = 32, EX_BPM, EX_START, EX_STOP, EX_RESEED, EX_PERFRESET, EX_MACRO, EX_PAD };   // EX_MACRO: id = macro 0..3 (CC112-115), v = CC value 0..127 -> PostFx;  EX_PAD: id = PostFx::Pad code, v = 1 held / 0 released   // EX_PERFRESET: PMOR's ch6 perform state back to the boot defaults (PMOR left)
 
+// Who wrote a param (last-writer bookkeeping for the control interface / web UI). Producers set the thread-local tag around their queue() calls (SrcScope);
+// an untagged producer is PS_NONE. The cid is the web client id (echo suppression: a web client is not told about its own write).
+enum ParamSrc : uint8_t { PS_NONE = 0, PS_PMOR, PS_NG, PS_WEB, PS_OSC, PS_STATE, PS_PRESET, PS_ENGINE, PS_N };
+static thread_local uint8_t  g_tlsSrc = PS_NONE;
+static thread_local uint16_t g_tlsCid = 0;
+struct SrcScope {
+    uint8_t ps; uint16_t pc;
+    explicit SrcScope(uint8_t s, uint16_t cid = 0) : ps(g_tlsSrc), pc(g_tlsCid) { g_tlsSrc = s; g_tlsCid = cid; }
+    ~SrcScope() { g_tlsSrc = ps; g_tlsCid = pc; }
+};
+
 // Anything that accepts events: the engine, or a recorder in tests.
 struct EvSink {
     virtual bool ev(uint8_t t, uint16_t id, float v) = 0;
@@ -109,6 +120,18 @@ public:
     // Param shadow for persistence (producer side only, never the audio thread): last HE_PARAM value per id.
     std::atomic<uint32_t> paramVer {0};
     void paramSnapshot(std::vector<std::pair<uint16_t, float>>& out) { lock_(); for (uint32_t i = 0; i < 65536u; i++) if (pset_[i]) out.push_back({(uint16_t)i, pval_[i]}); unlock_(); }
+    // ---- control interface (control.h): read side, any non-audio thread
+    struct ParamView { float v; uint8_t src; uint16_t cid; bool set; };
+    bool paramShadow(uint16_t id, ParamView& o) { lock_(); o = { pval_[id], psrc_[id], pcid_[id], pset_[id] != 0 }; unlock_(); return o.set; }
+    // ids written since the last call (coalesced, order of first write). false = the ring overflowed: the caller must resend everything.
+    bool drainChanges(std::vector<uint16_t>& out) {
+        lock_(); const bool ok = !chgOver_;
+        for (uint32_t i = 0; i < nchg_; i++) { out.push_back(chg_[i]); pdirty_[chg_[i]] = 0; }
+        if (chgOver_) memset(pdirty_, 0, sizeof pdirty_);
+        nchg_ = 0; chgOver_ = false; unlock_(); return ok;
+    }
+    std::atomic<uint32_t> drumHits_[16] {}, smpHits_[16] {};          // trigger counters (diffed by the control thread for the pad flash)
+    std::atomic<float> peakL {0.f}, peakR {0.f};                       // output peak since the control thread last took it (exchange 0)
     bool paramIsSet(uint16_t id) { lock_(); const bool b = pset_[id] != 0; unlock_(); return b; }      // producer side: has any source set this HE_PARAM since boot / restore
     static constexpr uint16_t ID_BPM = (uint16_t)((PD_GLOBAL << 10) | 0), ID_CLKLEAD = (uint16_t)((PD_GLOBAL << 10) | 7);
     bool queue(uint8_t t, uint16_t id, float v) {            // any producer thread
@@ -117,7 +140,11 @@ public:
             if (id == ID_CLKLEAD && lockOn) { float l = baseLeadMs + v; lock.leadMs = l < -20.f ? -20.f : l > 40.f ? 40.f : l; }
         }
         lock_();
-        if (t == pmorhc::HE_PARAM) { pval_[id] = v; pset_[id] = 1; paramVer++; }
+        if (t == pmorhc::HE_PARAM) {
+            pval_[id] = v; pset_[id] = 1; paramVer++; psrc_[id] = g_tlsSrc; pcid_[id] = g_tlsCid;
+            if (!pdirty_[id]) { pdirty_[id] = 1; if (nchg_ < CHG) chg_[nchg_++] = id; else chgOver_ = true; }
+        } else if (t == pmorhc::HE_DRUM) drumHits_[id & 15].fetch_add(1, std::memory_order_relaxed);
+        else if (t == pmorhc::HE_SMP) smpHits_[id & 15].fetch_add(1, std::memory_order_relaxed);
         size_t w = pw_.load(std::memory_order_relaxed), r = pr_.load(std::memory_order_acquire);
         bool ok = ((w + 1) % PQ) != r;
         if (ok) { pq_[w] = { t, id, v }; pw_.store((w + 1) % PQ, std::memory_order_release); } else dropped++;
@@ -181,6 +208,8 @@ public:
             pk_[pkN_ % PKN] = m; pkN_++;
         }
         post_.process(l, r, n, clk.step_samples);               // macros + engine-owned pad FX (post_fx.h); bit-transparent while every wet is 0
+        { float a = 0.f, b = 0.f; for (size_t i = 0; i < n; i++) { const float x = fabsf(l[i]), y = fabsf(r[i]); if (x > a) a = x; if (y > b) b = y; }
+          if (a > peakL.load(std::memory_order_relaxed)) peakL.store(a, std::memory_order_relaxed); if (b > peakR.load(std::memory_order_relaxed)) peakR.store(b, std::memory_order_relaxed); }
         blocks.fetch_add(1, std::memory_order_relaxed); rendered_ += (uint32_t)n;
     }
 
@@ -244,6 +273,8 @@ private:
     CEv cq_[CQ]; std::atomic<size_t> cw_ {0}, cr_ {0};
     struct TimeMap { std::atomic<uint32_t> seq {0}; int64_t wall = 0; uint32_t pos = 0; std::atomic<bool> valid {false}; } tm_;
     float pval_[65536]; uint8_t pset_[65536] = {0};
+    uint8_t psrc_[65536] = {0}; uint16_t pcid_[65536] = {0}; uint8_t pdirty_[65536] = {0};
+    static constexpr uint32_t CHG = 4096; uint16_t chg_[CHG]; uint32_t nchg_ = 0; bool chgOver_ = false;
     uint32_t rendered_ = 0;                                // samples rendered so far == the core's own sample index of the NEXT block's first sample
     Ev pq_[PQ];
     std::atomic<size_t> pw_ {0}, pr_ {0};

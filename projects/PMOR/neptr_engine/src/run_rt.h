@@ -6,6 +6,8 @@
 //   Optional OSC (conf osc_port): /pmor/param, /pmor/tempo, /pmor/join, /pmor/drum.
 // Config file (key = value, '#' comments), default ~/demiurge/pmor_engine.conf, every key optional:
 //   fxmap = PATH (default ~/demiurge/pmor_fxmap.tsv, else built-in bank 1)   cache = DIR (~/demiurge/pmor_cache)   cdc = off|auto|PATH (auto: PMOR body control, HELLO STUDIO; off = leave PMOR alone)
+//   ctl_port = N (8093, off = no control interface; 127.0.0.1 only: the web UI's door, control.h)   web_to_pmor = on|off (off: a web SET is NOT forwarded to PMOR; a SET_PARAM dirties PMOR's patch and PMOR autosaves to its SD)
+//   presets = DIR (~/demiurge/state/pmor_presets)   samples = DIR (~/demiurge/state/pmor_samples, .aud)
 //   osc_port = N (off)   octprob = 0..1 (0)   follow_clock = on|off (on)   cpu = N (no pinning)   rt = N (SCHED_FIFO priority of the MIDI thread, off)
 //   rev_gate = on|off (on: REV pressed with a silent last beat passes dry instead of rendering silence)   clock_lock = on|off (on: grid phase locked to demiurge_clock, needs follow_clock)
 //   state = PATH|off (~/demiurge/state/pmor_engine_state.json: latches/macros/CC64/params remembered across restarts)
@@ -30,6 +32,7 @@
 #include "state_store.h"
 #include "engine_defaults.h"
 #include "body_sync.h"
+#include "control.h"
 
 namespace neptr {
 
@@ -83,8 +86,8 @@ static int cmdRun(int argc, char** argv) {
     else fprintf(stderr, "pmor-engine: no fxmap at %s: bank 1 only\n", fxmap.c_str());
 
     static StateStore* store = nullptr; const std::string statePath = get("state", H + "/demiurge/state/pmor_engine_state.json");
-    if (statePath != "off") { store = new StateStore(statePath, router, core); store->restoreFromFile(); }   // restore BEFORE the first callback; later events (neuralgrid resend, PMOR CDC sync) overwrite
-    applyEngineDefaults(core);                                                    // engine default sounds (engine_defaults.h): only ids nothing set (restored state wins), then they persist like any param
+    if (statePath != "off") { store = new StateStore(statePath, router, core); SrcScope sc(PS_STATE); store->restoreFromFile(); }   // restore BEFORE the first callback; later events (neuralgrid resend, PMOR CDC sync) overwrite
+    { SrcScope sc(PS_ENGINE); applyEngineDefaults(core); }                                                    // engine default sounds (engine_defaults.h): only ids nothing set (restored state wins), then they persist like any param
     if (store) { store->start(); store->writeNow(); }                             // the defaults are now ordinary params: persisted from the first write on
 
     jack_status_t st; jack_client_t* jc = jack_client_open("pmor_engine", JackNoStartServer, &st);
@@ -120,11 +123,22 @@ static int cmdRun(int argc, char** argv) {
     lo_server_thread osc = nullptr;
     if (get("osc_port", "") != "") {
         osc = lo_server_thread_new(get("osc_port", "").c_str(), [](int, const char* m, const char* t) { fprintf(stderr, "osc error %s %s\n", m ? m : "", t ? t : ""); });
-        lo_server_thread_add_method(osc, "/pmor/param", "if", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { host.setParam((uint16_t)a[0]->i, a[1]->f); core.queue(pmorhc::HE_PARAM, (uint16_t)a[0]->i, a[1]->f); return 0; }, nullptr);
-        lo_server_thread_add_method(osc, "/pmor/tempo", "f", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { host.setTempo(a[0]->f); core.queue(EX_BPM, 0, a[0]->f); return 0; }, nullptr);
+        lo_server_thread_add_method(osc, "/pmor/param", "if", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { SrcScope sc(PS_OSC); host.setParam((uint16_t)a[0]->i, a[1]->f); core.queue(pmorhc::HE_PARAM, (uint16_t)a[0]->i, a[1]->f); return 0; }, nullptr);
+        lo_server_thread_add_method(osc, "/pmor/tempo", "f", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { SrcScope sc(PS_OSC); host.setTempo(a[0]->f); core.queue(EX_BPM, 0, a[0]->f); return 0; }, nullptr);
         lo_server_thread_add_method(osc, "/pmor/join", "i", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { host.join(a[0]->i); return 0; }, nullptr);
-        lo_server_thread_add_method(osc, "/pmor/drum", "if", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { core.queue(pmorhc::HE_DRUM, (uint16_t)(a[0]->i & 15), a[1]->f); return 0; }, nullptr);
+        lo_server_thread_add_method(osc, "/pmor/drum", "if", [](const char*, const char*, lo_arg** a, int, lo_message, void*) { SrcScope sc(PS_OSC); core.queue(pmorhc::HE_DRUM, (uint16_t)(a[0]->i & 15), a[1]->f); return 0; }, nullptr);
         lo_server_thread_start(osc);
+    }
+    static Control* ctl = nullptr; const std::string ctlPort = get("ctl_port", "8093");
+    if (ctlPort != "off" && ctlPort != "") {
+        Control::Deps d; d.core = &core; d.router = &router; d.presetsDir = get("presets", H + "/demiurge/state/pmor_presets"); d.samplesDir = get("samples", H + "/demiurge/state/pmor_samples");
+        d.status = [cdc](CtlStatus& st) {
+            st.cb = g_cb.load(); st.overrun = g_overrun.load(); st.xrun = g_xrun.load(); st.worstPpm = g_worst_ppm.load(); st.midiEvents = pool.events.load(); st.pmor = (int)pool.pmorPresent.load(); st.ng = (int)pool.ngPresent.load();
+            st.stateWrites = store ? store->writes.load() : 0u; st.cdc = cdc != "off" ? host.client().stateName() : "off"; st.lockOn = core.lockOn ? 1 : 0; st.running = core.lock.running() ? 1 : 0;
+            core.lock.ferr(&st.ferrMean, &st.ferrP99, &st.ferrMax); st.bpm = clk.bpm; st.bodySync = body.enabled ? 1 : 0; };
+        if (cdc != "off" && get("web_to_pmor", "off") == "on") d.toPmor = [](uint16_t id, float v) { host.setParam(id, v); };
+        ctl = new Control(d); const int bp = ctl->start(atoi(ctlPort.c_str()));
+        if (bp < 0) fprintf(stderr, "pmor-engine: control interface: cannot bind 127.0.0.1:%s (web UI offline; audio unaffected)\n", ctlPort.c_str()); else fprintf(stderr, "pmor-engine: control interface on 127.0.0.1:%d (web_to_pmor %s)\n", bp, d.toPmor ? "on" : "off");
     }
     jack_activate(jc);                    // NO jack_connect anywhere: wiring belongs to the Demiurge launcher
     signal(SIGINT, [](int) { g_stop = true; }); signal(SIGTERM, [](int) { g_stop = true; });
@@ -144,6 +158,7 @@ static int cmdRun(int argc, char** argv) {
             g_worst_ppm = 0;
         }
     }
+    if (ctl) ctl->stop();
     if (store) store->stop();
     jack_client_close(jc); pool.run = false; mt.join(); if (cdc != "off") host.stop(); if (osc) lo_server_thread_free(osc);
     return 0;
