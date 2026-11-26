@@ -4,6 +4,9 @@
 //   Resync: read EIO/EOF/ENODEV, vanished path, Client link-lost, or STATUS mode != the mode we asked for (device fell back to STANDALONE) -> close/re-HELLO, full resync from PMOR.
 //   The host never pushes remembered state back. Everything touching Client runs on this thread; other threads post closures through post().
 #pragma once
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -118,7 +121,13 @@ private:
                 if (pf.revents & POLLIN) {
                     for (;;) {
                         ssize_t n = ::read(fd_, buf, sizeof buf);
-                        if (n > 0) { c_.feed(buf, (size_t)n); continue; }
+                        if (n > 0) {
+                            const bool nohello = memmem(buf, (size_t)n, " nohello", 8) != nullptr;          // current firmware answers every command with `ERR <cmd> nohello` once it is back in STANDALONE (it no longer answers STATUS)
+                            c_.feed(buf, (size_t)n);
+                            uint32_t tn = nowMs_();
+                            if (nohello && c_.state() == pmorhost::Client::READY && tn - lastNoHello_ > 1000) { lastNoHello_ = tn; say_("device answered nohello (fell back to STANDALONE): re-HELLO"); resyncs++; c_.connect(mode); }
+                            continue;
+                        }
                         if (n == 0) break;                              // raw termios VMIN=0/VTIME=0: read returns 0 when nothing is pending (not EOF); a vanished device shows as POLLHUP/POLLERR/EIO
                         if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
                         dead = true; why = strerror(errno); break;                                    // 0 or EIO/ENODEV: the device is gone
@@ -142,7 +151,7 @@ private:
     }
     pmorhost::Client c_;
     std::string out_, path_;
-    int fd_ = -1;
+    int fd_ = -1; uint32_t lastNoHello_ = 0;
     std::atomic<bool> run_ {false};
     std::thread th_;
     std::mutex m_;

@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
     EXPECT(waitFor([&] { return host.state == pmorhost::Client::READY && synced >= 1; }, 8000), "READY + synced within 8 s (state %d)", host.state.load());
     EXPECT(c.hello["mode"] == "STUDIO" && c.hello["proto"] == "1", "HELLO STUDIO proto=1 (mode=%s proto=%s)", c.hello["mode"].c_str(), c.hello["proto"].c_str());
     EXPECT(!c.schemaHash.empty() && strcasecmp(c.schemaHash.c_str(), c.hello["schema"].c_str()) == 0, "recomputed schema hash == HELLO schema (%s / %s)", c.schemaHash.c_str(), c.hello["schema"].c_str());
-    EXPECT(pmorSchemaCount() == 648 && strcasecmp(c.hello["schema"].c_str(), "D5796435") == 0, "flashed schema pinned: 648 entries, hash D5796435 (core %zu, hello %s)", pmorSchemaCount(), c.hello["schema"].c_str());
+    EXPECT(pmorSchemaCount() == 1853 && strcasecmp(c.hello["schema"].c_str(), "487E825A") == 0, "current schema pinned (drift alarm): 1853 entries, hash 487E825A (core %zu, hello %s)", pmorSchemaCount(), c.hello["schema"].c_str());
     EXPECT(c.schemaCount == pmorSchemaCount() && c.params.size() == pmorSchemaCount(), "schema %zu ids, params mirrored %zu (core has %zu)", c.schemaCount, c.params.size(), pmorSchemaCount());
     EXPECT(c.seq.size() == 3, "GET_SEQ 0..2 pulled (%zu)", c.seq.size());
     EXPECT(host.portOpen && simQ().find("mode=STUDIO") != std::string::npos, "device side is in STUDIO");

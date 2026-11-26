@@ -36,6 +36,7 @@ static void pump() {
 }
 
 int main() {
+    setvbuf(stdin, nullptr, _IONBF, 0);          // poll() on fd 0 must see every pending line: stdio read-ahead hid back-to-back commands (hang)
     sim::boot(); newPty();
     char line[256];
     struct pollfd pf = { 0, POLLIN, 0 };

@@ -1,6 +1,6 @@
 # pmor-engine on NEPTR: activation (written 2026-11-26)
 
-Status: BUILT, TESTED OFFLINE, NOT INSTALLED INTO LIVE, NOT STARTED. Nothing below has been run against the live graph. Activation needs EMGOR's go and an audio restart (NEPTR asks).
+Status: BUILT, TESTED OFFLINE, files installed, NOT in live.conf, NOT STARTED. Nothing below has been run against the live graph. Activation needs EMGOR's go and an audio restart (NEPTR asks).
 rtpmidid is NOT in trixie / Pi OS repos (`apt-cache policy rtpmidid` empty after `apt-get update`): the neuralgrid link has no initiator yet (section 6).
 
 ## 1. What runs
@@ -21,7 +21,7 @@ Optional (conf): PMOR CDC host (`cdc = auto`: HELLO STUDIO, params, sample pulls
 | PMOR (NEPTR mode) | 16 + realtime | F8/FA/FB/FC/F2, CC112 tap, 116, 117, 119, 120, 121 | ignored (see 4) |
 | neuralgrid (contract v2) | 9 | notes 36..51 = 36+pad (KICK A/B 44,45, SNARE 46,47, HAT 38,39, PERC 36,37) | drum pad |
 | neuralgrid | 11 | notes (C3..C5 region), Program Change 0-7 | synth voice; PC = algo THIEF FM WAVE PLUCK SUPER CZ FOLD ADD; CC123 on ch9/ch11 = release that channel |
-| neuralgrid | 15 | CC0-63 FX slot (127/0), CC64 FSR, CC112-115 macros, CC20-27 raw softpot | FX via `pmor_fxmap.tsv`; FSR; macros (crossfade); softpot touched (>0) replaces CC64 |
+| neuralgrid | 15 | CC0-63 FX slot (127/0), CC64 FSR, CC112-115 macros | FX via `pmor_fxmap.tsv`; FSR (CC64, last writer; the grid already puts a touched softpot into CC64); macros (crossfade). NOTE: the brief's "CC20-27 raw softpot" cannot coexist with FX slots 20-27 on the same channel, so the engine treats ch15 CC20-27 as FX slots (as PMOR_REMOTE.md lists no raw-softpot CC); needs neuralgrid's confirmation |
 | neuralgrid | 10, 12, 13, 14 | dropped by contract v2 | ignored |
 | NEPTR body (Teensy bridge) | 1 | CC only (enc 20-26, 70-76, 60-68, 77, 27-36, 78/79), no notes | ignored by the engine (ch1 CCs) |
 | NEPTR body | 16 | CC113 arcade tap | ignored |
@@ -34,7 +34,7 @@ Only channels 1-6 / 9 / 11 / 15 are ever acted on; everything else is dropped in
 
 ## 3. Pool consumer audit (READ-ONLY; nothing was edited). Live orc: ~/NEPTR_phase4/csound/midi_handler.orc (csound reads only `-M 14:0`)
 HIT 1 (REQUIRED before activation). `midi_handler.orc:631` passes ANY CC with `kCh != 7` into channel-agnostic dispatch (nav 70/73, toggles 71-76, rotary 20-26, expr 29, looper 71-76, menus 71-76, poly-delay 110/111). Consequences once the new sources share the pool:
- - neuralgrid ch15 CC20-26 (raw softpot, the contract sends 20-27) and CC29 would turn NEPTR's rotary handlers.
+ - neuralgrid ch15 FX slots 20-26 and 29 (and 60-63 etc.) are plain CCs on ch15: CC20-26 would turn NEPTR's rotary handlers, CC29 the expression handler.
  - PMOR ch5 CCs are FX ids (20-26, 29, 70-76, 110, 111 all occur) -> toggles/rotaries/poly-delay fire.
  - PMOR ch4 CC110/111 (seed) and ch6 CC20-26 hit the same handlers.
  Proposed fix (one line, deny-list so every current sender keeps working; kCh is 1-based as in the existing `kCh != 7`):
@@ -60,18 +60,10 @@ Not packaged. neuralgrid is the AppleMIDI RESPONDER (UDP 5004/5005, Python insid
 `aconnect neuralgrid-in:0 "Midi Through":0` and `aconnect demiurge_clock:0 neuralgrid-in:0`. Never `aconnect "Midi Through" neuralgrid-in`.
 Presence: the engine rescans the seq graph on every client/port exit and every 2 s; neuralgrid = any client or port named *neuralgrid*, PMOR = USB vendor cafe card or a client named *pmor*. Present -> absent releases that source's notes/FX/FSR (tested).
 
-## 7. Install (needs no go: files only) and the exact live.conf stanza (needs the go)
-```
-sudo install -d /opt/demiurge/bin ~/demiurge/stages
-[ -e /opt/demiurge/bin/pmor-engine ] && sudo cp -a /opt/demiurge/bin/pmor-engine /opt/demiurge/bin/pmor-engine.bak-20261126
-sudo install -m 755 ~/EMGOR/projects/PMOR/neptr_engine/bin/pmor-engine /opt/demiurge/bin/pmor-engine
-cp ~/EMGOR/projects/PMOR/neptr_engine/data/fxmap.tsv ~/demiurge/pmor_fxmap.tsv
-cp ~/EMGOR/projects/PMOR/neptr_engine/data/pmor_engine.conf ~/demiurge/pmor_engine.conf
-# the launcher's cpp stage = a .cpp path whose sibling binary (no extension, newer than the .cpp) is run by demiurge-run-cpp
-echo '// pmor-engine stage stub: the binary next to this file is run; see ~/EMGOR/projects/PMOR/neptr_engine/ACTIVATE.md' > ~/demiurge/stages/pmor_engine.cpp
-sleep 1; install -m 755 /opt/demiurge/bin/pmor-engine ~/demiurge/stages/pmor_engine
-```
-(install step 1-4 are already done by the builder where marked in the report; the stub + stage binary are in place unless the report says otherwise.)
+## 7. Install (DONE by the builder 2026-11-26, files only) and the exact live.conf stanza (needs the go)
+Built on twink (Pi 5, aarch64, `taskset -c 0-2`, -j2; an earlier first compile of the same tree was on gorcave before the host rule changed). Binary sha256 80f567e4c409...; rendered bit-identical on PRIME and twink.
+Installed: `/opt/demiurge/bin/pmor-engine` (no previous file, so no .bak), `~/demiurge/stages/pmor_engine` (copy of the binary, newer than its stub) + `~/demiurge/stages/pmor_engine.cpp` (stub; the launcher treats a `.cpp` stage whose sibling binary is newer as built and runs the binary: do NOT touch/edit the stub afterwards), `~/demiurge/pmor_fxmap.tsv`, `~/demiurge/pmor_engine.conf` (all keys commented = defaults), `~/demiurge/pmor_rtpmidid.ini`, `~/.config/systemd/user/pmor-engine.service` (disabled, inactive). Source of the binary: `~/EMGOR/projects/PMOR/neptr_engine/bin/pmor-engine` (untracked).
+To redo by hand: `sudo install -m 755 bin/pmor-engine /opt/demiurge/bin/pmor-engine; cp data/fxmap.tsv ~/demiurge/pmor_fxmap.tsv; sleep 1; install -m 755 /opt/demiurge/bin/pmor-engine ~/demiurge/stages/pmor_engine` (binary must stay newer than the .cpp).
 live.conf: add a SECOND, parallel chain block (blocks run in parallel and all feed `out`; csound's block is untouched):
 ```
 chain =

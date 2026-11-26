@@ -9,6 +9,8 @@
 #include <thread>
 #include <atomic>
 #include <math.h>
+#include <unistd.h>
+#include <sys/wait.h>
 #include "ng_router.h"
 
 using namespace neptr;
@@ -70,9 +72,8 @@ static void test_contract() {
     bool centre = true; for (int y = 2; y < 6; y++) for (int x = 2; x < 6; x++) centre &= r.fxForSlot(y * 8 + x) == (y - 2) * 4 + (x - 2); CHECK(centre, "centre 4x4 slots = PMOR bank 1 ids 0..15 in order");
     // FSR: CC64, then a touched softpot overrides it
     s.clear(); cc(r, 15, 64, 127); Rec::E e; CHECK(s.last(EX_FSR, e) && fabsf(e.v - 1.f) < 1e-6f, "CC64 127 -> FSR 1.0");
-    cc(r, 15, 21, 32); CHECK(s.last(EX_FSR, e) && fabsf(e.v - 32 / 127.f) < 1e-6f, "touched softpot (CC21=32) replaces CC64");
-    cc(r, 15, 64, 100); CHECK(s.last(EX_FSR, e) && fabsf(e.v - 32 / 127.f) < 1e-6f, "CC64 while a softpot is held does not override the softpot");
-    cc(r, 15, 21, 0); CHECK(s.last(EX_FSR, e) && fabsf(e.v - 100 / 127.f) < 1e-6f, "softpot release -> back to CC64");
+    s.clear(); cc(r, 15, 21, 127); CHECK(s.count(HE_FX_ON, 3) == 1 && s.count(EX_FSR) == 0, "CC21 on ch15 is FX slot 21 (ST32), NOT a softpot: no FSR change"); cc(r, 15, 21, 0);
+    s.clear(); cc(r, 15, 64, 20); CHECK(s.last(EX_FSR, e) && fabsf(e.v - 20 / 127.f) < 1e-6f, "CC64 later value wins (last writer)");
     // macros: neutral = nothing, away from 64 = effect + FSR depth (crossfade), back = release
     Rec s2; Router m(s2); loadTable(m);
     cc(m, 15, 112, 64); CHECK(s2.e.empty(), "macro at 64 (neutral) does nothing");
@@ -135,25 +136,35 @@ static void render(EngineCore& c, std::vector<float>& out, size_t frames, size_t
 static double rms(const std::vector<float>& v, size_t a, size_t b) { double s = 0; for (size_t i = a; i < b; i++) s += (double)v[i] * v[i]; return b > a ? sqrt(s / (b - a)) : 0; }
 
 static std::vector<float> scenario(size_t chunk, bool tail) {
-    static EngineCore* c = nullptr; delete c; c = new EngineCore; c->boot(true);
+    static EngineCore* c = nullptr; delete c; c = new EngineCore; c->boot(true); c->reseed(0);        // pmor_core keeps RNG state in statics across boots: reseed(0) = the original fixed seeds, so repeated scenarios compare
     Router r(*c); loadTable(r);
-    std::vector<float> out; const size_t S = 48000 / 4;           // 250 ms steps, a multiple of 256
+    std::vector<float> out; const size_t S = 12288;               // ~256 ms steps, a multiple of every callback size under test
     r.in(0xC0 | 10, 1, 0);                                       // FM
     on(r, 2, 57); on(r, 11, 64); on(r, 9, 36); on(r, 1, 37); cc(r, 15, 27, 127);   // PMOR synth + ng synth + drums from both + CHOR
     render(*c, out, S, chunk);
     on(r, 9, 44); cc(r, 15, 64, 80); render(*c, out, S, chunk);
-    if (tail) { r.sourceGone(SRC_NG); render(*c, out, S, chunk); r.sourceGone(SRC_PMOR); render(*c, out, 48000 * 8, chunk); }
+    if (tail) { r.sourceGone(SRC_NG); render(*c, out, S, chunk); r.sourceGone(SRC_PMOR); render(*c, out, 49152 * 1 + 48000 * 7 - (48000 * 7) % 256, chunk); }
     return out;
+}
+// pmor_core keeps RNG/state in statics that boot() does not reset, so two scenarios in one process are not comparable: every scenario runs in a fresh forked child
+// (the parent never renders before forking, so every child starts from the identical pristine process image).
+static std::vector<float> scenarioFork(size_t chunk, bool tail) {
+    int p[2]; if (pipe(p)) return {};
+    pid_t pid = fork();
+    if (pid == 0) { close(p[0]); auto v = scenario(chunk, tail); uint64_t n = v.size(); (void)!write(p[1], &n, sizeof n); size_t o = 0; while (o < n * sizeof(float)) { ssize_t w = write(p[1], (const char*)v.data() + o, n * sizeof(float) - o); if (w <= 0) break; o += (size_t)w; } _exit(0); }
+    close(p[1]); uint64_t n = 0; std::vector<float> v; if (read(p[0], &n, sizeof n) == sizeof n) { v.resize(n); size_t o = 0; while (o < n * sizeof(float)) { ssize_t r = read(p[0], (char*)v.data() + o, n * sizeof(float) - o); if (r <= 0) break; o += (size_t)r; } }
+    close(p[0]); int st; waitpid(pid, &st, 0); return v;
 }
 static void test_core() {
     printf("[real core]\n");
-    auto a = scenario(64, true);
-    const size_t S = 12000, held = rms(a, 0, 2 * S * 2) > 0 ? 0 : 0; (void)held;
+    auto a = scenarioFork(64, true);
+    const size_t S = 12288;
     double playing = rms(a, 0, 2 * S * 2), end = rms(a, a.size() - 2 * 48000 * 2, a.size());
     CHECK(playing > 1e-3, "audible while two sources play (rms %.5f)", playing);
     CHECK(end < 1e-4, "silent 6-8 s after both sources vanish (rms %.7f): no stuck notes", end);
     bool fin = true; for (float x : a) fin &= std::isfinite(x); CHECK(fin, "no NaN / inf");
-    auto b = scenario(256, true), c = scenario(128, true);
+    auto a2 = scenarioFork(64, true); CHECK(a.size() == a2.size() && !memcmp(a.data(), a2.data(), a.size() * sizeof(float)), "same scenario twice, same callback size: bit-identical (determinism baseline)");
+    auto b = scenarioFork(256, true), c = scenarioFork(128, true);
     CHECK(a.size() == b.size() && !memcmp(a.data(), b.data(), a.size() * sizeof(float)), "callback size 64 vs 256: bit-identical (%zu samples)", a.size());
     CHECK(a.size() == c.size() && !memcmp(a.data(), c.data(), a.size() * sizeof(float)), "callback size 64 vs 128: bit-identical");
     // odd callback sizes: events land between calls, so exact equality is not promised; length and sanity are

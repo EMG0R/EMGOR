@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <vector>
 #include "config.h"
-#include "pmor_hostctl.h"
 #include "shared_state.h"
 #include "clock.h"
 #include "sequencer.h"
@@ -23,6 +22,7 @@
 #include "metro.h"
 #include "params.h"
 #include "render.h"
+#include "pmor_hostctl.h"
 #include "pmor_notepad.h"
 #include "takefile.h"
 
@@ -45,6 +45,7 @@ static void writeMid(const std::string& dir, const std::string& name, const std:
     FILE* o = fopen((dir + "/" + name + ".mid").c_str(), "wb"); fwrite(f.data(), 1, f.size(), o); fclose(o);
 }
 static void emit(const std::string& dir, const std::string& name, double secs, std::vector<E> ev) {
+    for (auto& e : ev) e.t = llround(e.t * 960.0) / 960.0;           // snap to the SMF tick grid (1 tick = 50 samples) so the text take and its .mid twin carry identical times
     std::stable_sort(ev.begin(), ev.end(), [](const E& a, const E& b) { return a.t < b.t; }); writeTxt(dir, name, secs, ev); writeMid(dir, name, ev); }
 
 static int gen(const std::string& dir) {
@@ -59,7 +60,7 @@ static int gen(const std::string& dir) {
       for (int i = 1; i <= 6; i++) v.push_back({0.5 + i * 0.1, 0xB3, i, 20 + 17 * i});
       for (int fx = 0; fx < 8; fx++) { v.push_back({0.3 + fx * 0.5, 0xB4, fx, 127}); v.push_back({0.7 + fx * 0.5, 0xB4, fx, 0}); } emit(dir, "fx_sensors", 5.0, v); }
     { std::vector<E> v; auto seed = [&](double t, int a, int b, int c, int d) { v.push_back({t, 0xB3, 110, a}); v.push_back({t, 0xB3, 111, b}); v.push_back({t, 0xB3, 112, c}); v.push_back({t, 0xB3, 113, d}); };
-      for (int fx = 0; fx < 8; fx++) { v.push_back({0.1, 0xB4, fx, 127}); }
+      for (int fx = 5; fx < 8; fx++) { v.push_back({0.1, 0xB4, fx, 127}); }          // CHOR PAN CRUSH (holding REV = fx 4 with nothing latched renders pure silence in pmor_core)
       seed(0.2, 1, 2, 3, 4);
       for (int i = 0; i < 24; i++) v.push_back({0.25 + i * 0.1, 0x90, 36 + (int)(rnd() % 16), 100});
       seed(2.8, 99, 17, 5, 120);

@@ -1,7 +1,7 @@
 // ng_router.h -- ONE merged MIDI stream (the shared Demiurge pool, Midi Through 14:0) -> engine events, partitioned BY CHANNEL.
 // The pool strips the sender, so a source is identified by the channels it owns (EMGOR 2026-11-26: "shared midi pool ... make sure pmor and neuralgrid dont conflict"):
 //   PMOR hardware   ch1-6 (idx0-5): ch1 drum notes 36+pad, ch2 synth notes + bend, ch3 sampler notes, ch4 CC1-6 sensors + CC110-113 seed, ch5 CC = FX id engage, ch6 FX/perform CCs
-//   neuralgrid (contract v2, one drum + one synth track)  ch9 drums (36..51), ch11 synth notes + Program Change 0-7 = algo, ch15 control (CC0-63 FX slots, CC64 FSR, CC112-115 macros, CC20-27 softpots).
+//   neuralgrid (contract v2, one drum + one synth track)  ch9 drums (36..51), ch11 synth notes + Program Change 0-7 = algo, ch15 control (CC0-63 FX slots, CC64 FSR, CC112-115 macros). CC20-27 are FX SLOTS 20-27 here: there is no separate raw-softpot CC on ch15 (a touched softpot already replaces the FSR value grid-side, via CC64).
 //                   ch10, 12, 13, 14 are dropped: ignored
 //   everything else (ch7 DUODECIMUS, ch8, ch16 except Demiurge's tempo wire CC120/121, Teensy body ch1 CCs) is not ours: ignored. ch1 CCs are ignored (PMOR sends only notes on ch1).
 // Realtime: FA = re-anchor the engine's own grid, FC = release held synth notes, F8/FB/F2 ignored; the engine can never emit clock, so it cannot become a master.
@@ -23,7 +23,7 @@ class Router {
 public:
     explicit Router(EvSink& s) : out_(s) {
         memset(held_, 0, sizeof held_); memset(cnt_, 0, sizeof cnt_); memset(padHeld_, 0, sizeof padHeld_); memset(p5_, 0, sizeof p5_);
-        memset(applied_, 0, sizeof applied_); memset(soft_, 0, sizeof soft_);
+        memset(applied_, 0, sizeof applied_);
         for (int i = 0; i < 64; i++) map_[i] = -1;
         loadDefaults();
         for (int k = 0; k < 4; k++) { mv_[k] = 64; mact_[k] = false; }
@@ -80,9 +80,9 @@ public:
             fxSync();
         } else {
             releaseChannel(10);
-            memset(padHeld_, 0, sizeof padHeld_); memset(soft_, 0, sizeof soft_); haveBase_ = false;
+            memset(padHeld_, 0, sizeof padHeld_); haveBase_ = false;
             for (int k = 0; k < 4; k++) { mv_[k] = 64; mact_[k] = false; }
-            fxSync();
+            fxSync(); fsrSync();
         }
     }
     void releaseAllNotes() { for (int c = 0; c < 16; c++) releaseChannel(c); }
@@ -96,7 +96,7 @@ private:
     bool     applied_[128];       // FX ids currently engaged in the engine by this router
     int16_t  map_[64]; int16_t mlo_[4], mhi_[4];
     int      mv_[4]; bool mact_[4];            // macro values (64 neutral) + active (hysteresis)
-    uint8_t  soft_[8]; bool haveBase_ = false; float base_ = 0.f;
+    bool haveBase_ = false; float base_ = 0.f;
     float    lastFsr_ = -1.f;
     uint32_t seed_[4] {0, 0, 0, 0};
     int      tmsb_ = -1;
@@ -155,7 +155,6 @@ private:
         if (cc < 64) { if (padHeld_[cc] != (v >= 64)) { padHeld_[cc] = v >= 64; fxSync(); } return; }
         if (cc == 64) { base_ = v / 127.f; haveBase_ = true; fsrSync(); return; }
         if (cc >= 112 && cc <= 115) { macro(cc - 112, v); return; }
-        if (cc >= 20 && cc <= 27) { soft_[cc - 20] = (uint8_t)v; fsrSync(); return; }             // raw softpot: >0 = touched, replaces CC64 while touched
         ignored++;
     }
     static float depth(int v) { return v >= 64 ? (v - 64) / 63.f : (64 - v) / 64.f; }
@@ -173,8 +172,7 @@ private:
         for (int i = 0; i < 128; i++) if (want[i] != applied_[i]) { applied_[i] = want[i]; out_.ev(want[i] ? pmorhc::HE_FX_ON : pmorhc::HE_FX_OFF, (uint16_t)i, 0.f); }
     }
     void fsrSync() {
-        float soft = 0.f; bool touched = false; for (int i = 0; i < 8; i++) if (soft_[i]) { touched = true; if (soft_[i] / 127.f > soft) soft = soft_[i] / 127.f; }
-        float t = touched ? soft : (haveBase_ ? base_ : 0.f);
+        float t = haveBase_ ? base_ : 0.f;                            // CC64 (the grid already substitutes a touched softpot into it)
         for (int k = 0; k < 4; k++) if (mact_[k]) { float d = depth(mv_[k]); if (d > t) t = d; }
         if (t != lastFsr_ && (lastFsr_ >= 0.f || t > 0.f)) { lastFsr_ = t; out_.ev(EX_FSR, 0, t); }
     }
