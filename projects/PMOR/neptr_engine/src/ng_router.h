@@ -28,7 +28,7 @@ class Router {
 public:
     explicit Router(EvSink& s) : out_(s) {
         memset(held_, 0, sizeof held_); memset(cnt_, 0, sizeof cnt_); memset(padHeld_, 0, sizeof padHeld_); memset(p5_, 0, sizeof p5_);
-        memset(applied_, 0, sizeof applied_);
+        memset(applied_, 0, sizeof applied_); memset(engApplied_, 0, sizeof engApplied_);
         for (int i = 0; i < 16; i++) { dT_[i] = -1; dS_[i] = -1; } for (int i = 0; i < 128; i++) { nT_[i] = -1; nS_[i] = -1; }
         for (int i = 0; i < 64; i++) map_[i] = -1;
         loadDefaults();
@@ -64,16 +64,12 @@ public:
         for (int i = 0; i < 64; i++) map_[i] = m[i]; for (int k = 0; k < 4; k++) { mlo_[k] = lo[k]; mhi_[k] = hi[k]; }
         return true;
     }
-    // ---- persisted neuralgrid state (state_store.h). The shadow follows what neuralgrid COMMANDED (ch15 slot latches, CC112-115 macros, CC64); sourceGone() does not touch it,
-    // so a neuralgrid that was away at shutdown is still remembered. Written by the MIDI thread, read by the state-writer thread under mu_.
+    // ---- persistence: NOTHING of neuralgrid's momentary state is remembered (pads and macros are momentary; an effect is never restored after a restart).
+    // Kept as an empty shell so state_store.h / old state files keep parsing; only the synth algo + engine params (EngineCore::paramSnapshot) persist.
     struct Persist { bool held[64]; int16_t mv[4]; bool mset[4]; int base; Persist() { memset(held, 0, sizeof held); for (int k = 0; k < 4; k++) { mv[k] = 64; mset[k] = false; } base = -1; } };
     std::atomic<uint32_t> persistVer {0};
-    Persist persist() { std::lock_guard<std::mutex> g(mu_); return sh_; }
-    void restore(const Persist& p) {              // replays through the normal input path, so FX/macro/FSR events are exactly what live traffic would emit
-        for (int s = 0; s < 64; s++) if (p.held[s]) in(0xBE, s, 127);
-        for (int k = 0; k < 4; k++) if (p.mset[k]) in(0xBE, 112 + k, p.mv[k]);
-        if (p.base >= 0) in(0xBE, 64, p.base);
-    }
+    Persist persist() { return Persist(); }
+    void restore(const Persist&) {}
     int fxForSlot(int s) const { return (s >= 0 && s < 64) ? map_[s] : -1; }
 
     // ---- input: one channel message. PC passes d2 = 0.
@@ -102,8 +98,8 @@ public:
         } else {
             releaseChannel(10);
             for (int i = 0; i < 16; i++) { dT_[i] = -1; dS_[i] = -1; }
-            memset(padHeld_, 0, sizeof padHeld_); haveBase_ = false;
-            for (int k = 0; k < 4; k++) { mv_[k] = 64; mact_[k] = false; }
+            memset(padHeld_, 0, sizeof padHeld_); haveBase_ = false; needFsr_ = false;
+            for (int k = 0; k < 4; k++) if (mv_[k] != 64 || mact_[k]) { mv_[k] = 64; mact_[k] = false; out_.ev(EX_MACRO, (uint16_t)k, 64.f); }
             fxSync(); fsrSync();
         }
     }
@@ -111,11 +107,12 @@ public:
 
 private:
     EvSink& out_;
-    std::mutex mu_; Persist sh_;
+    
     uint8_t  held_[16][128];      // per channel: 0 = not held, else the actual note sounded + 1 (octave shifts remembered)
     uint8_t  cnt_[128];           // how many channels hold the actual note
     bool     padHeld_[64];        // neuralgrid ch15 FX slots held
     bool     p5_[128];            // PMOR ch5 FX engage
+    bool     engApplied_[8]; bool needFsr_ = false, drone_ = false;
     bool     applied_[128];       // FX ids currently engaged in the engine by this router
     int16_t  map_[64]; int16_t mlo_[4], mhi_[4];
     int      mv_[4]; bool mact_[4];            // macro values (64 neutral) + active (hysteresis)
@@ -190,31 +187,30 @@ private:
     }
 
     void ctl15(int cc, int v) {
-        { std::lock_guard<std::mutex> g(mu_);
-          if (cc < 64) sh_.held[cc] = v >= 64; else if (cc == 64) sh_.base = v; else if (cc >= 112 && cc <= 115) { sh_.mv[cc - 112] = (int16_t)v; sh_.mset[cc - 112] = true; }
-          if (cc < 64 || cc == 64 || (cc >= 112 && cc <= 115)) persistVer++; }
         if (cc < 64) { if (padHeld_[cc] != (v >= 64)) { padHeld_[cc] = v >= 64; fxSync(); } return; }
         if (cc == 64) { base_ = v / 127.f; haveBase_ = true; fsrSync(); return; }
         if (cc >= 112 && cc <= 115) { macro(cc - 112, v); return; }
         ignored++;
     }
-    static float depth(int v) { return v >= 64 ? (v - 64) / 63.f : (64 - v) / 64.f; }
-    void macro(int k, int v) {
-        mv_[k] = v; const float d = depth(v);
-        if (!mact_[k] && d > 0.06f) mact_[k] = true; else if (mact_[k] && d < 0.03f) mact_[k] = false;
-        fxSync(); fsrSync();
-    }
-    // wanted FX = PMOR ch5 holds | neuralgrid slot holds | active macros; engage/release only on edges
+    // macros: continuous. The value goes to the engine (PostFx) which owns the wet/dry law; 64 = neutral = bit-dry. No threshold, no FX engage.
+    void macro(int k, int v) { if (v == mv_[k]) return; mv_[k] = v; mact_[k] = (v != 64); out_.ev(EX_MACRO, (uint16_t)k, (float)v); }
+    // Engine-owned pad effects (post_fx.h): ids the notes-only core cannot play. Only neuralgrid holds map here; PMOR's ch5 holds still go to the core (PMOR sequences its own retriggers).
+    static int engCode(int id) { switch (id) { case 0: return 0; case 1: return 1; case 2: return 2; case 3: return 3; case 10: return 4; case 8: return 5; case 9: return 6; case 15: return 7; default: return -1; } }
+    // wanted FX = PMOR ch5 holds | neuralgrid slot holds (momentary); engage/release only on edges
     void fxSync() {
-        bool want[128]; memset(want, 0, sizeof want);
+        bool want[128]; bool eng[8]; memset(want, 0, sizeof want); memset(eng, 0, sizeof eng);
         for (int i = 0; i < 128; i++) want[i] = p5_[i];
-        for (int s = 0; s < 64; s++) if (padHeld_[s] && map_[s] >= 0) want[map_[s]] = true;
-        for (int k = 0; k < 4; k++) if (mact_[k]) { int e = mv_[k] < 64 ? mlo_[k] : mhi_[k]; if (e >= 0 && e < 128) want[e] = true; }
+        for (int s = 0; s < 64; s++) if (padHeld_[s] && map_[s] >= 0) { int c = engCode(map_[s]); if (c >= 0) eng[c] = true; else want[map_[s]] = true; }
         for (int i = 0; i < 128; i++) if (want[i] != applied_[i]) { applied_[i] = want[i]; out_.ev(want[i] ? pmorhc::HE_FX_ON : pmorhc::HE_FX_OFF, (uint16_t)i, 0.f); }
+        // pads whose core effect scales with the FSR amount (s = max(FSR, bank amt) in fx_v2.cpp) are inert at FSR 0: a pad press with no CC64 squeeze did nothing (ISO-LO/MD/HI, OCT+/-, SHUF, FREEZ).
+        // While one is held the engine floors the FSR at 0.6; neuralgrid's own CC64 (when higher) wins. DRONE mixes by the LIDAR value: held = lidar 0.7.
+        bool needF = false, drone = false; for (int s = 0; s < 64; s++) if (padHeld_[s]) { int id = map_[s]; if (id == 24 || id == 25 || id == 26 || id == 48 || id == 49 || id == 66 || id == 85) needF = true; if (id == 84) drone = true; }
+        if (needF != needFsr_) { needFsr_ = needF; fsrSync(); }
+        if (drone != drone_) { drone_ = drone; out_.ev(pmorhc::HE_CTL, 2, drone ? 0.7f : 0.f); }
+        for (int c = 0; c < 8; c++) if (eng[c] != engApplied_[c]) { engApplied_[c] = eng[c]; out_.ev(EX_PAD, (uint16_t)c, eng[c] ? 1.f : 0.f); }
     }
     void fsrSync() {
-        float t = haveBase_ ? base_ : 0.f;                            // CC64 (the grid already substitutes a touched softpot into it)
-        for (int k = 0; k < 4; k++) if (mact_[k]) { float d = depth(mv_[k]); if (d > t) t = d; }
+        float t = haveBase_ ? base_ : 0.f; if (needFsr_ && t < 0.6f) t = 0.6f;       // CC64 (the grid already substitutes a touched softpot into it)
         if (t != lastFsr_ && (lastFsr_ >= 0.f || t > 0.f)) { lastFsr_ = t; out_.ev(EX_FSR, 0, t); }
     }
     // Demiurge's canonical tempo wire (demiurge-transport.h): ch16 CC120 MSB + CC121 LSB, bpm = 40 + w * 360 / 16383

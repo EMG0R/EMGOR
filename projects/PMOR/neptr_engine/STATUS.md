@@ -15,3 +15,5 @@ Not verified live: the wall-clock stamp path of the phase lock, the bridge again
 
 ## 2026-11-26 third build (PMOR body)
 `bin/pmor-engine.next` sha256 7303384c457f..., check.sh ALL PASS (test_body 97/97, goldens bit-exact). Details and questions: PMOR_BODY.md. Not verified live.
+
+2026-11-26 (late): `bin/pmor-engine.next` rebuilt (twink): engine-owned stutter / speed (post_fx.h), continuous macros CC112-115 (64 = bit-dry), momentary pads with no persisted latches, FSR/lidar floors for FSR-gated pads, ng presence fix (nonblocking seq), chill kick defaults. FX_AUDIT.md has the per-slot table and the measurements. NOT swapped in: NEPTR installs it. Persisted state now holds only the synth algo + engine params.

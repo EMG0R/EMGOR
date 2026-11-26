@@ -28,12 +28,13 @@
 #include <vector>
 #include <utility>
 #include "clock_lock.h"
+#include "post_fx.h"
 #include <functional>
 
 namespace neptr {
 
 // the events pmorhc defines (HE_*) plus engine-level ones
-enum ExEv : uint8_t { EX_FSR = 32, EX_BPM, EX_START, EX_STOP, EX_RESEED, EX_PERFRESET };   // EX_PERFRESET: PMOR's ch6 perform state back to the boot defaults (PMOR left)
+enum ExEv : uint8_t { EX_FSR = 32, EX_BPM, EX_START, EX_STOP, EX_RESEED, EX_PERFRESET, EX_MACRO, EX_PAD };   // EX_MACRO: id = macro 0..3 (CC112-115), v = CC value 0..127 -> PostFx;  EX_PAD: id = PostFx::Pad code, v = 1 held / 0 released   // EX_PERFRESET: PMOR's ch6 perform state back to the boot defaults (PMOR left)
 
 // Anything that accepts events: the engine, or a recorder in tests.
 struct EvSink {
@@ -87,6 +88,7 @@ public:
         if (((w + 1) % CQ) == r) { lockDrops++; return false; }
         cq_[w] = { (uint8_t)k, stamp, spp }; cw_.store((w + 1) % CQ, std::memory_order_release); return true;
     }
+    const PostFx& post() const { return post_; }
     uint32_t renderedSamples() const { return rendered_; }
     uint32_t pendingParams() const { size_t w = pw_.load(), r = pr_.load(); uint32_t n = 0; for (; r != w; r = (r + 1) % PQ) if (pq_[r].t == pmorhc::HE_PARAM) n++; return n; }   // tests / stats, any thread (approximate)
 
@@ -100,13 +102,14 @@ public:
         pmorSchemaInit();
         fill_ = BLOCK; fsrOwned_ = false; fsrTarget_ = fsrCur_ = 0.f; pmorFsr_ = 0.f;
         memset(pk_, 0, sizeof pk_); pkN_ = 0; revOn_ = false;
-        lock.resetAll(); rendered_ = 0; cr_ = cw_ = 0;
+        lock.resetAll(); rendered_ = 0; cr_ = cw_ = 0; post_.reset();
     }
 
     bool ev(uint8_t t, uint16_t id, float v) override { return queue(t, id, v); }
     // Param shadow for persistence (producer side only, never the audio thread): last HE_PARAM value per id.
     std::atomic<uint32_t> paramVer {0};
     void paramSnapshot(std::vector<std::pair<uint16_t, float>>& out) { lock_(); for (uint32_t i = 0; i < 65536u; i++) if (pset_[i]) out.push_back({(uint16_t)i, pval_[i]}); unlock_(); }
+    bool paramIsSet(uint16_t id) { lock_(); const bool b = pset_[id] != 0; unlock_(); return b; }      // producer side: has any source set this HE_PARAM since boot / restore
     static constexpr uint16_t ID_BPM = (uint16_t)((PD_GLOBAL << 10) | 0), ID_CLKLEAD = (uint16_t)((PD_GLOBAL << 10) | 7);
     bool queue(uint8_t t, uint16_t id, float v) {            // any producer thread
         if (t == pmorhc::HE_PARAM) {
@@ -177,6 +180,7 @@ public:
             float m = 0.f; for (size_t i = 0; i < n; i++) { float a = fabsf(l[i]), b = fabsf(r[i]); if (a > m) m = a; if (b > m) m = b; }
             pk_[pkN_ % PKN] = m; pkN_++;
         }
+        post_.process(l, r, n, clk.step_samples);               // macros + engine-owned pad FX (post_fx.h); bit-transparent while every wet is 0
         blocks.fetch_add(1, std::memory_order_relaxed); rendered_ += (uint32_t)n;
     }
 
@@ -203,6 +207,8 @@ private:
             case EX_BPM:    clockSetBpm(e.v); lock.wireTempo(rendered_); break;
             case EX_START:  clockReanchorNow(); pmorSetTransportRun(true); break;
             case EX_STOP:   break;                              // the engine's grid keeps counting; notes are released by the router
+            case EX_MACRO:  post_.macro((int)e.id, e.v); break;
+            case EX_PAD:    post_.pad((int)e.id, e.v >= 0.5f); break;
             case EX_RESEED: pmorReseed((uint32_t)e.v & 0x0FFFFFFFu); break;
             case EX_PERFRESET:                                  // PMOR gone: its perform state (ch6 CC1/2/3+35/4/8-11/12) must not stay latched in the engine. Boot defaults (fxInit/synthInit).
                 fx.tilt_t = 1.f; syn.perf_env_macro = 0.5f; syn.perf_octave = 0.f; st_.octMsb = 64; st_.octLsb = 0;
@@ -244,6 +250,7 @@ private:
     std::atomic<int64_t> reseed_ {-1};
     std::atomic_flag lk_ = ATOMIC_FLAG_INIT;
     pmorhc::State st_;
+    PostFx post_;
     uint32_t seed_[4] {0, 0, 0, 0};
     float sl_[BLOCK], sr_[BLOCK]; size_t fill_ = BLOCK;
     bool fsrOwned_ = false; float fsrTarget_ = 0.f, fsrCur_ = 0.f, pmorFsr_ = 0.f;   // pmorFsr_ = PMOR's ch6 CC1 as 0..1

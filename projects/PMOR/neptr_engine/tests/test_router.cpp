@@ -72,18 +72,24 @@ static void test_contract() {
     bool centre = true; for (int y = 2; y < 6; y++) for (int x = 2; x < 6; x++) centre &= r.fxForSlot(y * 8 + x) == (y - 2) * 4 + (x - 2); CHECK(centre, "centre 4x4 slots = PMOR bank 1 ids 0..15 in order");
     // FSR: CC64, then a touched softpot overrides it
     s.clear(); cc(r, 15, 64, 127); Rec::E e; CHECK(s.last(EX_FSR, e) && fabsf(e.v - 1.f) < 1e-6f, "CC64 127 -> FSR 1.0");
-    s.clear(); cc(r, 15, 21, 127); CHECK(s.count(HE_FX_ON, 3) == 1 && s.count(EX_FSR) == 0, "CC21 on ch15 is FX slot 21 (ST32), NOT a softpot: no FSR change"); cc(r, 15, 21, 0);
+    s.clear(); cc(r, 15, 21, 127); CHECK(s.count(EX_PAD, 3) == 1 && s.count(EX_FSR) == 0, "CC21 on ch15 is FX slot 21 (ST32 = engine pad 3), NOT a softpot: no FSR change"); cc(r, 15, 21, 0); CHECK(s.count(EX_PAD, 3) == 2 && s.last(EX_PAD, e) && e.v == 0.f, "slot 21 CC 0 releases the pad (momentary)");
     s.clear(); cc(r, 15, 64, 20); CHECK(s.last(EX_FSR, e) && fabsf(e.v - 20 / 127.f) < 1e-6f, "CC64 later value wins (last writer)");
-    // macros: neutral = nothing, away from 64 = effect + FSR depth (crossfade), back = release
+    // macros: continuous. The router only forwards the CC value (EX_MACRO); 64 = neutral. No FX engage, no FSR, no threshold.
     Rec s2; Router m(s2); loadTable(m);
     cc(m, 15, 112, 64); CHECK(s2.e.empty(), "macro at 64 (neutral) does nothing");
-    cc(m, 15, 112, 127); CHECK(s2.count(HE_FX_ON, 2) == 1 && s2.last(EX_FSR, e) && e.v > 0.99f, "CC112 127 -> ST16 on, FSR depth 1");
-    cc(m, 15, 112, 96); CHECK(s2.last(EX_FSR, e) && fabsf(e.v - 32 / 63.f) < 1e-5f, "CC112 96 -> half depth (crossfade)");
-    cc(m, 15, 112, 10); CHECK(s2.count(HE_FX_ON, 0) == 1 && s2.count(HE_FX_OFF, 2) == 1, "CC112 below 64 swaps to ST4, ST16 released");
-    cc(m, 15, 112, 64); CHECK(s2.count(HE_FX_OFF, 0) == 1 && s2.last(EX_FSR, e) && e.v == 0.f, "back to 64 -> released, FSR 0");
-    cc(m, 15, 113, 120); cc(m, 15, 114, 5); cc(m, 15, 115, 120); CHECK(s2.count(HE_FX_ON, 5) == 1 && s2.count(HE_FX_ON, 7) == 1 && s2.count(HE_FX_ON, 9) == 1, "CC113 high -> CHOR, CC114 low -> CRUSH, CC115 high -> DBL");
-    cc(m, 15, 115, 5); CHECK(s2.count(HE_FX_ON, 8) == 1, "CC115 low -> HALF");
-    cc(m, 15, 113, 5); CHECK(s2.count(HE_FX_OFF, 8) == 0, "HALF is also wanted by CC113 low: refcounted, stays on");
+    cc(m, 15, 112, 127); CHECK(s2.count(EX_MACRO, 0) == 1 && s2.count(HE_FX_ON) == 0 && s2.count(EX_FSR) == 0 && s2.last(EX_MACRO, e) && e.v == 127.f, "CC112 127 -> EX_MACRO 0 = 127 (no FX engage, no FSR)");
+    cc(m, 15, 112, 96); CHECK(s2.last(EX_MACRO, e) && e.v == 96.f && s2.count(EX_MACRO, 0) == 2, "CC112 96 -> EX_MACRO 96 (every distinct value is forwarded: no threshold)");
+    cc(m, 15, 112, 96); CHECK(s2.count(EX_MACRO, 0) == 2, "repeat value is not re-sent");
+    cc(m, 15, 112, 64); CHECK(s2.last(EX_MACRO, e) && e.v == 64.f, "back to 64 -> EX_MACRO 64");
+    cc(m, 15, 113, 120); cc(m, 15, 114, 5); cc(m, 15, 115, 120); CHECK(s2.count(EX_MACRO, 1) == 1 && s2.count(EX_MACRO, 2) == 1 && s2.count(EX_MACRO, 3) == 1 && s2.count(HE_FX_ON) == 0, "CC113/114/115 -> EX_MACRO 1/2/3 only");
+    m.sourceGone(SRC_NG); CHECK(s2.count(EX_MACRO, 1) == 2 && s2.count(EX_MACRO, 3) == 2, "neuralgrid gone: every moved macro is sent back to 64");
+    // momentary slots: engine-owned pads (stutter, HALF/DBL/STOP) go to the engine, the rest to the core; pads that need FSR/lidar floor them while held
+    Rec s3; Router q(s3); loadTable(q);
+    cc(q, 15, 34, 127); CHECK(s3.count(EX_PAD, 5) == 1 && s3.count(HE_FX_ON) == 0, "slot 34 HALF -> engine pad 5, not a core FX");
+    cc(q, 15, 34, 0); CHECK(s3.count(EX_PAD, 5) == 2, "slot 34 released");
+    cc(q, 15, 32, 127); CHECK(s3.count(HE_FX_ON, 24) == 1 && s3.last(EX_FSR, e) && fabsf(e.v - 0.6f) < 1e-6f, "slot 32 ISO-LO (FSR-gated in the core): FSR floored at 0.6 while held");
+    cc(q, 15, 32, 0); CHECK(s3.last(EX_FSR, e) && e.v == 0.f, "slot 32 released: FSR floor removed");
+    for (int i = 0; i < 64; i++) cc(q, 15, i, 0); CHECK(s3.count(EX_PAD) == 2 + 0 && s3.count(HE_FX_OFF) == 1, "all-64 zero on (re)connect after nothing held: no spurious events");
     CHECK(s.count(HE_FX_ON, 12) == 0, "(sanity) unrelated fx untouched");
 }
 
@@ -93,7 +99,7 @@ static void test_two_sources() {
     // identical CC numbers, different channels
     cc(r, 4, 110, 1); cc(r, 4, 111, 2); cc(r, 4, 112, 3); CHECK(s.count(EX_RESEED) == 0 && s.count(HE_FX_ON) == 0, "PMOR ch4 CC110-112 = seed bytes: no FX, no reseed yet");
     cc(r, 4, 113, 4); Rec::E e; CHECK(s.last(EX_RESEED, e) && (uint32_t)e.v == ((1u << 21) | (2u << 14) | (3u << 7) | 4u), "ch4 CC113 completes the 28 bit seed (%u)", (unsigned)e.v);
-    s.clear(); cc(r, 15, 112, 120); CHECK(s.count(EX_RESEED) == 0 && s.count(HE_FX_ON, 5) == 0 && s.count(HE_FX_ON, 2) == 1, "ch15 CC112 is the stutter macro, never a seed");
+    s.clear(); cc(r, 15, 112, 120); CHECK(s.count(EX_RESEED) == 0 && s.count(HE_FX_ON, 5) == 0 && s.count(EX_MACRO, 0) == 1, "ch15 CC112 is the stutter macro, never a seed");
     cc(r, 15, 112, 64);
     s.clear(); cc(r, 16, 112, 77); cc(r, 16, 116, 2); cc(r, 16, 118, 5); cc(r, 16, 119, 60); cc(r, 16, 117, 1); CHECK(s.e.empty(), "ch16 taps / clock-arm CCs (112, 116-119) make nothing (%zu events)", s.e.size());
     cc(r, 1, 29, 100); cc(r, 1, 20, 50); cc(r, 7, 14, 50); cc(r, 7, 30, 9); cc(r, 8, 64, 9); CHECK(s.e.empty(), "Teensy ch1 CCs, DUODECIMUS ch7, ch8: not ours");

@@ -28,6 +28,7 @@
 #include "cdc_host.h"
 #include "slotwire.h"
 #include "state_store.h"
+#include "engine_defaults.h"
 #include "body_sync.h"
 
 namespace neptr {
@@ -82,7 +83,9 @@ static int cmdRun(int argc, char** argv) {
     else fprintf(stderr, "pmor-engine: no fxmap at %s: bank 1 only\n", fxmap.c_str());
 
     static StateStore* store = nullptr; const std::string statePath = get("state", H + "/demiurge/state/pmor_engine_state.json");
-    if (statePath != "off") { store = new StateStore(statePath, router, core); store->restoreFromFile(); store->start(); }   // restore BEFORE the first callback; later events (neuralgrid resend, PMOR CDC sync) overwrite
+    if (statePath != "off") { store = new StateStore(statePath, router, core); store->restoreFromFile(); }   // restore BEFORE the first callback; later events (neuralgrid resend, PMOR CDC sync) overwrite
+    applyEngineDefaults(core);                                                    // engine default sounds (engine_defaults.h): only ids nothing set (restored state wins), then they persist like any param
+    if (store) { store->start(); store->writeNow(); }                             // the defaults are now ordinary params: persisted from the first write on
 
     jack_status_t st; jack_client_t* jc = jack_client_open("pmor_engine", JackNoStartServer, &st);
     if (!jc) { fprintf(stderr, "pmor-engine: no JACK server\n"); return 1; }

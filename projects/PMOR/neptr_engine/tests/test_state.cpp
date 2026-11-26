@@ -27,8 +27,8 @@ static int doWrite(const char* path, const char* out) {
     unlink(path);
     core.queue(pmorhc::HE_PARAM, 5, 0.37f); core.queue(pmorhc::HE_PARAM, 9, 0.81f);              // engine params (independent)
     r.in(0xCA, 3, 0);                                                                           // ch11 PC 3 = algo PLUCK
-    r.in(0xBE, 22, 127); r.in(0xBE, 34, 127);                                                   // ch15 latched slots (22 = FX id 48, 34 = FX id 8); not REV: it would mute the render
-    r.in(0xBE, 112, 100); r.in(0xBE, 64, 70);                                                   // macro + CC64
+    r.in(0xBE, 22, 127); r.in(0xBE, 34, 127); r.in(0xBE, 112, 100); r.in(0xBE, 64, 70);         // momentary pad / macro / CC64 traffic: must NOT reach the file, so the restored process (which never saw it) matches the writer only if its output is unaffected after release
+    r.in(0xBE, 22, 0); r.in(0xBE, 34, 0); r.in(0xBE, 112, 64); r.in(0xBE, 64, 0);
     st.writeNow();                                                                              // the writer thread's job; direct here for determinism
     // canonical order for the render (what restore replays): params by id, then slots, macros, CC64
     r.in(0x9A, 60, 110); r.in(0x98, 36, 120);                                                   // sound to compare (not part of the state)
@@ -49,7 +49,7 @@ static int doUnit(const char* dir) {
     static EngineCore core; core.boot(true); static Router r(core); static StateStore st(path, r, core, 0.5);
     r.in(0xBE, 20, 127); r.in(0xBE, 112, 99); r.in(0xBE, 64, 12); core.queue(pmorhc::HE_PARAM, 1234, 0.25f);
     st.writeNow(); StateData d; CHECK(StateStore::load(path, d), "state file written and parsed");
-    CHECK(d.p.held[20] && !d.p.held[21] && d.p.mv[0] == 99 && d.p.mset[0] && !d.p.mset[1] && d.p.base == 12, "latch/macro/CC64 round trip");
+    CHECK(!d.p.held[20] && d.p.mv[0] == 64 && !d.p.mset[0] && d.p.base == -1, "momentary state (pads, macros, CC64) is NOT persisted: nothing of it reaches the file");
     bool found = false; for (auto& p : d.params) if (p.first == 1234 && p.second == 0.25f) found = true; CHECK(found, "param round trip");
     // truncated / corrupt files are refused, never half-applied
     std::string raw; { FILE* f = fopen(path.c_str(), "r"); char b[8192]; size_t n = fread(b, 1, sizeof b, f); fclose(f); raw.assign(b, n); }

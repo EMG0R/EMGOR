@@ -34,6 +34,8 @@ public:
     void loop(const char* clientName = "pmor_engine") {
         snd_seq_t* seq;
         if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_INPUT, 0) < 0) { fprintf(stderr, "pmor-engine: alsa-seq open failed\n"); return; }
+        snd_seq_nonblock(seq, 1);      // REQUIRED: poll() says "readable", then the drain loop below must end with -EAGAIN. In blocking mode snd_seq_event_input() blocked once the FIFO was empty, so
+                                       // the rescan after the drain (and the 2 s timer) never ran: presence was frozen at the first scan (ng=0 with neuralgrid-in connected) and sourceGone never fired.
         snd_seq_set_client_name(seq, clientName);
         const int mine = snd_seq_create_simple_port(seq, "in", SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE | SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ,
                                                     SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION);
