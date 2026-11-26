@@ -12,3 +12,6 @@ vendor/ is the old stale snapshot of max/ (macbert/max 1e7f75f): no longer used 
 Next binary `bin/pmor-engine.next` (sha256 8cc48e02f3f42cd8..., built on twink, check.sh ALL PASS incl. goldens bit-exact; the live `/opt/demiurge/bin/pmor-engine` is untouched). Adds: REV gate (`rev_gate`), grid phase lock to demiurge_clock (`clock_lock`, `clock_lead_ms`; src/clock_lock.h), state persistence (`state`; src/state_store.h), PMOR presence by USB vendor cafe only, default `run` with no args, stage wrapper copy in stage/pmor_engine.sh.
 Network MIDI bridge: netbridge/ (AppleMIDI initiator + ALSA seq client neuralgrid-in, POOL_SHARING.md, user unit installed disabled, 28/28 loopback checks). Tests added to check.sh: revgate, clocklock x6, state x2, no-transmit grep; netbridge test runs from netbridge/venv on PRIME.
 Not verified live: the wall-clock stamp path of the phase lock, the bridge against the real neuralgrid (no handshake was sent), `run` of the next binary.
+
+## 2026-11-26 third build (PMOR body)
+`bin/pmor-engine.next` sha256 7303384c457f..., check.sh ALL PASS (test_body 97/97, goldens bit-exact). Details and questions: PMOR_BODY.md. Not verified live.

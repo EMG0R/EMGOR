@@ -99,3 +99,6 @@ PMOR presence (`pmor=1` with no PMOR plugged in) was the engine's own client nam
 
 ## 11. Swapping in the next binary (NEPTR; restart needs EMGOR's go)
 `bin/pmor-engine.next` (untracked, sha256 in STATUS.md) contains REV gate, clock lock, state persistence, PMOR presence fix, default `run`. Swap = `sudo install -m 755 bin/pmor-engine.next /opt/demiurge/bin/pmor-engine` (keep the old as `.bak-<date>` first) then the usual engine restart. Conf keys are all optional (`rev_gate`, `clock_lock`, `clock_lead_ms`, `state`); an empty conf = the defaults. Verify in `~/.demiurge/logs/pmor_engine.log`: `pmor=0` without PMOR, `lock=on running=1 ferr_us=<~100-400>/..`, `state_writes` > 0 after the first neuralgrid message, `state restored from` at the start of the second run. Rollback: put the `.bak` binary back and restart.
+
+## 12. PMOR body + neuralgrid on one engine (2026-11-26)
+See `PMOR_BODY.md` (control map, gaps, conflict rules, questions). `bin/pmor-engine.next` now also has BodySync (TEMPO/JOIN/guard), cross-source coalescing, FSR max, PMOR-gone perform reset, burst budgets, `cdc = auto` default, BPM param drop, CLKLEAD. New conf keys `coalesce_ms`, `body_sync`.
