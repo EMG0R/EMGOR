@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -44,6 +45,7 @@ public:
 
     void start() {
         if (run_.exchange(true)) return;
+        wake_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);          // post() wakes the poll at once (a JOIN must leave within ~1 ms of the 16th, not up to a 10 ms poll slice later)
         auto prevStatus = c_.onStatus;
         c_.onStatus = [this, prevStatus](const std::map<std::string, std::string>& m) {
             auto it = m.find("mode");
@@ -60,16 +62,18 @@ public:
         if (!run_.exchange(false)) return;
         if (th_.joinable()) th_.join();
         closePort_(false);
+        if (wake_ >= 0) { ::close(wake_); wake_ = -1; }
     }
     ~CdcHost() { stop(); }
 
-    void post(std::function<void(pmorhost::Client&)> f) { std::lock_guard<std::mutex> l(m_); cmds_.push_back(std::move(f)); }
+    void post(std::function<void(pmorhost::Client&)> f) { { std::lock_guard<std::mutex> l(m_); cmds_.push_back(std::move(f)); } kick_(); }
     void setTempo(double bpm) { post([bpm](pmorhost::Client& c) { c.setTempo(bpm); }); }       // TEMPO <bpm_milli> (resent by the Client after every resync)
     void join(int spp16)      { post([spp16](pmorhost::Client& c) { c.join(spp16); }); }       // JOIN at a 16th boundary of the host transport
     void joinPrep()           { post([](pmorhost::Client& c) { c.joinPrep(); }); }
     void setParam(uint16_t id, float v) { post([id, v](pmorhost::Client& c) { c.setParam(id, v); }); }
 
 private:
+    void kick_() { const int w = wake_; if (w >= 0) { uint64_t one = 1; if (::write(w, &one, sizeof one) < 0) { /* full counter or closing: the 10 ms poll slice still picks the command up */ } } }
     void say_(const std::string& s) { if (log) log(s); }
     static uint32_t nowMs_() { return (uint32_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -114,8 +118,10 @@ private:
                 if (fd_ < 0) { drainCmds_(); c_.tick(nowMs_() - last); last = nowMs_(); state = c_.state(); usleep(20000); continue; }
                 last = nowMs_();
             }
-            struct pollfd pf = { fd_, (short)(POLLIN | (out_.empty() ? 0 : POLLOUT)), 0 };
-            int r = ::poll(&pf, 1, 10);
+            struct pollfd pfs[2] = { { fd_, (short)(POLLIN | (out_.empty() ? 0 : POLLOUT)), 0 }, { wake_, POLLIN, 0 } };
+            struct pollfd& pf = pfs[0];
+            int r = ::poll(pfs, wake_ >= 0 ? 2 : 1, 10);
+            if (r > 0 && wake_ >= 0 && (pfs[1].revents & POLLIN)) { uint64_t x; if (::read(wake_, &x, sizeof x) < 0) { /* nothing */ } }
             bool dead = false; const char* why = "";
             if (r > 0) {
                 if (pf.revents & POLLIN) {
@@ -151,7 +157,7 @@ private:
     }
     pmorhost::Client c_;
     std::string out_, path_;
-    int fd_ = -1; uint32_t lastNoHello_ = 0;
+    int fd_ = -1, wake_ = -1; uint32_t lastNoHello_ = 0;
     std::atomic<bool> run_ {false};
     std::thread th_;
     std::mutex m_;

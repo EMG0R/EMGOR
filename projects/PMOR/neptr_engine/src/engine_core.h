@@ -28,11 +28,12 @@
 #include <vector>
 #include <utility>
 #include "clock_lock.h"
+#include <functional>
 
 namespace neptr {
 
 // the events pmorhc defines (HE_*) plus engine-level ones
-enum ExEv : uint8_t { EX_FSR = 32, EX_BPM, EX_START, EX_STOP, EX_RESEED };
+enum ExEv : uint8_t { EX_FSR = 32, EX_BPM, EX_START, EX_STOP, EX_RESEED, EX_PERFRESET };   // EX_PERFRESET: PMOR's ch6 perform state back to the boot defaults (PMOR left)
 
 // Anything that accepts events: the engine, or a recorder in tests.
 struct EvSink {
@@ -43,7 +44,7 @@ struct EvSink {
 class EngineCore : public EvSink {
 public:
     using Ev = pmorhc::Ev;
-    static constexpr size_t PQ = 2048;
+    static constexpr size_t PQ = 8192;
 
     pmorslot::Mailbox slots;            // sampler slot loads: decoded off-thread, copied in at the top of the next block
     bool silenceMetro = true;           // PMOR's record metronome never sounds through the engine. Scenario/golden mode turns it off.
@@ -63,6 +64,17 @@ public:
     bool lockOn = false;
     ClockLock lock;
     std::atomic<uint32_t> lockDrops {0};
+    // ---- tempo / lead ownership (PMOR body, PMOR_BODY.md). Off in offline/golden paths; `run` turns them on.
+    // dropBpmParam: Demiurge owns the tempo (ch16 CC120/121 wire + the phase lock). A PMOR GLOBAL BPM value (P push, resync dump, remembered state) would call clockSetBpm and fight
+    //   the lock, so it is dropped at queue(); the follower PLL inside PMOR reports ~the same number anyway.
+    // baseLeadMs: conf clock_lead_ms. PMOR's own CLKLEAD (PD_GLOBAL 7, ms, follower only) is ADDED while PMOR is the source, so the engine's FX grid sits where PMOR's notes sit.
+    bool  dropBpmParam = false;
+    float baseLeadMs = 0.f;
+    std::atomic<uint32_t> bpmDropped {0};
+    // Audio-thread cost bounds for bursts (a PMOR patch load dumps every schema param at once, ~1850 events, and posts up to 16 sample slots of 384 KB each):
+    // at most `paramBudget` HE_PARAM events and `slotBudget` sample-slot copies are applied per core block, the rest wait for the next block (order kept). 0 = unlimited (offline / golden paths).
+    uint32_t paramBudget = 0, slotBudget = 0;
+    std::function<void(float)> onBpm;                    // MIDI thread, called after an EX_BPM was queued (the owner forwards it to PMOR as TEMPO)
     static int64_t wallNs() { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000000ll + t.tv_nsec; }
     void clockIn(ClockLock::Kind k, uint16_t spp = 0) {                     // MIDI thread only
         uint32_t s0, s1; int64_t w; uint32_t pos;
@@ -76,6 +88,7 @@ public:
         cq_[w] = { (uint8_t)k, stamp, spp }; cw_.store((w + 1) % CQ, std::memory_order_release); return true;
     }
     uint32_t renderedSamples() const { return rendered_; }
+    uint32_t pendingParams() const { size_t w = pw_.load(), r = pr_.load(); uint32_t n = 0; for (; r != w; r = (r + 1) % PQ) if (pq_[r].t == pmorhc::HE_PARAM) n++; return n; }   // tests / stats, any thread (approximate)
 
     // same order as hw/boot.cpp and tests/scenario.cpp. notesOnly = generation happens ONLY on PMOR / neuralgrid; the engine plays the notes it is sent.
     void boot(bool notesOnly = true) {
@@ -85,7 +98,7 @@ public:
         seqInit(); scaleInit(); synthInit(); drumsInit(); samplerInit(); fxInit(); outputInit(); metroInit();
         g_render_notes_only = notesOnly;
         pmorSchemaInit();
-        fill_ = BLOCK; fsrOwned_ = false; fsrTarget_ = fsrCur_ = 0.f;
+        fill_ = BLOCK; fsrOwned_ = false; fsrTarget_ = fsrCur_ = 0.f; pmorFsr_ = 0.f;
         memset(pk_, 0, sizeof pk_); pkN_ = 0; revOn_ = false;
         lock.resetAll(); rendered_ = 0; cr_ = cw_ = 0;
     }
@@ -94,13 +107,20 @@ public:
     // Param shadow for persistence (producer side only, never the audio thread): last HE_PARAM value per id.
     std::atomic<uint32_t> paramVer {0};
     void paramSnapshot(std::vector<std::pair<uint16_t, float>>& out) { lock_(); for (uint32_t i = 0; i < 65536u; i++) if (pset_[i]) out.push_back({(uint16_t)i, pval_[i]}); unlock_(); }
+    static constexpr uint16_t ID_BPM = (uint16_t)((PD_GLOBAL << 10) | 0), ID_CLKLEAD = (uint16_t)((PD_GLOBAL << 10) | 7);
     bool queue(uint8_t t, uint16_t id, float v) {            // any producer thread
+        if (t == pmorhc::HE_PARAM) {
+            if (dropBpmParam && id == ID_BPM) { bpmDropped++; return true; }
+            if (id == ID_CLKLEAD && lockOn) { float l = baseLeadMs + v; lock.leadMs = l < -20.f ? -20.f : l > 40.f ? 40.f : l; }
+        }
         lock_();
         if (t == pmorhc::HE_PARAM) { pval_[id] = v; pset_[id] = 1; paramVer++; }
         size_t w = pw_.load(std::memory_order_relaxed), r = pr_.load(std::memory_order_acquire);
         bool ok = ((w + 1) % PQ) != r;
         if (ok) { pq_[w] = { t, id, v }; pw_.store((w + 1) % PQ, std::memory_order_release); } else dropped++;
-        unlock_(); return ok;
+        unlock_();
+        if (ok && t == EX_BPM && onBpm) onBpm(v);
+        return ok;
     }
     void reseed(uint32_t s28) { reseed_.store((int64_t)(s28 & 0x0FFFFFFFu), std::memory_order_release); }
 
@@ -139,15 +159,16 @@ public:
         }
         int64_t rs = reseed_.exchange(-1, std::memory_order_acq_rel);
         if (rs >= 0) pmorReseed((uint32_t)rs);
-        slots.apply();
+        if (slotBudget) applySlots_(slotBudget); else slots.apply();
         size_t rd = pr_.load(std::memory_order_relaxed); const size_t w = pw_.load(std::memory_order_acquire);
-        while (rd != w) { apply_(pq_[rd]); rd = (rd + 1) % PQ; }
+        uint32_t pb = paramBudget ? paramBudget : 0xFFFFFFFFu;
+        while (rd != w) { if (pq_[rd].t == pmorhc::HE_PARAM) { if (pb == 0) break; pb--; } apply_(pq_[rd]); rd = (rd + 1) % PQ; }
         pr_.store(rd, std::memory_order_release);
         if (fsrOwned_) {                                       // crossfade: ~13 ms one-pole toward the engine-owned FSR amount, then hand it back at 0
             fsrCur_ += (fsrTarget_ - fsrCur_) * 0.15f;
             if (fabsf(fsrTarget_ - fsrCur_) < 0.002f) fsrCur_ = fsrTarget_;
-            fx.ext_fsr = fsrCur_;
-            if (fsrCur_ == 0.f && fsrTarget_ == 0.f) fsrOwned_ = false;
+            fx.ext_fsr = fsrCur_ > pmorFsr_ ? fsrCur_ : pmorFsr_;          // the effective amount macro is the MAX of neuralgrid's (slewed) and PMOR's ch6 CC1, as PMOR itself defines it
+            if (fsrCur_ == 0.f && fsrTarget_ == 0.f) fsrOwned_ = false;     // handed back: ext_fsr already holds PMOR's value
         }
         static const float zero[BLOCK] = {0};
         if (silenceMetro) metro.level = 0.f;
@@ -160,6 +181,20 @@ public:
     }
 
 private:
+    // pmorslot::Mailbox::apply() limited to `maxSlots` slots per call (same atomics, same order: clear the bit, then take the load). Audio thread only.
+    void applySlots_(uint32_t maxSlots) {
+        uint32_t m = slots.any.load(std::memory_order_acquire); if (!m) return;
+        for (int sl = 0; sl < SMP_SLOTS && maxSlots; sl++) {
+            if (!(m & (1u << sl))) continue;
+            slots.any.fetch_and(~(1u << sl), std::memory_order_acq_rel);
+            pmorslot::Mailbox::Load* l = slots.pend[sl].exchange(nullptr); if (!l) continue;
+            smp.len[sl] = 0; const size_t n = l->pcm.size();
+            if (n) memcpy(smp_buf[sl], l->pcm.data(), n * sizeof(float));
+            smp.len[sl] = (uint32_t)n;
+            if (slots.retire[sl].exchange(l)) { /* as Mailbox::apply */ }
+            maxSlots--;
+        }
+    }
     void lock_()   { while (lk_.test_and_set(std::memory_order_acquire)) { } }
     void unlock_() { lk_.clear(std::memory_order_release); }
     void apply_(const Ev& e) {
@@ -169,6 +204,14 @@ private:
             case EX_START:  clockReanchorNow(); pmorSetTransportRun(true); break;
             case EX_STOP:   break;                              // the engine's grid keeps counting; notes are released by the router
             case EX_RESEED: pmorReseed((uint32_t)e.v & 0x0FFFFFFFu); break;
+            case EX_PERFRESET:                                  // PMOR gone: its perform state (ch6 CC1/2/3+35/4/8-11/12) must not stay latched in the engine. Boot defaults (fxInit/synthInit).
+                fx.tilt_t = 1.f; syn.perf_env_macro = 0.5f; syn.perf_octave = 0.f; st_.octMsb = 64; st_.octLsb = 0;
+                fx.perf_up = fx.perf_right = fx.perf_down = fx.perf_left = 0.f; fx.perf_engine = 0xFF;
+                pmorFsr_ = 0.f; fx.ext_fsr = fsrOwned_ ? fsrCur_ : 0.f; break;
+            case pmorhc::HE_FXCC:
+                pmorhc::apply(st_, e);
+                if (e.id == 1) { pmorFsr_ = e.v / 127.f; if (fsrOwned_) fx.ext_fsr = fsrCur_ > pmorFsr_ ? fsrCur_ : pmorFsr_; }   // pmorhc set ext_fsr = PMOR's value; while neuralgrid owns it, keep the max
+                break;
             case pmorhc::HE_FX_ON:
                 if (e.id == FX_REV_ID) {
                     if (revGate && revWindowSilent_()) { revGated++; break; }          // empty buffer: dry pass-through
@@ -203,7 +246,7 @@ private:
     pmorhc::State st_;
     uint32_t seed_[4] {0, 0, 0, 0};
     float sl_[BLOCK], sr_[BLOCK]; size_t fill_ = BLOCK;
-    bool fsrOwned_ = false; float fsrTarget_ = 0.f, fsrCur_ = 0.f;
+    bool fsrOwned_ = false; float fsrTarget_ = 0.f, fsrCur_ = 0.f, pmorFsr_ = 0.f;   // pmorFsr_ = PMOR's ch6 CC1 as 0..1
 };
 
 }  // namespace neptr

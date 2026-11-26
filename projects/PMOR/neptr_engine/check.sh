@@ -91,6 +91,8 @@ state_rt() { local d; d=$(mktemp -d /tmp/neptr_state_XXXXXX); $LIM "$B/test_stat
 step "state: write, restart (fresh process), restore -> identical next blocks" state_rt
 state_unit() { local d; d=$(mktemp -d /tmp/neptr_state_XXXXXX); $LIM "$B/test_state" unit "$d" | tail -3 | grep -q "^0 failed"; local rc=$?; rm -rf "$d"; return $rc; }
 step "state: format, truncation refusal, debounce (<=1 write/interval), atomic rename" state_unit
+# ---- PMOR body + neuralgrid on one engine (PMOR_BODY.md): conflict rules, BodySync, CDC part against the pty simulator
+step "PMOR body + neuralgrid: rules C1-C5, BodySync, hot-plug stress, CDC against the sim (test_body)" bash -c "$LIM timeout 300 $B/test_body $B/pmor_sim_pty | tee $B/test_body.log | tail -1 | grep -q ' 0 failed'"
 no_tx() { ! grep -n "snd_seq_event_output\|snd_seq_ev_set_source\|snd_seq_ev_set_subs" "$here/src"/*.h "$here/src"/*.cpp; }
 step "engine never transmits MIDI (no seq output calls in src/)" no_tx
 # ---- netbridge (python venv; loopback only: private seq clients nbt_*, responder on 127.0.0.1; never the live pool, never neuralgrid)

@@ -18,6 +18,7 @@
 #include <atomic>
 #include <string>
 #include "ng_router.h"
+#include "body_sync.h"
 #include "findport_linux.h"
 
 namespace neptr {
@@ -28,6 +29,7 @@ public:
     std::atomic<bool> run {true};
     std::atomic<uint32_t> events {0}, pmorPresent {0}, ngPresent {0};
     bool verbose = false;
+    BodySync* body = nullptr;                                   // PMOR body bridge: sees every demiurge_clock event (TEMPO/JOIN), independent of clock_lock
 
     void loop(const char* clientName = "pmor_engine") {
         snd_seq_t* seq;
@@ -67,14 +69,15 @@ public:
 
 private:
     void clockEvent_(snd_seq_event_t* ev) {
-        if (ev->source.client != clockClient_ || !core_ || !core_->lockOn) return;       // only the demiurge_clock client, only when locking
-        using K = ClockLock::Kind;
+        if (ev->source.client != clockClient_) return;                                    // only the demiurge_clock client
+        using K = ClockLock::Kind; using B = BodySync::Kind;
+        const bool lk = core_ && core_->lockOn;                                          // the phase lock needs follow_clock + clock_lock; the body bridge does not
         switch (ev->type) {
-            case SND_SEQ_EVENT_CLOCK:    core_->clockIn(K::TICK); break;
-            case SND_SEQ_EVENT_START:    core_->clockIn(K::START); break;
-            case SND_SEQ_EVENT_CONTINUE: core_->clockIn(K::CONT); break;
-            case SND_SEQ_EVENT_STOP:     core_->clockIn(K::STOP); r_.realtime(0xFC); break;      // + release held notes (router)
-            case SND_SEQ_EVENT_SONGPOS:  core_->clockIn(K::SPP, (uint16_t)(ev->data.control.value & 0x3FFF)); break;
+            case SND_SEQ_EVENT_CLOCK:    if (lk) core_->clockIn(K::TICK); if (body) body->clockEvent(B::TICK); break;
+            case SND_SEQ_EVENT_START:    if (lk) core_->clockIn(K::START); if (body) body->clockEvent(B::START); break;
+            case SND_SEQ_EVENT_CONTINUE: if (lk) core_->clockIn(K::CONT); if (body) body->clockEvent(B::CONT); break;
+            case SND_SEQ_EVENT_STOP:     if (lk) { core_->clockIn(K::STOP); r_.realtime(0xFC); } if (body) body->clockEvent(B::STOP); break;      // + release held notes (router)
+            case SND_SEQ_EVENT_SONGPOS:  if (lk) core_->clockIn(K::SPP, (uint16_t)(ev->data.control.value & 0x3FFF)); if (body) body->clockEvent(B::SPP, (uint16_t)(ev->data.control.value & 0x3FFF)); break;
             default: break;
         }
     }

@@ -5,11 +5,13 @@
 //   Optional CDC host thread (conf cdc = auto|PATH): HELLO STUDIO, params pushed by PMOR -> queue (never echoed), samples -> slot mailbox.
 //   Optional OSC (conf osc_port): /pmor/param, /pmor/tempo, /pmor/join, /pmor/drum.
 // Config file (key = value, '#' comments), default ~/demiurge/pmor_engine.conf, every key optional:
-//   fxmap = PATH (default ~/demiurge/pmor_fxmap.tsv, else built-in bank 1)   cache = DIR (~/demiurge/pmor_cache)   cdc = off|auto|PATH (off)
+//   fxmap = PATH (default ~/demiurge/pmor_fxmap.tsv, else built-in bank 1)   cache = DIR (~/demiurge/pmor_cache)   cdc = off|auto|PATH (auto: PMOR body control, HELLO STUDIO; off = leave PMOR alone)
 //   osc_port = N (off)   octprob = 0..1 (0)   follow_clock = on|off (on)   cpu = N (no pinning)   rt = N (SCHED_FIFO priority of the MIDI thread, off)
 //   rev_gate = on|off (on: REV pressed with a silent last beat passes dry instead of rendering silence)   clock_lock = on|off (on: grid phase locked to demiurge_clock, needs follow_clock)
 //   state = PATH|off (~/demiurge/state/pmor_engine_state.json: latches/macros/CC64/params remembered across restarts)
-//   clock_lead_ms = -20..40 (0: grid is held this much earlier than the followed ticks)
+//   clock_lead_ms = -20..40 (0: grid is held this much earlier than the followed ticks; PMOR's own CLKLEAD is added while PMOR is connected)
+//   coalesce_ms = 0..50 (8: the same drum pad / synth note struck by PMOR and neuralgrid within this window is ONE hit; 0 = off)
+//   body_sync = on|off (on: Demiurge tempo -> PMOR TEMPO, JOIN when PMOR connects while Demiurge plays, role=master guard; needs the demiurge_clock client)
 // The stage's seq client name must equal the stage file's basename (the launcher wires Midi Through <-> `<basename>:0`): the file is pmor_engine.
 #pragma once
 #include <jack/jack.h>
@@ -26,6 +28,7 @@
 #include "cdc_host.h"
 #include "slotwire.h"
 #include "state_store.h"
+#include "body_sync.h"
 
 namespace neptr {
 
@@ -66,8 +69,14 @@ static int cmdRun(int argc, char** argv) {
     static EngineCore core; core.boot(true); g_rt = &core;
     static Router router(core);
     core.revGate = get("rev_gate", "on") != "off";
-    core.lock.leadMs = (float)atof(get("clock_lead_ms", "0").c_str());
+    core.baseLeadMs = (float)atof(get("clock_lead_ms", "0").c_str()); core.lock.leadMs = core.baseLeadMs;
     router.followClock = get("follow_clock", "on") != "off"; core.lockOn = router.followClock && get("clock_lock", "on") != "off"; router.octProb = (float)atof(get("octprob", "0").c_str());
+    core.paramBudget = 128; core.slotBudget = 1;                                  // bound the audio-thread cost of a PMOR patch load (params / sample slots applied per 64-frame block)
+    core.dropBpmParam = router.followClock;                                      // Demiurge owns the tempo: PMOR's BPM value never reaches the grid
+    { int cm = atoi(get("coalesce_ms", "8").c_str()); router.coalesceMs = cm < 0 ? 0u : cm > 50 ? 50u : (uint32_t)cm; }
+    static BodySync body; body.enabled = router.followClock && get("body_sync", "on") != "off";
+    body.log = [](const std::string& s) { fprintf(stderr, "pmor-engine: %s\n", s.c_str()); };
+    core.onBpm = [](float b) { body.bpm(b); };
     const std::string fxmap = get("fxmap", H + "/demiurge/pmor_fxmap.tsv"); std::string err;
     if (FILE* t = fopen(fxmap.c_str(), "r")) { fclose(t); if (!router.loadMap(fxmap.c_str(), &err)) fprintf(stderr, "pmor-engine: fxmap %s: %s (built-in bank-1 table kept)\n", fxmap.c_str(), err.c_str()); else fprintf(stderr, "pmor-engine: fxmap %s loaded\n", fxmap.c_str()); }
     else fprintf(stderr, "pmor-engine: no fxmap at %s: bank 1 only\n", fxmap.c_str());
@@ -85,18 +94,24 @@ static int cmdRun(int argc, char** argv) {
     jack_set_xrun_callback(jc, [](void*) { g_xrun++; return 0; }, nullptr);
 
     // MIDI thread (pool reader). Optional pin + FIFO so a stuck core never delays note-ons; the audio thread is PipeWire's.
-    static PoolIn pool(router, &core);
+    static PoolIn pool(router, &core); pool.body = &body;
     std::thread mt([&]() {
         const int cpu = atoi(get("cpu", "-1").c_str()); if (cpu >= 0) { cpu_set_t s; CPU_ZERO(&s); CPU_SET(cpu, &s); sched_setaffinity(0, sizeof s, &s); }
         const int rtp = atoi(get("rt", "0").c_str()); if (rtp > 0) { struct sched_param sp; sp.sched_priority = rtp; if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0) fprintf(stderr, "pmor-engine: SCHED_FIFO %d refused\n", rtp); }
         pool.loop("pmor_engine");
     });
 
-    static CdcHost host; static SlotWire* wire = nullptr; const std::string cdc = get("cdc", "off");
+    static CdcHost host; static SlotWire* wire = nullptr; const std::string cdc = get("cdc", "auto");
     if (cdc != "off") {
         host.port = cdc; wire = new SlotWire(host.client(), core, get("cache", H + "/demiurge/pmor_cache"));
         host.client().onInfo = [](const std::string& s) { fprintf(stderr, "pmor-engine: CDC %s\n", s.c_str()); };
         host.log = [](const std::string& s) { fprintf(stderr, "pmor-engine: cdc %s\n", s.c_str()); };
+        body.sendTempo = [](double b) { host.setTempo(b); };
+        body.sendJoinPrep = []() { host.joinPrep(); };
+        body.sendJoin = [](int spp) { host.join(spp); };
+        body.linkReady = []() { return host.state.load() == pmorhost::Client::READY; };
+        host.client().onStatus = [](const std::map<std::string, std::string>& m) { body.status(m); };      // CdcHost::start() chains its own mode check after this
+        host.client().onJoin = [](bool ok, int spp, const std::string& t) { body.joined(ok, spp, t); };
         host.start();
     }
     lo_server_thread osc = nullptr;
@@ -114,13 +129,15 @@ static int cmdRun(int argc, char** argv) {
     int tick = 0;
     while (!g_stop) {
         usleep(100000);
-        if (wire) wire->linkChanged();
+        if (wire) { wire->linkChanged(); if (host.state.load() != pmorhost::Client::READY) body.linkLost(); }
         if (++tick % 100 == 0) {
             fprintf(stderr, "pmor-engine: cb=%u overrun=%u worst=%.1f%% of budget xrun=%u midi_events=%u dropped_ev=%u pmor=%u ng=%u\n", g_cb.load(), g_overrun.load(), g_worst_ppm.load() / 1e4,
                     g_xrun.load(), pool.events.load(), core.dropped.load(), pool.pmorPresent.load(), pool.ngPresent.load());
             uint32_t fm, fp, fx; const uint32_t fn = core.lock.ferr(&fm, &fp, &fx);
             fprintf(stderr, "pmor-engine: lock=%s running=%d ferr_us=%u/%u/%u n=%u snaps=%u slews=%u starts=%u spp=%u drops=%u rev_gated=%u bpm=%.2f state_writes=%u\n", core.lockOn ? "on" : "off", (int)core.lock.running(), fm, fp, fx, fn,
                     core.lock.snaps, core.lock.slews, core.lock.starts, core.lock.sppRepos, core.lockDrops.load(), core.revGated.load(), clk.bpm, store ? store->writes.load() : 0u);
+            if (wire) fprintf(stderr, "pmor-engine: cdc=%s state=%s opens=%u closes=%u resyncs=%u busy=%u coalesced=%llu bpm_param_dropped=%u lead_ms=%.1f %s\n", cdc.c_str(), host.client().stateName(), host.opens.load(), host.closes.load(), host.resyncs.load(), host.busyRefusals.load(),
+                              router.coalesced, core.bpmDropped.load(), core.lock.leadMs, body.statusLine().c_str());
             g_worst_ppm = 0;
         }
     }

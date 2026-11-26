@@ -6,6 +6,8 @@
 //   everything else (ch7 DUODECIMUS, ch8, ch16 except Demiurge's tempo wire CC120/121, Teensy body ch1 CCs) is not ours: ignored. ch1 CCs are ignored (PMOR sends only notes on ch1).
 // Realtime: FA = re-anchor the engine's own grid, FC = release held synth notes, F8/FB/F2 ignored; the engine can never emit clock, so it cannot become a master.
 // Per-source bookkeeping lets two sources share voices: a synth note is released only when no channel still holds it; sourceGone() releases everything one source holds.
+// Cross-source double-trigger guard (coalesceMs, `run` default 8 ms, Router default 0 = off): the SAME drum pad struck by PMOR (ch1) and neuralgrid (ch9), or the same synth note
+// struck by both, within the window is ONE hit (the first); see PMOR_BODY.md rule C3. Same-source repeats are never touched.
 // Single-threaded by contract (one MIDI reader thread / one test thread).
 #pragma once
 #include <stdint.h>
@@ -15,6 +17,7 @@
 #include <string>
 #include <mutex>
 #include <atomic>
+#include <time.h>
 #include "engine_core.h"
 
 namespace neptr {
@@ -26,6 +29,7 @@ public:
     explicit Router(EvSink& s) : out_(s) {
         memset(held_, 0, sizeof held_); memset(cnt_, 0, sizeof cnt_); memset(padHeld_, 0, sizeof padHeld_); memset(p5_, 0, sizeof p5_);
         memset(applied_, 0, sizeof applied_);
+        for (int i = 0; i < 16; i++) { dT_[i] = -1; dS_[i] = -1; } for (int i = 0; i < 128; i++) { nT_[i] = -1; nS_[i] = -1; }
         for (int i = 0; i < 64; i++) map_[i] = -1;
         loadDefaults();
         for (int k = 0; k < 4; k++) { mv_[k] = 64; mact_[k] = false; }
@@ -34,7 +38,10 @@ public:
     // ---- config
     bool followClock = true;      // FA re-anchor + Demiurge's ch16 tempo wire CC120/121
     float octProb = 0.f;          // neuralgrid synth: probability a note moves +-1 octave (default 0: already applied grid-side)
-    unsigned long long dropped = 0, ignored = 0;
+    unsigned long long dropped = 0, ignored = 0, coalesced = 0;
+    uint32_t coalesceMs = 0;                                   // cross-source same-pad / same-note guard window (0 = off)
+    int64_t (*nowFn)() = &Router::monoMs;                      // injectable clock (tests)
+    static int64_t monoMs() { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 
     void loadDefaults() {          // centre 4x4 = PMOR bank 1 (slot = y*8+x, x,y in 2..5) -> ids 0-15; the rest unmapped until a table is loaded
         for (int i = 0; i < 64; i++) map_[i] = -1;
@@ -88,10 +95,13 @@ public:
     void sourceGone(Src s) {
         if (s == SRC_PMOR) {
             releaseChannel(1); memset(p5_, 0, sizeof p5_); out_.ev(pmorhc::HE_BEND, 0, 0.f);
-            for (int k = 1; k <= 6; k++) out_.ev(pmorhc::HE_CTL, (uint16_t)k, k >= 3 ? 0.f : 0.f);
+            for (int k = 1; k <= 6; k++) out_.ev(pmorhc::HE_CTL, (uint16_t)k, 0.f);     // sensors back to rest (bipolar axes decode to 0 at centre)
+            out_.ev(EX_PERFRESET, 0, 0.f);                                              // ch6 perform state (tilt, octave, env macro, throws, engine, FSR amount) back to the boot defaults
+            for (int i = 0; i < 16; i++) { dT_[i] = -1; dS_[i] = -1; }
             fxSync();
         } else {
             releaseChannel(10);
+            for (int i = 0; i < 16; i++) { dT_[i] = -1; dS_[i] = -1; }
             memset(padHeld_, 0, sizeof padHeld_); haveBase_ = false;
             for (int k = 0; k < 4; k++) { mv_[k] = 64; mact_[k] = false; }
             fxSync(); fsrSync();
@@ -114,15 +124,29 @@ private:
     uint32_t seed_[4] {0, 0, 0, 0};
     int      tmsb_ = -1;
     uint32_t rng_ = 0x9E3779B9u;
+    int64_t  dT_[16]; int8_t dS_[16]; int64_t nT_[128]; int8_t nS_[128];   // last strike time + source per drum pad / per actual synth note (coalescing)
 
     float rnd_() { rng_ ^= rng_ << 13; rng_ ^= rng_ >> 17; rng_ ^= rng_ << 5; return (rng_ & 0xFFFFFF) / 16777216.f; }
 
     // ---- synth notes with per-channel tracking
+    static int srcOf(int ch) { return ch == 1 ? 0 : 1; }
     void noteOn(int ch, int note, int shift, float vel) {
         if (held_[ch][note]) noteOff(ch, note);
         int a = note + shift; if (a < 0 || a > 127) a = note;
+        const int src = srcOf(ch); const int64_t t = coalesceMs ? nowFn() : 0;
+        const bool dup = coalesceMs && cnt_[a] > 0 && nS_[a] >= 0 && nS_[a] != src && t - nT_[a] <= (int64_t)coalesceMs;     // the other source struck this very note a moment ago and still holds it
         held_[ch][note] = (uint8_t)(a + 1); cnt_[a]++;
+        if (dup) { coalesced++; return; }                              // one voice: both sources hold it, it is released when the last holder lets go
+        nT_[a] = t; nS_[a] = (int8_t)src;
         out_.ev(pmorhc::HE_SYN_ON, (uint16_t)a, vel);
+    }
+    void drumHit(int src, int pad, float vel) {
+        if (coalesceMs) {
+            const int64_t t = nowFn();
+            if (dS_[pad] >= 0 && dS_[pad] != src && t - dT_[pad] <= (int64_t)coalesceMs) { coalesced++; return; }
+            dT_[pad] = t; dS_[pad] = (int8_t)src;
+        }
+        if (!out_.ev(pmorhc::HE_DRUM, (uint16_t)pad, vel)) dropped++;
     }
     void noteOff(int ch, int note) {
         int h = held_[ch][note]; if (!h) return;
@@ -134,6 +158,7 @@ private:
     // ---- PMOR
     void pmor(int c, int kind, int d1, int d2) {
         const bool on = kind == 0x90 && d2 > 0, off = kind == 0x80 || (kind == 0x90 && d2 == 0);
+        if (c == 0 && on) { drumHit(0, (d1 - 36) & 15, d2 / 127.f); return; }                    // ch1 drum pad (same mapping as pmorhc::decode)
         if (c == 1 && (on || off)) { if (on) noteOn(1, d1, 0, d2 / 127.f); else noteOff(1, d1); return; }
         if (c == 4 && kind == 0xB0) { p5_[d1] = d2 >= 64; fxSync(); return; }                    // ch5: CC id = FX engage (tracked so two sources share holds)
         if (c == 3 && kind == 0xB0 && d1 >= 110 && d1 <= 113) {                                  // ch4 seed CC110..113 (28 bit, applied on 113)
@@ -150,7 +175,7 @@ private:
         const bool on = kind == 0x90 && d2 > 0, off = kind == 0x80 || (kind == 0x90 && d2 == 0);
         if (kind == 0xB0 && (d1 == 123 || d1 == 120) && c != 14) { releaseChannel(c); return; }   // all-notes-off on OUR channels only
         if (c == 8) {                                                                             // drums: note 36+pad
-            if (on && d1 >= 36 && d1 <= 51) out_.ev(pmorhc::HE_DRUM, (uint16_t)(d1 - 36), d2 / 127.f); else if (!off) ignored++;
+            if (on && d1 >= 36 && d1 <= 51) drumHit(1, d1 - 36, d2 / 127.f); else if (!off) ignored++;
             return;
         }
         if (c == 10) {                                                                            // synth

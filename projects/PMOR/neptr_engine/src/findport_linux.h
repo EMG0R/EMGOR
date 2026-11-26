@@ -17,7 +17,7 @@
 
 namespace neptr {
 
-struct PortInfo { std::string tty, path, vid, pid; };
+struct PortInfo { std::string tty, path, vid, pid, product; };
 
 inline std::string readSmall_(const std::string& p) {
     FILE* f = fopen(p.c_str(), "r"); if (!f) return ""; char b[64] = {0}; if (!fgets(b, sizeof b, f)) b[0] = 0; fclose(f);
@@ -45,15 +45,20 @@ inline std::vector<PortInfo> findPmorPorts(const std::string& root = "", const s
     }
     for (const std::string& tty : ttys) {
         char rp[PATH_MAX]; if (!realpath((root + "/sys/class/tty/" + tty + "/device").c_str(), rp)) continue;
-        std::string dir = rp, v, p;
+        std::string dir = rp, v, p, prod;
         for (int up = 0; up < 4 && !dir.empty() && dir != "/"; up++) {          // interface -> device -> (hub)
-            v = readSmall_(dir + "/idVendor"); if (!v.empty()) { p = readSmall_(dir + "/idProduct"); break; }
+            v = readSmall_(dir + "/idVendor"); if (!v.empty()) { p = readSmall_(dir + "/idProduct"); prod = readSmall_(dir + "/product"); break; }
             size_t s = dir.rfind('/'); if (s == std::string::npos || s == 0) break; dir.resize(s);
         }
         if (lower_(v) != lower_(vid)) continue;
-        PortInfo pi; pi.tty = tty; pi.vid = v; pi.pid = p; pi.path = root + "/dev/" + tty;
+        PortInfo pi; pi.tty = tty; pi.vid = v; pi.pid = p; pi.product = prod; pi.path = root + "/dev/" + tty;
         for (auto& b : byid) if (b.second == tty) { pi.path = b.first; break; }
         out.push_back(pi);
+    }
+    if (out.size() > 1) {                         // another cafe-vendor device (a hobby VID is shared by projects): keep the ones that name themselves PMOR / Pocket OpGorator, if any do
+        std::vector<PortInfo> named;
+        for (auto& pi : out) { std::string n = lower_(pi.product + " " + pi.path); if (n.find("pocket") != std::string::npos || n.find("pmor") != std::string::npos || n.find("opgorator") != std::string::npos) named.push_back(pi); }
+        if (!named.empty()) out = named;
     }
     return out;
 }

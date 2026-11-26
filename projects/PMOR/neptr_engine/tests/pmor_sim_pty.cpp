@@ -1,6 +1,6 @@
 // pmor_sim_pty -- simulated PMOR behind a pseudo-terminal, for phase 2 (no real serial device is ever touched).
 //   stdout: "PTY <slave path>" at start and after every replug; replies to control lines on stdin.
-//   stdin commands: q | mute | unmute | standalone | unplug | replug | clock on|off | edit <id> <value> | quit
+//   stdin commands: q | mute | unmute | standalone | unplug | replug | clock on|off | edit <id> <value> | patch <slot> (PMOR loads another patch: PATCH_CHANGED, params unchanged) | quit
 //   q prints: Q mode=<MODE> seeded=<bpm_milli> joins=<n> lastjoin=<spp> maxgap_ms=<max gap between host frames since last q> frames=<n> val=<id>:<v> ...
 #include <poll.h>
 #include <pty.h>
@@ -57,6 +57,7 @@ int main() {
             else if (!strncmp(line, "unplug", 6)) { protoConnected(false); close(g_master); close(g_slave); g_master = g_slave = -1; printf("UNPLUGGED\n"); fflush(stdout); }
             else if (!strncmp(line, "replug", 6)) { if (g_master < 0) { newPty(); protoConnected(true); } }
             else if (sscanf(line, "clock %15s", w) == 1) sim::joinClock = !strcmp(w, "on");
+            else if (sscanf(line, "patch %lf", &a) == 1) { sim::slot = (uint8_t)a; sim::epoch++; }
             else if (sscanf(line, "edit %lf %lf", &a, &v) == 2) pmorParamSet((uint16_t)a, (float)v);
         }
         if (g_master < 0) usleep(2000);
