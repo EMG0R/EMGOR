@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OCTANOID Tuner</title>
+<style>
+:root{--bg:#0c0814;--panel:#160f24;--line:#2c2045;--fg:#e9e2f7;--dim:#8a7ba8;--acc:#a66bff;--hot:#ff5fa8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 ui-monospace,Menlo,monospace;display:flex;justify-content:center}
+main{width:min(560px,100% - 32px);padding:28px 0}
+h1{font-size:22px;letter-spacing:.3em;margin:0 0 4px;color:var(--acc)}
+.sub{color:var(--dim);margin-bottom:22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:14px}
+.row{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+.big{font-size:34px;font-weight:700;color:var(--fg)}.unit{color:var(--dim);font-size:15px;margin-left:4px}
+label{color:var(--dim);letter-spacing:.15em;font-size:12px}
+input[type=range]{-webkit-appearance:none;width:100%;height:28px;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:6px;background:var(--line);border-radius:3px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-8px;border-radius:50%;background:var(--acc);border:0}
+.btns{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+button,select{background:#21173a;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:12px 6px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--acc)}button.on{background:var(--acc);color:#0c0814;border-color:var(--acc)}
+button.fire{background:var(--hot);color:#0c0814;border-color:var(--hot);font-weight:700}
+#connect{width:100%;margin-bottom:14px;padding:14px}
+#log{color:var(--dim);font-size:12px;min-height:1.4em}
+.hint{color:var(--dim);font-size:12px;margin-top:6px}
+</style></head><body><main>
+<h1>OCTANOID</h1><div class="sub">solenoid tuner · Chrome Web Serial</div>
+<button id="connect">CONNECT FEATHER</button>
+<div class="card">
+  <div class="row"><label>PULSE</label><div><span class="big" id="pv">30.0</span><span class="unit">ms</span></div></div>
+  <input type="range" id="pulse" min="2" max="50" step="0.5" value="30">
+  <div class="hint">Raise until the plunger hits full travel on its own; stop there. Longer only heats the coil.</div>
+</div>
+<div class="card">
+  <div class="row"><label>TEMPO · 16THS</label><div><span class="big" id="bv">120</span><span class="unit">bpm</span></div></div>
+  <input type="range" id="bpm" min="20" max="300" step="1" value="120">
+</div>
+<div class="card">
+  <div class="row"><label>COIL HEAT</label><div id="hv" class="unit">0%</div></div>
+  <div style="height:10px;background:var(--line);border-radius:5px;overflow:hidden"><div id="hb" style="height:100%;width:0;background:var(--acc)"></div></div>
+  <div class="hint" id="lim">duty 0% · max 0 bpm at this pulse</div>
+</div>
+<div class="card">
+  <div class="btns">
+    <button id="run" class="on">RUN</button>
+    <button id="fire" class="fire">HIT</button>
+    <select id="ch"><option value="99">ALL CH</option></select>
+    <button id="save">SAVE</button>
+  </div>
+</div>
+<div id="log">not connected</div>
+<script>
+const $=id=>document.getElementById(id);
+for(let i=0;i<16;i++){const o=document.createElement('option');o.value=i;o.textContent='CH '+i;$('ch').appendChild(o)}
+let port,writer,state={};
+const log=t=>$('log').textContent=t;
+async function send(s){if(!writer)return;await writer.write(new TextEncoder().encode(s+'\n'))}
+function apply(j){
+  if(j.err){log(j.err);return}
+  if(j.saved){log('saved to Feather flash');return}
+  state=j;
+  if(document.activeElement!==$('pulse')){$('pulse').value=j.pulse_us/1000}
+  $('pv').textContent=(j.pulse_us/1000).toFixed(1);
+  if(document.activeElement!==$('bpm')){$('bpm').value=j.bpm}
+  $('bv').textContent=Math.round(j.bpm);
+  $('ch').value=j.ch;$('run').classList.toggle('on',!!j.run);$('run').textContent=j.run?'RUN':'STOPPED';
+  const heat=Math.min(1,j.heat||0);$('hb').style.width=(heat*100)+'%';$('hb').style.background=heat>.8?'var(--hot)':'var(--acc)';
+  $('hv').textContent=Math.round(heat*100)+'%'+(j.limit?' · LIMIT: '+j.limit.toUpperCase():'');
+  $('lim').textContent=`duty ${Math.round(j.duty*100)}% (safe ≤25% sustained) · max ${j.maxbpm} bpm at this pulse · skipped ${j.skipped}`;
+  log(`connected · 6318 @0x${(j.addr||0).toString(16)} · hits ${j.hits}`);
+}
+async function reader(){
+  const dec=new TextDecoderStream();port.readable.pipeTo(dec.writable);const r=dec.readable.getReader();let buf='';
+  for(;;){const {value,done}=await r.read();if(done)break;buf+=value;let i;
+    while((i=buf.indexOf('\n'))>=0){const l=buf.slice(0,i).trim();buf=buf.slice(i+1);if(l.startsWith('{'))try{apply(JSON.parse(l))}catch(e){}}}
+}
+$('connect').onclick=async()=>{
+  if(!('serial' in navigator)){log('open this page in Chrome');return}
+  try{port=await navigator.serial.requestPort({filters:[{usbVendorId:0x239A}]});await port.open({baudRate:115200});
+    writer=port.writable.getWriter();$('connect').textContent='CONNECTED';reader();send('?')}catch(e){log(String(e))}
+};
+let pt;$('pulse').oninput=e=>{$('pv').textContent=(+e.target.value).toFixed(1);clearTimeout(pt);pt=setTimeout(()=>send('P'+Math.round(e.target.value*1000)),40)};
+let bt;$('bpm').oninput=e=>{$('bv').textContent=e.target.value;clearTimeout(bt);bt=setTimeout(()=>send('B'+e.target.value),40)};
+$('run').onclick=()=>send('R'+(state.run?0:1));
+$('fire').onclick=()=>send('F');
+$('ch').onchange=e=>send('C'+e.target.value);
+$('save').onclick=()=>send('S');
+</script></main></body></html>
