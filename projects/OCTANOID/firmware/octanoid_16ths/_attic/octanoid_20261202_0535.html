@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OCTANOID</title>
+<style>
+:root{--bg:#0b0713;--panel:#140d22;--line:#2a1e44;--fg:#ece4fa;--dim:#8677a6;--acc:#a66bff;--hot:#ff5fa8;--warm:#ffb04a}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 ui-monospace,Menlo,monospace}
+main{max-width:980px;margin:0 auto;padding:22px 16px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+h1{margin:0;font-size:22px;letter-spacing:.35em;color:var(--acc)}
+#log{color:var(--dim);font-size:12px}
+.grid{display:grid;grid-template-columns:320px 1fr;gap:14px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+label,.lbl{color:var(--dim);letter-spacing:.14em;font-size:11px;text-transform:uppercase}
+button{background:#1f1636;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--acc)}button.on{background:var(--acc);color:#0b0713;border-color:var(--acc)}
+button.big{font-size:16px;padding:12px 18px;font-weight:700}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{flex:1;min-width:64px}
+.sl{display:grid;grid-template-columns:96px 1fr 56px;align-items:center;gap:8px;margin:6px 0}
+.sl output{text-align:right;color:var(--fg)}
+input[type=range]{-webkit-appearance:none;width:100%;height:24px;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:5px;background:var(--line);border-radius:3px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:50%;background:var(--acc)}
+svg{width:100%;height:auto;display:block}
+.arm circle.body{fill:#1f1636;stroke:var(--line);stroke-width:2;transition:fill .35s ease}
+.arm.off circle.body{opacity:.25}
+.arm.hit circle.body{fill:var(--hot);transition:none}
+.arm text{fill:var(--fg);font-size:13px;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+.arm circle.heat{fill:none;stroke:var(--warm);stroke-width:3;transform-box:fill-box;transform-origin:center;transform:rotate(-90deg)}
+.arm{cursor:pointer}
+#seq{display:grid;grid-template-columns:28px repeat(16,1fr);gap:3px;margin-top:8px}
+#seq .c{aspect-ratio:1;background:#1a1230;border-radius:3px;cursor:pointer}
+#seq .c.b4{margin-left:0}#seq .c.on{background:var(--acc)}#seq .c.ph{outline:2px solid var(--fg)}#seq .c.dis{opacity:.25}
+#seq .rl{color:var(--dim);font-size:11px;align-self:center}
+#euc{display:grid;grid-template-columns:28px 1fr 1fr 1fr 1fr;gap:6px;align-items:center;margin-top:8px}
+#euc input{width:100%;background:#1a1230;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px;font:inherit}
+.dots{display:flex;gap:2px;flex-wrap:wrap}.dots i{width:7px;height:7px;border-radius:50%;background:#2a1e44}.dots i.on{background:var(--acc)}
+#man{margin-bottom:14px}
+#mrows{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin-top:10px}
+.mc{display:flex;flex-direction:column;align-items:center;gap:6px;background:#1a1230;border:1px solid var(--line);border-radius:10px;padding:10px 4px}
+.mc button{width:100%;font-size:20px;font-weight:700;padding:16px 0}
+.mc button.hit{background:var(--hot);color:#0b0713;border-color:var(--hot)}
+.mc input{writing-mode:vertical-lr;direction:rtl;height:120px;width:22px}
+.mc .pair{display:flex;gap:4px;justify-content:center}.mc .pair>div{display:flex;flex-direction:column;align-items:center}
+.mc .tl{font-size:9px;color:var(--dim);letter-spacing:.05em}
+.mc .v{text-align:center}
+.mc .v{font-size:15px}
+.mc .st{font-size:11px;color:var(--dim);min-height:2.6em;text-align:center}
+.mc .st.ok{color:#7dffb0}.mc .st.bad{color:var(--hot)}
+@media(max-width:760px){#mrows{grid-template-columns:repeat(4,1fr)}}
+.hint{color:var(--dim);font-size:12px;margin-top:6px}
+.sec{margin-top:14px}
+#stats{color:var(--dim);font-size:12px;margin-top:8px}
+</style></head><body><main>
+<header><h1>OCTANOID</h1><div class="row"><button id="connect" class="big">CONNECT</button><button id="play" class="big">▶ PLAY</button></div></header>
+<div class="card" id="man">
+  <div class="row" style="justify-content:space-between;align-items:center">
+    <div class="lbl">manual · hit = neutral + situational + master (ms) · all saved</div>
+    <div class="row"><button id="mstop">MANUAL (stop sequencer)</button><button id="mtest">TEST ALL 1→8</button></div>
+  </div>
+  <div class="sl" style="max-width:520px"><label>master</label><input type="range" id="bias" min="0" max="50" step="1"><output id="o_bias"></output></div>
+  <div id="mrows"></div>
+  <div class="hint">HIT ✓ = the driver latched the output on. Green but no movement = wiring / coil / power on that arm, not code.</div>
+</div>
+<div class="grid">
+  <div class="card">
+    <svg viewBox="0 0 300 300" id="ring"></svg>
+    <div class="hint">click an arm = test hit · arm toggles below</div>
+    <div class="row sec" id="arms"></div>
+    <div id="stats">not connected</div>
+  </div>
+  <div class="card">
+    <div class="lbl">mode</div>
+    <div class="row tabs" id="modes"></div>
+    <div class="row sec" style="justify-content:space-between">
+      <div class="row" id="divs"></div>
+      <div class="row"><button id="dice">🎲 DICE</button><button id="clear">CLEAR</button></div>
+    </div>
+    <div class="sec">
+      <div class="sl"><label>tempo</label><input type="range" id="bpm" min="20" max="300" step="1"><output id="o_bpm"></output></div>
+      <div class="sl"><label>density</label><input type="range" id="dens" min="0" max="100"><output id="o_dens"></output></div>
+      <div class="sl"><label>swing</label><input type="range" id="swing" min="0" max="75"><output id="o_swing"></output></div>
+      <div class="sl"><label>humanize</label><input type="range" id="human" min="0" max="30"><output id="o_human"></output></div>
+      <div class="sl"><label>velocity</label><input type="range" id="vel" min="0" max="100"><output id="o_vel"></output></div>
+      <div class="sl"><label>mutate</label><input type="range" id="mut" min="0" max="100"><output id="o_mut"></output></div>
+      <div class="sl"><label>ratchet</label><input type="range" id="rat" min="0" max="100"><output id="o_rat"></output></div>
+      <div class="sl"><label>poly</label><input type="range" id="poly" min="1" max="3"><output id="o_poly"></output></div>
+    </div>
+    <div id="p_seq" class="sec">
+      <div class="sl"><label>length</label><input type="range" id="len" min="1" max="16"><output id="o_len"></output></div>
+      <div id="seq"></div>
+    </div>
+    <div id="p_euc" class="sec"><div class="lbl">arm · hits · steps · rotate · pattern</div><div id="euc"></div></div>
+    <div id="p_help" class="hint sec"></div>
+  </div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const MODES=['RANDOM','SEQ','EUCLID','ORBIT','DRIFT'];
+const HELP=['Random arm every step. Density = chance of a hit. Never the same arm twice in a row.',
+ 'Click cells to toggle. Mutate flips steps each bar (your pattern saves only when you edit it).',
+ 'Each arm runs its own euclidean loop. Different step counts drift against each other (polymeter). Mutate rotates loops.',
+ 'Hits chase around the ring. Mutate = chance to reverse direction each step.',
+ 'Wanders: mostly to a neighbour, sometimes two over, now and then a jump anywhere.'];
+const DIVS=[[1,'1/4'],[2,'1/8'],[3,'1/8T'],[4,'1/16'],[6,'1/16T'],[8,'1/32']];
+const UNITS={bpm:'',dens:'%',swing:'%',human:'ms',vel:'%',mut:'%',rat:'%',poly:'',bias:'ms',len:''};
+let port,writer,C=null,connected=false;
+const log=t=>$('stats').textContent=t;
+async function send(s){if(writer)await writer.write(new TextEncoder().encode(s+'\n'))}
+const timers={};function deb(k,fn,ms=60){clearTimeout(timers[k]);timers[k]=setTimeout(fn,ms)}
+const set=(k,v)=>send(`s ${k} ${v}`);
+
+// ring
+const ring=$('ring');const NS='http://www.w3.org/2000/svg';
+const lobe=[];let path='';for(let i=0;i<=360;i++){const a=i*Math.PI/180,r=88+18*Math.cos(8*a);path+=(i?'L':'M')+(150+r*Math.cos(a-Math.PI/2)).toFixed(1)+' '+(150+r*Math.sin(a-Math.PI/2)).toFixed(1)}
+ring.innerHTML=`<path d="${path}Z" fill="#100a1c" stroke="#2a1e44" stroke-width="2"/>`;
+const arms=[];for(let i=0;i<8;i++){const a=i*Math.PI/4-Math.PI/2,x=150+122*Math.cos(a),y=150+122*Math.sin(a);
+ const g=document.createElementNS(NS,'g');g.setAttribute('class','arm');
+ g.innerHTML=`<circle class="body" cx="${x}" cy="${y}" r="20"/><circle class="heat" cx="${x}" cy="${y}" r="24" pathLength="100" stroke-dasharray="0 100"/><text x="${x}" y="${y}">${i+1}</text>`;
+ g.onclick=()=>send('h '+i);ring.appendChild(g);arms.push(g)}
+function flash(m){for(let i=0;i<8;i++)if(m&(1<<i)){const g=arms[i];g.classList.add('hit');clearTimeout(g._t);g._t=setTimeout(()=>g.classList.remove('hit'),90)}}
+
+// static controls
+MODES.forEach((m,i)=>{const b=document.createElement('button');b.textContent=m;b.onclick=()=>set('mode',i);b.dataset.i=i;$('modes').appendChild(b)});
+DIVS.forEach(([d,l])=>{const b=document.createElement('button');b.textContent=l;b.dataset.d=d;b.onclick=()=>set('div',d);$('divs').appendChild(b)});
+for(let i=0;i<8;i++){const b=document.createElement('button');b.textContent=i+1;b.dataset.i=i;b.onclick=()=>C&&set('en',C.en^(1<<i));$('arms').appendChild(b)}
+for(const k of Object.keys(UNITS)){const el=$(k);el.oninput=e=>{const v=+e.target.value;$('o_'+k).textContent=fmt(k,v);if(k==='bias'&&C){C.bias=v;for(let a=0;a<8;a++)vtxt(a)}
+  deb(k,()=>set(k,v))}}
+const fmt=(k,v)=>(k==='bias'?'+':'')+v+UNITS[k];
+// seq grid
+const cells=[];{const g=$('seq');for(let a=0;a<8;a++){const l=document.createElement('div');l.className='rl';l.textContent=a+1;g.appendChild(l);cells[a]=[];
+ for(let s=0;s<16;s++){const c=document.createElement('div');c.className='c';c.onclick=()=>{if(!C)return;const v=C.seq[a]^(1<<s);C.seq[a]=v;c.classList.toggle('on');send(`q ${a} ${v.toString(16)}`)};g.appendChild(c);cells[a][s]=c}}}
+// euclid
+const eu=[];{const g=$('euc');for(let a=0;a<8;a++){const l=document.createElement('div');l.className='rl';l.textContent=a+1;g.appendChild(l);
+ const mk=(max,min=0)=>{const i=document.createElement('input');i.type='number';i.min=min;i.max=max;g.appendChild(i);return i};
+ const k=mk(16),n=mk(16,1),r=mk(15),d=document.createElement('div');d.className='dots';g.appendChild(d);eu[a]={k,n,r,d};
+ const push=()=>deb('e'+a,()=>send(`e ${a} ${k.value} ${n.value} ${r.value}`),150);k.oninput=n.oninput=r.oninput=push}}
+// manual panel: per-arm hit + own strength
+const mr=[];for(let a=0;a<8;a++){const w=document.createElement('div');w.className='mc';
+ w.innerHTML=`<button>${a+1}</button><div class=pair><div><input class=n type=range min=5 max=100 step=1><div class=tl>neutral</div></div><div><input class=s type=range min=-50 max=50 step=1><div class=tl>situ</div></div></div><div class=v></div><div class=st>–</div>`;$('mrows').appendChild(w);
+ const b=w.querySelector('button'),i=w.querySelector('.n'),si=w.querySelector('.s'),v=w.querySelector('.v'),st=w.querySelector('.st');mr[a]={b,i,si,v,st,pend:0};
+ b.onclick=()=>mhit(a);
+ i.oninput=()=>{if(C){C.apul[a]=+i.value;vtxt(a)}deb('t'+a,()=>send(`t ${a} ${i.value}`),120)};
+ si.oninput=()=>{if(C){C.sit[a]=+si.value;vtxt(a)}deb('u'+a,()=>send(`u ${a} ${si.value}`),120)}}
+const eff=a=>Math.max(5,Math.min(100,C.apul[a]+((C.sit&&C.sit[a])||0)+(C.bias||0)));
+const sg=x=>(x>0?'+':'')+x;
+function vtxt(a){if(!C||!C.apul)return;mr[a].v.innerHTML=`${C.apul[a]} ${sg((C.sit&&C.sit[a])||0)} ${sg(C.bias||0)}<br><b>${eff(a)}ms</b>`}
+function mstat(a,t,cls){const s=mr[a].st;s.textContent=t;s.className='st '+(cls||'')}
+function mhit(a){mr[a].pend=Date.now();mstat(a,'sent…');send('h '+a);clearTimeout(mr[a].to);mr[a].to=setTimeout(()=>{if(mr[a].pend)mstat(a,'no reply','bad')},600)}
+$('mstop').onclick=()=>set('run',0);
+$('mtest').onclick=async()=>{for(let a=0;a<8;a++){mhit(a);await new Promise(r=>setTimeout(r,450))}};
+
+function render(c){
+  C=c;const act=document.activeElement;
+  for(const k of Object.keys(UNITS)){const v=c[k]??0;if(act!==$(k))$(k).value=v;$('o_'+k).textContent=fmt(k,v)}
+  [...$('modes').children].forEach(b=>b.classList.toggle('on',+b.dataset.i===c.mode));
+  [...$('divs').children].forEach(b=>b.classList.toggle('on',+b.dataset.d===c.div));
+  [...$('arms').children].forEach((b,i)=>{const on=!!(c.en&(1<<i));b.classList.toggle('on',on);arms[i].classList.toggle('off',!on)});
+  $('play').textContent=c.run?'■ STOP':'▶ PLAY';$('play').classList.toggle('on',!!c.run);
+  $('p_seq').style.display=c.mode===1?'':'none';$('p_euc').style.display=c.mode===2?'':'none';$('p_help').textContent=HELP[c.mode];
+  for(let a=0;a<8;a++){for(let s=0;s<16;s++){cells[a][s].classList.toggle('on',!!(c.seq[a]&(1<<s)));cells[a][s].classList.toggle('dis',s>=c.len)}
+    const e=eu[a];if(act!==e.k)e.k.value=c.ek[a];if(act!==e.n)e.n.value=c.eN[a];if(act!==e.r)e.r.value=c.er[a];
+    e.d.innerHTML='';for(let i=0;i<c.eN[a];i++){const d=document.createElement('i');if(((i+c.er[a])*c.ek[a])%c.eN[a]<c.ek[a])d.className='on';e.d.appendChild(d)}
+    if(c.apul){if(act!==mr[a].i)mr[a].i.value=c.apul[a];if(c.sit&&act!==mr[a].si)mr[a].si.value=c.sit[a];vtxt(a)}}
+}
+let lastPh=-1;
+function playhead(s){if(!C||C.mode!==1)return;const st=s%C.len;if(lastPh>=0)for(let a=0;a<8;a++)cells[a][lastPh].classList.remove('ph');
+  for(let a=0;a<8;a++)cells[a][st].classList.add('ph');lastPh=st}
+function onmsg(j){
+  if(j.cfg)render(j);
+  else if(j.h!==undefined){flash(j.h);for(let a=0;a<8;a++)if(j.h&(1<<a)){const m=mr[a];m.b.classList.add('hit');setTimeout(()=>m.b.classList.remove('hit'),120);
+    if(m.pend){m.pend=0;mstat(a,'HIT ✓ '+(C&&C.apul?eff(a):'')+'ms','ok')}}}
+  else if(j.lx!==undefined){for(let a=0;a<8;a++)if(j.lx&(1<<a)){mr[a].pend=0;mstat(a,'DRIVER DID NOT LATCH','bad')}}
+  else if(j.p!==undefined)playhead(j.p);
+  else if(j.st){j.heat.forEach((h,i)=>arms[i].querySelector('.heat').setAttribute('stroke-dasharray',`${Math.min(100,h)} 100`));
+    log(`hits ${j.hits} · skipped ${j.skip}${j.heat.some(h=>h>80)?' · COIL HOT, throttling':''}`)}
+  else if(j.x!==undefined){for(let a=0;a<8;a++)if(j.x&(1<<a)&&mr[a].pend){mr[a].pend=0;mstat(a,'skipped: '+j.why,'bad')}log('skipped arm(s) '+[...Array(8).keys()].filter(i=>j.x&(1<<i)).map(i=>i+1).join(',')+' · '+j.why)}
+  else if(j.saved){}
+  else if(j.err)log(j.err);
+}
+async function reader(){const dec=new TextDecoderStream();port.readable.pipeTo(dec.writable);const r=dec.readable.getReader();let buf='';
+  for(;;){const {value,done}=await r.read();if(done)break;buf+=value;let i;
+    while((i=buf.indexOf('\n'))>=0){const l=buf.slice(0,i).trim();buf=buf.slice(i+1);if(l[0]==='{')try{onmsg(JSON.parse(l))}catch(e){}}}}
+$('connect').onclick=async()=>{if(!('serial' in navigator)){log('open in Chrome');return}
+  try{port=await navigator.serial.requestPort({filters:[{usbVendorId:0x239A}]});await port.open({baudRate:115200});
+  writer=port.writable.getWriter();$('connect').textContent='CONNECTED';$('connect').classList.add('on');reader();send('?')}catch(e){log(String(e))}};
+$('play').onclick=()=>C&&set('run',C.run?0:1);
+const rnd=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+$('dice').onclick=()=>{if(!C)return;
+  if(C.mode===1){for(let a=0;a<8;a++){let v=0;for(let s=0;s<16;s++)if(Math.random()<(s%4?0.12:0.35))v|=1<<s;send(`q ${a} ${v.toString(16)}`)}}
+  else if(C.mode===2){for(let a=0;a<8;a++){const n=rnd(3,16);send(`e ${a} ${rnd(1,Math.ceil(n/2))} ${n} ${rnd(0,n-1)}`)}}
+  set('swing',rnd(0,35));set('human',rnd(0,8));set('vel',rnd(0,30));set('rat',rnd(0,15));set('dens',rnd(55,100))};
+$('clear').onclick=()=>{if(!C)return;if(C.mode===1)for(let a=0;a<8;a++)send(`q ${a} 0`);else if(C.mode===2)for(let a=0;a<8;a++)send(`e ${a} 0 ${C.eN[a]} 0`)};
+</script></main></body></html>

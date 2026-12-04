@@ -1,0 +1,8 @@
+{
+  "autodeskProduct": "Fusion360",
+  "type": "script",
+  "author": "EMGOR",
+  "description": { "": "OCTANOID sine-lobed body outline + user parameters" },
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}

@@ -10,6 +10,7 @@
 | [NEURALGRID](projects/NEURALGRID) | 8x8 NeoTrellis + sensor grid instrument, gesture-to-sound-space translator |
 | [PMOR](projects/PMOR) | Daisy Seed pocket groovebox firmware (snapshot of PMOR_V3 macbert/max, 2026-11-12) |
 | [DUODECIMUS](projects/DUODECIMUS) | Teensy 4.1 12-encoder MIDI controller |
+| [OCTANOID](projects/OCTANOID) | 8-solenoid octopus percussion: Feather M4 + MCP23017 driver, generative/sequencer firmware, Web Serial UI, serial self-update flasher, print set |
 | [SMARTGOR](projects/SMARTGOR) | Smart room: LED ring, ESP32 strips, lightserver, gate, runbooks |
 | [SPEAK](projects/SPEAK) | Speak-and-Spell voice stack |
 | [GORMAPPER](projects/GORMAPPER) | Projector mapping app |

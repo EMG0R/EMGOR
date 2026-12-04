@@ -15,8 +15,8 @@
 //   station.interior { stores:[storeLike], npcs:[{human,name,lines[3],pos,localPos}], mapPedestal:{pos,radius}, windows:[{pos,w,h}] }
 //   station.interior.trade { pos, radius, buys:[stackKey], buyPrices:{key:gorCoin}, sells:[{id,item,n,price}], day }  TRADE terminal on the right wall (market seeded per UTC day; refresh(day?) rebuilds)
 //   station.interior.shipyard { pos, radius, ships:[{kind,name,price,stats:{cruise,boost,cargo,guns,hp} (pct deltas vs hauler; guns absolute),blurb}] }  hangar-back alcove, 2 turntable display pads (fighter, explorer)
-//   station.interior.questBoard { pos, radius, quests, setQuests([{title,reward,kind}]) }  'BOUNTIES' screen beside the mission board;  .landingFee (0)  .greetingLine(seed?) seeded PA line on dock
-//   station.interior.cvs { id, name, pos, reviveWin, healWin (world), radius }  Q14b POKEMANS CVS on the right wall (null-safe: derelicts have none)
+//   station.interior.questBoard { pos, radius, quests, setQuests([{title,reward,kind}]) }  'BOUNTIES' screen;  .landingFee (0)  .greetingLine(seed?) seeded PA line on dock
+//   station.interior.cvs { id, name, pos, reviveWin, healWin (world), radius }  Q14b POKEMANS CVS on the right wall 
 //   station.toLocal(v)/toWorld(v)  (local in L units)   station.setVisible(b)   station.stats {tris, meshes}   station.dispose()
 import { STORE_NAME, STORE_DIMS, createStandaloneStore, createCvsProp, transformBoxes, fillStoreRecord } from './ship-world.js';
 import * as lingo from './ship-lingo.js';
@@ -25,50 +25,17 @@ import { weaponSetFor, generateWeapon } from './ship-weapons.js';
 import { makeMarket } from './ship-space.js';
 import { buildHull } from './ship-hull.js';
 import { fmt } from './ship-craft.js';
+import { softMat, glowMat, unlitMat, bevelTemplate, TONES, mixHex } from './ship-look.js';
 
 const HW = 4.5, HH = 4.8, HD = 26;          // hangar inner half-width, height, depth (L)
 const MOUTH_HW = 4.5, MOUTH_HH = 2.4;       // mouth half extents (opening is 9 x 4.8 L; centre y = 2.4)
 const HUMAN_H = 0.09;                 // station deck is its own space, modelled at the old human size (ship-scale.js H_RATIO governs planets)
 
-const C = { hull: 0x3a3352, hull2: 0x2c2640, hull3: 0x201b30, panel: 0x4a4266, violet: 0x8A3CFF, cyan: 0x5CE8FF, mag: 0xFF5CE1, amber: 0xFFC46B, white: 0xF4F8FF, floor: 0x7d7699, wall: 0x544c70, dark: 0x16121f };
+// ship-look.js ramp (dusk-lav) + the accent: the hangar is hull tones + two light colours (pale lavender, warm accent), the 7/11 violet keeps its brand
+const C = { hull: mixHex(TONES.dark, TONES.shelfD, 0.55), hull2: mixHex(TONES.dark, TONES.shelfD, 0.3), hull3: TONES.dark, panel: mixHex(TONES.shelfD, TONES.floor, 0.3), violet: TONES.mid, cyan: TONES.sky, mag: TONES.accent, amber: TONES.glow, white: TONES.wall, floor: mixHex(TONES.floor, TONES.mid, 0.3), wall: mixHex(TONES.shelfD, TONES.mid, 0.3), dark: mixHex(TONES.dark, 0x000000, 0.4) };
 
 function mul(seed) { let a = seed | 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-const VERT = /* glsl */`
-varying vec3 vC; varying vec3 vV;
-#include <common>
-#include <logdepthbuf_pars_vertex>
-void main(){
-  vC = color;
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vV = mv.xyz;
-  gl_Position = projectionMatrix * mv;
-  #include <logdepthbuf_vertex>
-}`;
-const FRAG_LIT = /* glsl */`
-varying vec3 vC; varying vec3 vV;
-#include <common>
-#include <logdepthbuf_pars_fragment>
-void main(){
-  #include <logdepthbuf_fragment>
-  vec3 n = normalize(cross(dFdx(vV), dFdy(vV)));
-  vec3 Ld = normalize(mat3(viewMatrix) * normalize(vec3(-0.62, 0.52, 0.4)));
-  float d = abs(dot(n, Ld)) * 0.55 + 0.45;
-  float rim = pow(1.0 - abs(dot(n, normalize(-vV))), 3.0) * 0.3;
-  gl_FragColor = vec4(vC * d + rim * vec3(0.5, 0.3, 0.85), 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}`;
-const FRAG_EMI = /* glsl */`
-uniform float uTime;
-varying vec3 vC; varying vec3 vV;
-#include <common>
-#include <logdepthbuf_pars_fragment>
-void main(){
-  #include <logdepthbuf_fragment>
-  gl_FragColor = vec4(vC * (0.95 + 0.06 * sin(uTime * 2.5 + vC.g * 9.0)), 1.0);
-  #include <colorspace_fragment>
-}`;
 const VERT_LIGHT = /* glsl */`
 uniform float uPx; uniform float uH;
 varying vec3 vC; varying vec2 vUv;
@@ -101,21 +68,29 @@ void main(){
   gl_FragColor = vec4(vC * g * 2.2, min(1.0, g));
 }`;
 
-// ── merged vertex-coloured soup ──
+// ── merged vertex-coloured soup (positions + colours + normals) ──
+// Boxes go through ship-look.js bevelTemplate (rounded, smooth normals, cached by dims + radius) when every side is >= BEVEL_MIN L; thinner strips / panels stay plain boxes (flat normals).
+const BEVEL_MIN = 0.4, BEVEL_MAX = 0.06;      // L (the station is modelled in ship lengths)
 function makeSoup(T) {
-  const pos = [], col = [], c = new T.Color(), v = new T.Vector3(), m = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler(), s = new T.Vector3(), p = new T.Vector3();
+  const pos = [], col = [], nrm = [], c = new T.Color(), v = new T.Vector3(), m = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler(), s = new T.Vector3(), p = new T.Vector3(), nv = new T.Vector3(), ones = new T.Vector3(1, 1, 1);
   const unit = new T.BoxGeometry(1, 1, 1).toNonIndexed().attributes.position.array;
   const soup = {
-    geo(arr, hex, mat, br = 1) {                  // arr = non-indexed position array
-      c.set(hex); const r = c.r * br, g = c.g * br, b = c.b * br;
-      for (let i = 0; i < arr.length; i += 3) {
-        v.set(arr[i], arr[i + 1], arr[i + 2]); if (mat) v.applyMatrix4(mat);
-        pos.push(v.x, v.y, v.z); col.push(r, g, b);
+    geo(arr, hex, mat, br = 1) {                  // arr = non-indexed position array; flat normals per triangle
+      c.set(hex); const r = c.r * br, g = c.g * br, b = c.b * br, t = [new T.Vector3(), new T.Vector3(), new T.Vector3()];
+      for (let i = 0; i + 8 < arr.length; i += 9) {
+        for (let k = 0; k < 3; k++) { t[k].set(arr[i + k * 3], arr[i + k * 3 + 1], arr[i + k * 3 + 2]); if (mat) t[k].applyMatrix4(mat); pos.push(t[k].x, t[k].y, t[k].z); col.push(r, g, b); }
+        nv.subVectors(t[1], t[0]).cross(v.subVectors(t[2], t[0])).normalize(); for (let k = 0; k < 3; k++) nrm.push(nv.x, nv.y, nv.z);
       }
     },
     // centre box with optional Euler rotation
     cbox(w, h, d, cx, cy, cz, hex, br = 1, rx = 0, ry = 0, rz = 0) {
-      e.set(rx, ry, rz); q.setFromEuler(e); s.set(w, h, d); p.set(cx, cy, cz); m.compose(p, q, s);
+      e.set(rx, ry, rz); q.setFromEuler(e); p.set(cx, cy, cz);
+      if (Math.min(w, h, d) >= BEVEL_MIN) {
+        const tp = bevelTemplate(w, h, d, Math.min(BEVEL_MAX, 0.3 * Math.min(w, h, d)), 1), P = tp.pos, N = tp.nrm; m.compose(p, q, ones); c.set(hex);
+        for (let i = 0; i < P.length; i += 3) { v.set(P[i], P[i + 1], P[i + 2]).applyMatrix4(m); pos.push(v.x, v.y, v.z); nv.set(N[i], N[i + 1], N[i + 2]).applyQuaternion(q); nrm.push(nv.x, nv.y, nv.z); col.push(c.r * br, c.g * br, c.b * br); }
+        return;
+      }
+      s.set(w, h, d); m.compose(p, q, s);
       soup.geo(unit, hex, m, br);
     },
     // min/max box
@@ -124,6 +99,7 @@ function makeSoup(T) {
     geometry() {
       const g = new T.BufferGeometry();
       g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+      g.setAttribute('normal', new T.Float32BufferAttribute(nrm, 3));
       g.setAttribute('color', new T.Float32BufferAttribute(col, 3));
       g.computeBoundingSphere();
       return g;
@@ -205,22 +181,21 @@ export function createStation(engine, L, opts) {
     group, unit: L, lenL: 0, length: 0, pos: group.position, quat: group.quaternion, vel: new T.Vector3(),
     mouth: { pos: new T.Vector3(), dir: new T.Vector3(0, 0, 1), halfW: MOUTH_HW * L, halfH: MOUTH_HH * L, trigger: null },
     pads: [], deck: { walls: [], bounds: { min: new T.Vector3(), max: new T.Vector3() }, floorAt: null },
-    interior: { stores: [], npcs: [], mapPedestal: { pos: new T.Vector3(), radius: 0.45 * L }, windows: [], board: { pos: new T.Vector3(), radius: 0.6 * L }, missions: null, landingFee: 0, greetingLine: null, shipyard: { pos: new T.Vector3(), radius: 3 * L, ships: SHIPS }, questBoard: { pos: new T.Vector3(), radius: 0.6 * L, quests: [], setQuests: null }, trade: { pos: new T.Vector3(), radius: 0.6 * L, buys: [], buyPrices: {}, sells: [], day: 0, refresh: null } },
+    interior: { stores: [], npcs: [], mapPedestal: { pos: new T.Vector3(), radius: 0.45 * L }, windows: [], landingFee: 0, greetingLine: null, shipyard: { pos: new T.Vector3(), radius: 3 * L, ships: SHIPS }, questBoard: { pos: new T.Vector3(), radius: 0.6 * L, quests: [], setQuests: null }, trade: { pos: new T.Vector3(), radius: 0.6 * L, buys: [], buyPrices: {}, sells: [], day: 0, refresh: null } },
     stats: { tris: 0, meshes: 0 },
   };
   const uTime = { value: 0 }, uPx = { value: 6.5 }, uH = { value: 900 };
-  const matLit = new T.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG_LIT, vertexColors: true, side: T.DoubleSide, uniforms: {} });
-  const matEmi = new T.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG_EMI, vertexColors: true, side: T.DoubleSide, uniforms: { uTime } });
+  const matLit = softMat(T, null, { ambient: 0.5 }), matEmi = glowMat(T, uTime);      // ship-look.js: the same light rig + toon ramp as the planet buildings (brighter ambient: the hangar has no sky)
   const matLight = new T.ShaderMaterial({ vertexShader: VERT_LIGHT, fragmentShader: FRAG_LIGHT, uniforms: { uPx, uH }, transparent: true, depthWrite: false, blending: T.AdditiveBlending });
   const tex = new T.CanvasTexture(signCanvas()); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4;
-  const matSign = new T.MeshBasicMaterial({ map: tex, toneMapped: false, side: T.DoubleSide });
-  const matField = new T.MeshBasicMaterial({ color: C.cyan, transparent: true, opacity: 0.07, depthWrite: false, side: T.DoubleSide });
+  const matSign = unlitMat(T, { map: tex, toneMapped: false, side: T.DoubleSide });
+  const matField = unlitMat(T, { color: C.cyan, transparent: true, opacity: 0.07, depthWrite: false, side: T.DoubleSide });
   const quadGeo = new T.PlaneGeometry(1, 1);
   // shipyard sign + bounties screen (2 draws) + 2 display hulls
   const yardTex = new T.CanvasTexture(yardSignCanvas()); yardTex.colorSpace = T.SRGBColorSpace;
-  const yardSign = new T.Mesh(quadGeo, new T.MeshBasicMaterial({ map: yardTex, toneMapped: false })); yardSign.name = 'station-yard-sign'; yardSign.frustumCulled = false;
+  const yardSign = new T.Mesh(quadGeo, unlitMat(T, { map: yardTex, toneMapped: false })); yardSign.name = 'station-yard-sign'; yardSign.frustumCulled = false;
   let qTex = new T.CanvasTexture(questCanvas([])); qTex.colorSpace = T.SRGBColorSpace;
-  const qMat = new T.MeshBasicMaterial({ map: qTex, toneMapped: false });
+  const qMat = unlitMat(T, { map: qTex, toneMapped: false });
   const questMesh = new T.Mesh(quadGeo, qMat); questMesh.name = 'station-bounties'; questMesh.frustumCulled = false; questMesh.rotation.y = -Math.PI / 2;
   const yardHulls = SHIPS.map((sh) => { const g = new T.Group(); g.name = 'yard-' + sh.kind; let h = null; try { h = buildHull(T, { kind: sh.kind, lod: 'low' }); } catch (e) { h = null; } if (h) { const b = new T.Box3().setFromObject(h), sz = b.getSize(new T.Vector3()), c = b.getCenter(new T.Vector3()); const k = 2.6 / Math.max(sz.x, sz.y, sz.z, 1e-6); h.scale.multiplyScalar(k); h.position.set(-c.x * k, -c.y * k, -c.z * k); g.add(h); } return g; });
   group.add(yardSign, questMesh, ...yardHulls);
@@ -249,7 +224,7 @@ export function createStation(engine, L, opts) {
   let cvp = null;                                 // Q14b POKEMANS CVS prop on the right wall (shares ss.assets)
   let ss = null;                                  // the standalone INTERGALACTIC 7/11 (x1.5 scale, rotated so its glass front faces +x into the hangar)
   const STORE_S = 1.5 * HUMAN_H / 1.75;           // L per metre
-  const lay = { counter: new T.Vector3(), clerk: new T.Vector3(), ped: new T.Vector3(), board: new T.Vector3(), yard: [new T.Vector3(), new T.Vector3()], quest: new T.Vector3(), trade: new T.Vector3(), npc: [] };
+  const lay = { counter: new T.Vector3(), clerk: new T.Vector3(), ped: new T.Vector3(), yard: [new T.Vector3(), new T.Vector3()], quest: new T.Vector3(), trade: new T.Vector3(), npc: [] };
 
   function build(newLenL) {
     lenL = newLenL; st.lenL = lenL; st.length = lenL * L;
@@ -291,23 +266,19 @@ export function createStation(engine, L, opts) {
     // ── store zone (left wall), map pedestal (right wall), clerk ──
     const cz = zF - 11;
     // the INTERGALACTIC 7/11 (ship-world.js standalone store) fills the left wall here; see layoutNpcs()
-    lay.ped.set(3.7, 0, cz); lay.board.set(HW - 0.12, 1.5, cz - 4);
-    // TRADE terminal: amber screen on the right wall, 7 L aft of the mission board's neighbour
+    lay.ped.set(3.7, 0, cz);
+    // TRADE terminal: amber screen on the right wall, on the right wall
     lay.trade.set(HW - 0.12, 1.3, cz + 3.6);
     B.bx(HW - 0.1, HW - 0.04, 0.7, 1.9, cz + 3.6 - 0.7, cz + 3.6 + 0.7, C.hull3);
     E.bx(HW - 0.14, HW - 0.1, 0.8, 1.8, cz + 3.6 - 0.6, cz + 3.6 + 0.6, C.amber, 0.9);
     E.bx(HW - 0.15, HW - 0.1, 1.85, 1.9, cz + 3.6 - 0.7, cz + 3.6 + 0.7, C.cyan, 0.9);
     lt(HW - 0.3, 1.3, cz + 3.6, 0.1, C.amber, 4, 0.3, 0.6);
-    // mission board: glowing screen on the right wall (data in st.interior.board / missions())
-    B.bx(HW - 0.1, HW - 0.04, 0.9, 2.1, cz - 4 - 0.95, cz - 4 + 0.95, C.hull3);
-    E.bx(HW - 0.14, HW - 0.1, 1.0, 2.0, cz - 4 - 0.85, cz - 4 + 0.85, C.cyan, 0.9);
-    E.bx(HW - 0.15, HW - 0.1, 2.05, 2.1, cz - 4 - 0.95, cz - 4 + 0.95, C.mag, 0.9);
     B.shape(new T.CylinderGeometry(0.1, 0.13, 0.05, 10), C.hull2, new T.Matrix4().makeTranslation(3.7, 0.025, cz));
     B.shape(new T.CylinderGeometry(0.05, 0.08, 0.04, 10), C.violet, new T.Matrix4().makeTranslation(3.7, 0.07, cz), 0.8);
     E.shape(new T.TorusGeometry(0.08, 0.006, 4, 16), C.cyan, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(3.7, 0.12, cz)));
     E.shape(new T.OctahedronGeometry(0.035), C.mag, new T.Matrix4().makeTranslation(3.7, 0.17, cz));
     lt(3.7, 0.17, cz, 0.09, C.mag, 4, 0, 0.6);
-    // ── shipyard alcove (back wall): two display pads + sign; bounties screen beside the mission board ──
+    // ── shipyard alcove (back wall): two display pads + sign; bounties screen ──
     const yx = [-2.8, 2.8], yz = zR + 3.2;
     yx.forEach((px, i) => {
       B.shape(new T.CylinderGeometry(1.5, 1.6, 0.18, 20), C.hull2, new T.Matrix4().makeTranslation(px, 0.09, yz));
@@ -494,7 +465,7 @@ export function createStation(engine, L, opts) {
     // push the store's walls / shelves into the deck colliders (station-local L, axis aligned: the yaw is 90 degrees)
     storeWalls = transformBoxes(T, ss.interior.walls.concat(ss.interior.aisles), ss.group.matrix);
     storeWalls.forEach((w) => st.deck.walls.push({ name: 'store-' + w.name, min: w.min, max: w.max, field: false }));
-    // Q14b POKEMANS CVS: right wall between the mission board and the trade terminal, windows facing -x into the hangar
+    // Q14b POKEMANS CVS: right wall beside the trade terminal, windows facing -x into the hangar
     if (!cvp) { cvp = createCvsProp(T, ss.assets); group.add(cvp.group); st.interior.cvs = { id: 'station-cvs', name: 'POKEMANS CVS', pos: new T.Vector3(), reviveWin: new T.Vector3(), healWin: new T.Vector3(), radius: 0, localRevive: new T.Vector3(), localHeal: new T.Vector3() }; }
     cvp.group.scale.setScalar(STORE_S); cvp.group.rotation.set(0, -Math.PI / 2, 0);
     cvp.group.position.set(HW - 0.08 - 2.85 * STORE_S, 0, cz - 2.0); cvp.group.updateMatrix(); cvp.group.updateMatrixWorld(true);
@@ -548,7 +519,6 @@ export function createStation(engine, L, opts) {
     if (cv) { toW(cv.localRevive.x, 0, cv.localRevive.z, cv.reviveWin); toW(cv.localHeal.x, 0, cv.localHeal.z, cv.healWin); cv.pos.copy(cv.reviveWin).add(cv.healWin).multiplyScalar(0.5); cv.radius = 3 * STORE_S * L; }
     st.interior.npcs.forEach((n) => toW(n.localPos.x, 0, n.localPos.z, n.pos));
     toW(lay.ped.x, 0, lay.ped.z, st.interior.mapPedestal.pos); st.interior.mapPedestal.radius = 0.45 * L;
-    toW(lay.board.x, lay.board.y, lay.board.z, st.interior.board.pos); st.interior.board.radius = 0.6 * L;
     toW(lay.trade.x, lay.trade.y, lay.trade.z, st.interior.trade.pos); st.interior.trade.radius = 0.8 * L;
     toW(0, 0, lay.yard[0].z, st.interior.shipyard.pos); st.interior.shipyard.radius = 6 * L;
     toW(lay.quest.x, lay.quest.y, lay.quest.z, st.interior.questBoard.pos); st.interior.questBoard.radius = 0.8 * L;
@@ -566,21 +536,6 @@ export function createStation(engine, L, opts) {
   st.interior.greetingLine = (seed) => {
     const r = mul(typeof seed === 'number' ? seed : Array.from(String(seed == null ? Math.floor(Date.now() / 864e5) : seed)).reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 11));
     return PA_LINES[Math.floor(r() * PA_LINES.length)];
-  };
-
-  // ── missions (rev 25 E): seeded, deterministic per seed; planetId is a real node id from engine.drawOrder ──
-  st.interior.missions = (seed, n) => {
-    n = n == null ? 3 : n; const r = mul(typeof seed === 'number' ? seed : (Array.from(String(seed)).reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 7)));
-    const nodes = (engine.drawOrder || []).filter((q) => q && q.id != null), kinds = ['mine', 'scout', 'trade', 'bounty'];
-    const ITEMS = ['fuel-cell', 'plasma-coil', 'hull-plate', 'flux-capacitor', 'logic-chip'], out = [];
-    for (let i = 0; i < n; i++) {
-      const kind = kinds[Math.floor(r() * 4)], node = nodes.length ? nodes[Math.floor(r() * nodes.length)] : null;
-      const pid = node ? node.id : 'unknown', pname = node ? (node.name || node.title || node.id) : 'the void', minutes = 3 + Math.floor(r() * 18);
-      const T2 = { mine: ['Mine ore on ', 'ore'], scout: ['Scout the belt of ', 'belt survey'], trade: ['Trade run to ', 'cargo'], bounty: ['Bounty hunt over ', 'wanted ship'] }[kind];
-      out.push({ id: 'm' + i + '-' + Math.floor(r() * 1e6).toString(36), kind, title: T2[0] + pname, planetId: pid, target: T2[1], minutes,
-        reward: { gor: Math.round((40 + minutes * (8 + r() * 10)) / 5) * 5, stacks: [{ item: ITEMS[Math.floor(r() * ITEMS.length)], n: 1 + Math.floor(r() * 4) }], itemChance: Math.round((0.1 + r() * 0.35) * 100) / 100 } });
-    }
-    return out;
   };
 
   // ── API ──

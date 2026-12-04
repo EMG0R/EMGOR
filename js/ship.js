@@ -18,6 +18,7 @@ import * as PKG from './pokemans-gen.js';
 import * as PKC from './pokemans-catch.js';
 import * as PKP from './pokemans-party.js';
 import * as PKF from './pokemans-graft.js';
+import * as PKW from './pokemans-wild.js';
 import * as PDX from './pokemans-dex.js';
 import * as PHO from './ship-photo.js';
 import { targetFov } from './ship-fov.js';
@@ -48,6 +49,7 @@ var TERRAIN_DMG = 30, TERRAIN_INV = 0.8;    // terrain / body hit with a normal 
 var VEL_CHASE = 2.2, TURN_MAX = 8, GSHAKE_AT = 0.8;   // velocity chases the thrust vector at VEL_CHASE/s; max turn rate rad/s; g-shake above 0.8 of it
 var FLIP_T = 0.8, FLIP_CD = 1.5, DRIFT_T = 1.2, DRIFT_CD = 1.5, DRIFT_CHASE = 0.18, DRIFT_TURN = 1.6;   // maneuvers: Immelmann flip (dbl-tap S), drift turn (hold Ctrl)
 var ATM_R = 1.4, LF_ON = 1.6, LF_OFF = 1.7;     // rev 18: atmosphere top / local-frame engage / release (x R)
+var SLOW_L = 25, SLOW_MIN = 0.35;   // Q58: below SLOW_L ship lengths of altitude cruise (W alone) eases down to SLOW_MIN x; Shift / Space boosts override
 var ATM_BOOST = 12, ATM_PULSE = 40, ENTRY_T = 2, HOVER_L = 3, PROMPT_L = 3, CLEAR_L = 0.8, SUB_L = 0.45, APP_T = 1.2, ATM_FOV = 8;   // atmosphere speed caps (u/s), entry brake (s), hover / prompt altitude (L), hull clearance (L), substep (L), approach governor (s), fov gain
 var BOUNDARY_F = 3.5;              // soft edge, x root.sysR
 var TARGET_CONE = 6 * Math.PI / 180;
@@ -550,7 +552,7 @@ export default function mount(engine) {
     var difficulty = 2, peaceful = false;
     // rev 11+: every save blob and profile carries a schema version `v`; ONE migrate() fills missing fields with defaults
     // and never deletes unknown fields (a newer/older game version round-trips them untouched).
-    var SCHEMA_V = 2;      // rev 25: v2 = gorCoin (profile.gor, migrated from units), stacks may carry a full item (rec.it), crew / pets / pens / missions
+    var SCHEMA_V = 2;      // rev 25: v2 = gorCoin (profile.gor, migrated from units), stacks may carry a full item (rec.it), crew / pets / pens
     var COLOR_NAMES = { orange: 0xFF7A1A, violet: 0x8a5cff, cyan: 0x00f0ff, red: 0xff3a2a, green: 0x3aff7a, white: 0xffffff };
     function pget(o, k, d) { var v = o ? o[k] : undefined; return (v === undefined || v === null) ? d : v; }   // accessor: never read raw
     function migrateProfile(p) {
@@ -572,21 +574,16 @@ export default function mount(engine) {
         if (!o.tstock || typeof o.tstock !== 'object' || Array.isArray(o.tstock) || typeof o.tstock.day !== 'string' || !o.tstock.m || typeof o.tstock.m !== 'object') o.tstock = { day: '', m: {} };      // consistency: station / convoy stock persists per UTC day like the village's
         o.shieldTier = clamp(o.shieldTier | 0, 0, 3); o.engineTier = clamp(o.engineTier | 0, 0, 3);
         o.style = (typeof o.style === 'string' && /^[a-z0-9_-]{1,16}$/i.test(o.style)) ? o.style : '';      // rev 30: character style id ('' = PILOT)
-        if (!o.blk || typeof o.blk !== 'object' || Array.isArray(o.blk)) o.blk = {};      // mashup: STEEV blocks per planet id {b:[up xyz, fwd xyz], c:[[i,j,k,mat]]} <= 64
         if (!o.hubs || typeof o.hubs !== 'object' || Array.isArray(o.hubs)) o.hubs = {};      // mob hub state per planet id (hub.serialize())
         if (!o.vill || typeof o.vill !== 'object' || Array.isArray(o.vill)) o.vill = {};      // village trade stock per planet id (village.serialize())
         if (!Array.isArray(o.items)) o.items = [];       // rev 23: inventory stacks {id, seed, n, d (dealer variant)}
         o.items = o.items.filter(function (r) { return r && typeof r === 'object' && typeof r.id === 'string' && r.n > 0 && (typeof r.seed === 'number' || (r.it && typeof r.it === 'object')); }).map(function (r) { var q = { id: r.id, seed: (r.seed >>> 0) || 0, n: Math.min(9999, r.n | 0), d: r.d ? 1 : 0 }; if (r.it && typeof r.it === 'object') q.it = r.it; return q; }).slice(-400);
-        if (!Array.isArray(o.crew)) o.crew = [];          // rev 25: [{id,name,role,color,rank,lines[],busy}] cap 4
-        o.crew = o.crew.filter(function (c) { return c && typeof c === 'object' && typeof c.name === 'string'; }).slice(0, 4);
         if (!Array.isArray(o.petPens)) o.petPens = [];    // rev 25: pet items living in the pens (index = pen)
         o.petPens = o.petPens.slice(0, 4);
         if (!Array.isArray(o.taken)) o.taken = [];        // rev 25: tamed creatures hidden on their planet [{n: planet id, x,y,z: planet-local}]
         o.taken = o.taken.filter(function (t) { return t && typeof t.n === 'string' && (typeof t.id === 'string' || isFinite(t.x + t.y + t.z)); }).slice(-40);      // rev 26: {n: planet id, id: ps creature id, k: kind}; old {x,y,z,c} entries are kept but no longer hide anything
         if (!o.suit || typeof o.suit !== 'object' || Array.isArray(o.suit)) o.suit = {};      // rev 27: on-foot suit tiers 0..3 (7/11 GEAR tab + crafted kits)
         ['jetpack', 'scanner', 'sprint', 'storage'].forEach(function (k) { o.suit[k] = clamp(o.suit[k] | 0, 0, 3); });
-        if (!o.rep || typeof o.rep !== 'object' || Array.isArray(o.rep)) o.rep = {};      // rev 27: convoy reputation
-        o.rep = { corp: isFinite(o.rep.corp) ? clamp(+o.rep.corp, -99, 99) : 0, dealers: isFinite(o.rep.dealers) ? clamp(+o.rep.dealers, -99, 99) : 0 };
         if (!Array.isArray(o.disc)) o.disc = [];      // rev 27: my discoveries [{k: kind, id, name, by}] (observation-room plaques)
         o.disc = o.disc.filter(function (d) { return d && typeof d.id === 'string' && typeof d.k === 'string'; }).slice(-120);
         if (!Array.isArray(o.hulls)) o.hulls = ['hauler'];      // rev 28: owned hull kinds (shipyard)
@@ -596,18 +593,16 @@ export default function mount(engine) {
         o.mined = o.mined.filter(function (m) { return Array.isArray(m) && isFinite(m[0]) && isFinite(m[1]); }).slice(-200);
         if (!o.moods || typeof o.moods !== 'object' || Array.isArray(o.moods)) o.moods = {};      // rev 28: npc id -> mood -2..2
         o.savedAt = isFinite(o.savedAt) ? +o.savedAt : 0;      // rev 27: last local change (relay profile sync picks the newer side)
-        if (!o.board || typeof o.board !== 'object' || Array.isArray(o.board)) o.board = { seed: 0, day: '', list: [] };      // rev 25: mission board {seed, day, list[{id,name,kind,minutes,gor,crewId,start,end}]}
-        if (!Array.isArray(o.board.list)) o.board.list = [];
-        o.board.list = o.board.list.filter(function (m) { return m && typeof m === 'object' && typeof m.id === 'string'; }).slice(0, 6);
         if (!o.harv || typeof o.harv !== 'object' || Array.isArray(o.harv)) o.harv = {};      // rev 25: harvested resource nodes {id:{n,at}} (the world respawns them 20 min after `at`)
         o.visits = Math.max(0, o.visits | 0);             // Burger House visits (every 3rd offers a recruit)
-        o.pens = Math.max(0, o.pens | 0); o.pods = Math.max(0, o.pods | 0);
+        o.pens = Math.max(0, o.pens | 0);
         if (!o.dex || typeof o.dex !== 'object' || !o.dex.seen || typeof o.dex.seen !== 'object' || Array.isArray(o.dex.seen)) o.dex = { seen: {} };      // Q25: species seen (pokemans-dex.note)
         if (!Array.isArray(o.pokemans)) o.pokemans = [];  // Q12: every caught mon (full data, js/pokemans-catch.js makeMon); party / pen hold their ids
-        o.pokemans = o.pokemans.filter(function (m) { return m && typeof m === 'object' && typeof m.id === 'string' && m.sp && m.ind; }).slice(-200);
-        if (!Array.isArray(o.party)) o.party = [];       // max 6 mon ids
+        o.pokemans = o.pokemans.filter(function (m) { return m && typeof m === 'object' && typeof m.id === 'string' && m.sp && m.ind; }).slice(-PKC.PARTY_MAX);
+        if (!Array.isArray(o.party)) o.party = [];       // POKEDEX roster: every caught mon id, unlimited; the ACTIVE one (activeMon) follows you
         if (!Array.isArray(o.pen)) o.pen = [];           // overflow mon ids
-        o.party = o.party.filter(function (x) { return typeof x === 'string'; }).slice(0, PKC.PARTY_MAX); o.pen = o.pen.filter(function (x) { return typeof x === 'string'; }).slice(-200);
+        o.party = o.party.filter(function (x) { return typeof x === 'string'; }).concat(o.pen.filter(function (x) { return typeof x === 'string'; })).filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(0, PKC.PARTY_MAX); o.pen = [];      // legacy pen ids fold into the one roster
+        if (typeof o.activeMon !== 'string') o.activeMon = '';
         o.lureUntil = Math.max(0, +o.lureUntil || 0);    // Q12: Burger House lure fries: +catch chance until this epoch ms
         if (!Array.isArray(o.quests)) o.quests = [];     // rev 26: active quests (ship-quests.js objects + acceptedAt / expiresAt), max 3
         o.quests = o.quests.filter(function (q) { return q && typeof q === 'object' && typeof q.id === 'string' && Array.isArray(q.steps); }).slice(0, 3);
@@ -620,6 +615,10 @@ export default function mount(engine) {
         o.glowUntil = (typeof o.glowUntil === 'number' && isFinite(o.glowUntil)) ? o.glowUntil : 0;     // rev 23: fries glow expiry (epoch ms)
         if (!Array.isArray(o.depthStack)) o.depthStack = [];     // Q17b2: fractal dive stack [{planetId, rockIndex}]; sanitized by ship-depth.fromSave once loaded
         o.depthStack = o.depthStack.filter(function (e) { return e && typeof e.planetId === 'string' && isFinite(e.rockIndex) && e.rockIndex >= 0; }).slice(0, 4);
+        if (!(o.created > 0)) {      // brand-new profile: starter kit = 3 basic GOR BALLS + the POKEDEX
+            o.items.push({ id: 'gorball-1', seed: 1201, n: 3, d: 0, it: JSON.parse(JSON.stringify(ITM.GORBALL_TIERS[0])) });
+            o.items.push({ id: 'pokedex', seed: 1300, n: 1, d: 0, it: JSON.parse(JSON.stringify(ITM.POKEDEX)) });
+        } else if (o.pokemans.length && !o.items.some(function (r) { return r.id === 'pokedex'; })) o.items.push({ id: 'pokedex', seed: 1300, n: 1, d: 0, it: JSON.parse(JSON.stringify(ITM.POKEDEX)) });      // older saves that already caught something get the POKEDEX
         if (!(o.created > 0)) o.created = Date.now();
         return o;
     }
@@ -878,7 +877,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     elHelp.innerHTML = '<h4>KEYS<span>H closes</span></h4><div class="gh-g">' + [
         ['W / mouse', 'throttle / steer'], ['LMB', 'fire'], ['SPACE', 'pulse (hold)'], ['SHIFT', 'boost · +LMB ram'], ['A/D x2 · S x2', 'roll · flip'], ['CTRL', 'drift'],
         ['Q · X', 'focus · wingmen fire'], ['T', 'target / talk'], ['V', 'scan'], ['Z', 'land · dock · board'], ['HOLD Z / W', 'lift off'], ['F', 'interact · shop · fight'],
-        ['WASD · SHIFT', 'walk · run'], ['SPACE', 'jump · hold jetpack'], ['1-9 · 0', 'hotbar · party keys'], ['U', 'POKEMANS'], ['B', 'throw ball'], ['E', 'inventory'],
+        ['WASD · SHIFT', 'walk · run'], ['SPACE', 'jump · hold jetpack'], ['1-9', 'hotbar'], ['U', 'POKEDEX roster'], ['LMB · B', 'blast a wild, then throw ball'], ['E', 'inventory'],
         ['ENTER · /', 'chat'], ['P', 'photo mode'], ['HOLD ESC', 'exit']
     ].map(function (r) { return '<div class="gh-r"><b>' + qEsc(r[0]) + '</b><span>' + qEsc(r[1]) + '</span></div>'; }).join('') + '</div><div class="gh-f">/wave N · /peaceful · /hostile · /difficulty 1-3 · /quality 0-3 · /volume 0-10 · /weapons · /ship · /help</div>';
     hud.appendChild(elHelp);
@@ -914,9 +913,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             var low = h <= 30;
             if (low !== cLow) { cLow = low; elHp.classList.toggle('is-low', low); }
         }
-        var ws = peaceful ? 'PEACEFUL' : 'WAVE ' + shownWave();
+        var ws = peaceful ? 'PEACEFUL' : (graceOn() ? 'CALM' : 'WAVE ' + shownWave());
         if (ws !== cWave) { cWave = ws; elStWave.textContent = ws; }
-        var cmb = enemiesAlive > 0 && !peaceful;
+        var cmb = enemiesAlive > 0 && !peaceful && !graceOn();
         if (cmb !== cCombat) { cCombat = cmb; elStatsBox.classList.toggle('is-combat', cmb); }
         var es = 'ENEMIES ' + enemiesAlive;
         if (es !== cEn) { cEn = es; elStEn.textContent = es; }
@@ -1329,6 +1328,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var rs = resumeSnap, inFrame = false; resumeSnap = null;
         if (shareIn) { var sSnap = null; try { sSnap = shareSnap(shareIn); } catch (es) { warnOnce('shareLink', es); } if (sSnap) { rs = sSnap; photo.auto = shareIn.t; photo.autoUntil = performance.now() + 20000; } shareIn = null; }      // Q37: ?p=&d=&t= restores the shared view once
         if (!rs && state === 'docked') rs = poseFromProfile();
+        if (state === 'docked' || state === 'away') { var srs = starterSnap(); if (srs) rs = srs; }      // E2: a fresh profile starts in low orbit over the starter planet, nose to the 7/11 pad
         if (state === 'docked') {
             if (!rs) pushOutOfBodies(shipRoot.position, gatherBodies(), 2.2);      // fly from where the ship sits on screen (seamless boarding), never inside a body
             resetGame(resumeWave, resumeKills);
@@ -1349,6 +1349,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             setShipScale(L); boardT = 1; boarding = false; setHudOpacity(1); mdx = mdy = 0; fov = camera.fov;
             chaseTargets(0); camera.position.copy(camPos); camera.quaternion.copy(camQuat);
             fadeIn();
+            if (STR.on) { fadeEl.style.transition = 'none'; fadeEl.style.opacity = '1'; }      // E2: stay black until the starter pose is placed against the live planet
         }
         state = 'piloting';
         syncLod();
@@ -1371,6 +1372,75 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
 
     // ─── rev 24: Esc resumes exactly. exit() freezes the pose in its current frame; enter() restores it relative to the moved planet / station ───
     var resumePend = null, resumeWait = 0, resumeAlt = -1;
+    // ─── E2 starter spawn: a fresh profile (no saved pose, chain at step 0, c.sp unset) spawns in low orbit over ONE designated planet (metagor, else the first lush one), ~STR_DIST L from the
+    // 7/11 pad, ~6 L above the ground, nose toward the pad. The planet's own pad / store layout only exists once it is ps.active, so phase 1 drops the ship anywhere over it (screen black),
+    // phase 2 (starterTick) re-poses it against the real pad and fades in. ───
+    var STR = { on: false, node: null, t: 0, fixed: false, aim: false, fadedIn: false }, STR_DIST = 90, STR_ALT = 6, STR_PITCH = 0.14;
+    function starterPick() {
+        var list = engine.drawOrder, best = null, bs = -1, i, nd, sc;
+        for (i = 0; i < list.length; i++) {
+            nd = list[i]; var u0 = nd.mesh && nd.mesh.material && nd.mesh.material.uniforms; if (!u0 || !u0.uSeed || !nd.anchor || !(nd.mesh.scale.x > 0) || u0.uBiome.value >= 0.5) continue;      // NOT hasSurface: at enter time the bodies are still galaxy-scale and read as moonlets
+            sc = (/metagor$/.test(String(nd.id)) ? 4 : 0) + (gdLook(nd) === 'lush' ? 2 : 0);
+            if (sc > bs) { bs = sc; best = nd; }
+        }
+        return best;
+    }
+    function starterSnap() {
+        var pf = ensureProfile(userName()), c = pf && pf.onb && pf.onb.c; if (!c || shareIn || OB.finished(c)) return null;      // ensureProfile: a cleared save has no profile object yet (curProfile() is null) -> the old check never fired
+        if (!(c.i === 0 || !pf.pose)) return null;      // starter whenever REACH A PLANET is not done, or the pose is gone (/respawn); a returning player mid-chain with a pose keeps it
+        var nd = starterPick(); if (!nd) return null;
+        c.sp = true; writeSave();
+        STR.on = true; STR.node = nd; STR.t = 0; STR.fixed = false;
+        return { f: 'planet', node: nd, mode: 'fly', lp: new THREE.Vector3(0.3, 0.8, 0.5).normalize().multiplyScalar(1.04), lq: new THREE.Quaternion(), R: 1, alt: -1, starter: true };
+    }
+    function starterFix() {          // -> resume snapshot against the live pad, or null while the planet has not built its 7/11 yet
+        var n = STR.node, pois, st = null, pad = null, i, p;
+        try { pois = ps.pois(); } catch (e) { return null; }
+        for (i = 0; i < pois.length; i++) { p = pois[i]; if (p.kind === '7/11' && (!st || p.pos.distanceTo(shipRoot.position) < st.pos.distanceTo(shipRoot.position))) st = p; }
+        if (!st) return null;
+        for (i = 0; i < pois.length; i++) if (pois[i].kind === 'pad' && pois[i].id === st.id) pad = pois[i];
+        syncPlanet(n); var qi = n.mesh.quaternion.clone().invert(), Rn = n.mesh.scale.x;
+        var dT = (pad || st).pos.clone().sub(n.anchor.position).applyQuaternion(qi).normalize();
+        var t1 = new THREE.Vector3(Math.abs(dT.y) < 0.9 ? 0 : 1, Math.abs(dT.y) < 0.9 ? 1 : 0, 0).cross(dT).normalize();
+        var a = STR_DIST * L / Rn, ds = dT.clone().multiplyScalar(Math.cos(a)).addScaledVector(t1, -Math.sin(a)).normalize();
+        var f = dT.clone().addScaledVector(ds, -dT.dot(ds)).normalize();      // heading along the ground toward the pad
+        var fl = ps.floorLocal(ds.x, ds.y, ds.z); if (!(fl > 0)) return null;
+        var up = ds.clone(), right = f.clone().cross(up).normalize(), nose = f.clone().addScaledVector(up, -STR_PITCH).normalize();
+        var m = new THREE.Matrix4().makeBasis(right, nose.clone().negate().cross(right).normalize(), nose.clone().negate());      // proper (right-handed) basis: X right, Y up, Z back
+        return { f: 'planet', node: n, mode: 'fly', lp: ds.clone().multiplyScalar(fl + STR_ALT * L), lq: new THREE.Quaternion().setFromRotationMatrix(m), R: Rn, alt: STR_ALT * L };
+    }
+    var strQ = new THREE.Quaternion(), strM = new THREE.Matrix4(), strA = new THREE.Vector3(), strB = new THREE.Vector3(), strC = new THREE.Vector3(), strD = new THREE.Vector3(), strT = 0;
+    function starterAim(dt) {      // E2b: until the player's first input the nose stays on the pad (planet-LOCAL maths: world points lag a frame on an orbiting moon and the real-time loop drifted the heading 40-60 deg)
+        var o0 = ps && ps.outposts && ps.outposts[0]; if (!o0 || !lf.on || lf.node !== STR.node || gmode !== 'fly') return;
+        if (keys.KeyW || keys.Space || keys.KeyS || Math.abs(mdx) + Math.abs(mdy) > 4) { STR.aim = false; return; }
+        strT -= dt; if (strT > 0) return; strT = 0.1;
+        strA.copy(lf.lp).normalize(); strB.copy(o0.pad.position).sub(lf.lp); strB.addScaledVector(strA, -strB.dot(strA)); if (strB.lengthSq() < 1e-12) return; strB.normalize();
+        strB.addScaledVector(strA, -STR_PITCH).normalize(); strC.crossVectors(strB, strA).normalize(); strD.crossVectors(strB.clone().negate(), strC).normalize();      // right, up-ish, -nose
+        strM.makeBasis(strC, strD, strB.clone().negate()); strQ.setFromRotationMatrix(strM); lf.lq.copy(strQ); shipRoot.quaternion.copy(STR.node.mesh.quaternion).multiply(strQ);
+    }
+    function starterTick(dt) {
+        STR.t += dt;
+        if (STR.aim) starterAim(dt);
+        if (STR.fixed) { if (!STR.aim) { STR.on = false; } if (!STR.fadedIn) { STR.fadedIn = true; fadeIn(); } return; }
+        if (STR.t > 6) { STR.on = false; STR.aim = false; fadeIn(); return; }      // never hold the screen black: the phase-1 pose stays
+        if (!ps || ps.active !== STR.node || !lf.on || gmode !== 'fly' || STR.t < 0.3) return;
+        var rs = starterFix(); if (!rs) return;
+        STR.fixed = true; STR.aim = true; STR.fadedIn = false; resumePend = rs; resumeWait = 2;
+    }
+    var padHead = new THREE.Vector3();      // pad -> store, world (set by padSnap): the landed ship points its nose at the store, so W on foot walks to the door
+    function padSnap(node, P) {      // E2: Z within 40 L of the 7/11 beacon lands ON the store's pad -> the world-space unit direction of the pad centre, or null
+        try {
+            var pois = ps.pois(), st = null, pad = null, i, p, d;
+            for (i = 0; i < pois.length; i++) { p = pois[i]; if (p.kind === '7/11' && p.pos.distanceTo(P) < 40 * L && (!st || p.pos.distanceTo(P) < st.pos.distanceTo(P))) st = p; }
+            if (!st) return null;
+            for (i = 0; i < pois.length; i++) if (pois[i].kind === 'pad' && pois[i].id === st.id) pad = pois[i];
+            if (!pad) return null;
+            padHead.copy(st.pos).sub(pad.pos); d = pad.pos.clone().sub(node.anchor.position); return d.lengthSq() > 1e-12 ? d.normalize() : null;
+        } catch (e) { return null; }
+    }
+    function landAssist() { var pf = curProfile(), c = pf && pf.onb && pf.onb.c; return !!c && c.i <= 1 && c.sp === true && !HB.in && (!!keys.KeyW || speed > 0.2); }      // only once the player is flying: the spawn view holds at 6 L until W
+    function graceOn() { var pf = curProfile(); return OB.grace(pf && pf.onb && pf.onb.c); }
+
     function resumeTick() {
         if (--resumeWait > 0) return;
         var rs = resumePend, ok = false; resumePend = null;
@@ -1386,7 +1456,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         resumeSnap = null;
         if (dead) return;
         var P = shipRoot.position;
-        if (gmode === 'sfoot' && R27.dsite) {      // consistency: a derelict has no station deck; resume in flight where the ship is parked at its mouth
+        if (gmode === 'ifoot' && IXF.on) {      // inside the ship in flight: resume flying where the autopilot has it
             resumeSnap = { f: 'world', pos: P.clone(), quat: shipRoot.quaternion.clone() };
         } else if (gmode === 'ifoot' && ix.from === 'sfoot' && station && sk.mode === 'deck') {
             resumeSnap = { f: 'station', pad: sk.pad, hp: sk.hp.clone(), yaw: sk.yaw, pitch: sk.pitch };
@@ -1465,7 +1535,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             return o;
         }
         if (rs.f === 'station' && rs.hp) return { v: 2, t: Date.now(), mode: 'station', pad: rs.pad | 0, hp: poseA(rs.hp), yaw: rs.yaw, pitch: rs.pitch };
-        return null;      // interior / derelict: keep the previous pose
+        return null;      // interior: keep the previous pose
     }
     function poseToSnap(o) {
         var v3 = function (a) { if (!Array.isArray(a) || a.length < 3 || !a.every(isFinite)) throw new Error('bad vec'); return new THREE.Vector3(+a[0], +a[1], +a[2]); };
@@ -1576,7 +1646,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         gdQ7 = false;
         var aq = activeQuests();
         for (i = 0; i < aq.length && !gdQ7; i++) { var sq = aq[i].steps || []; for (var qj = 0; qj < sq.length; qj++) if (!sq[qj].done && sq[qj].type === 'deliver' && String(sq[qj].planetId) === nid) { gdQ7 = true; break; } }
-        gdLocal = list.map(function (p) { return { kind: p.kind, name: p.name, loc: p.loc, q: (gdQ7 && p.kind === '7/11') || (!!obMark && p.kind === obMark) }; });
+        gdLocal = list.map(function (p) { return { kind: p.kind, name: p.name, loc: p.loc, q: (gdQ7 && p.kind === '7/11') || (!!obMark && p.kind === obMark) || p.kind === 'village' }; });      // E2: the village marker is ALWAYS on (icon + distance)
     }
     function gdItem(i, kind, name, cls, always) { var it = gdItems[i]; it.kind = kind; it.name = name; it.cls = cls || ''; it.always = !!always; it.q = false; return it.w; }
     // NPCs near the feet: the selection refreshes at 2 Hz (refs, no allocation), positions every frame. t: 'c' crowd npc (pos planet-local), 'v' villager
@@ -1637,7 +1707,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function npcAudit() {
         var out = [], H = hOf(L), i, j, st, cr, v, rep = null;
-        if (gmode === 'sfoot' && sk.mode === 'deck' && !R27.dsite && station && station.interior && station.deck && npcRelMod && npcRelMod.deckNpcReport) {      // Q53: the station deck is flat (floor y = 0, station-local L): same report, deck walls instead of terrain
+        if (gmode === 'sfoot' && sk.mode === 'deck' && station && station.interior && station.deck && npcRelMod && npcRelMod.deckNpcReport) {      // Q53: the station deck is flat (floor y = 0, station-local L): same report, deck walls instead of terrain
             var sn = station.interior.npcs || [], sw = station.deck.walls, sb = station.deck.bounds, sr = npcRelMod.deckNpcReport(sn.map(function (n) { return { x: n.localPos.x, z: n.localPos.z }; }), sw, sb, SK_R, SK_H);
             for (i = 0; i < sn.length; i++) out.push({ id: 'station-' + i, kind: 'station', pos: sn[i].pos.toArray(), reachable: sr.unreachable.indexOf(i) < 0 && sr.outside.indexOf(i) < 0, floorDy: 0, distToPad: 0, o: sn[i] });
             return out;
@@ -1674,15 +1744,20 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         hum.pos.copy(q).multiplyScalar(r); hum.hr = hum.gr = hum.vh = r; hum.air = true; hum.vv = 0;
         hum.hf.copy(t).negate(); hum.face.copy(hum.hf); hum.pitch = 0; camRelInit = false; mdx = mdy = 0; return true;
     }
+    var gdCr = null;
     function gdNpcs(dt, ni) {
         gdNT -= dt;
         if (gdNT <= 0) {
-            gdNT = GD_EVERY; npcGather(GD_NPC_L, gdNpcTmp); gdNpcN = Math.min(GD_NPC, gdNpcTmp.length);
+            gdNT = GD_EVERY; npcGather(GD_NPC_L, gdNpcTmp); gdCr = null;
+            if (obMark === 'creature') for (var ci = 0; ci < gdNpcTmp.length; ci++) if (gdNpcTmp[ci].t === 'k' && gdNpcTmp[ci].d <= 80 * L) { gdCr = { id: gdNpcTmp[ci].id, name: gdNpcTmp[ci].name }; break; }      // E2: during CATCH ONE the nearest creature within 80 L gets a full marker
+            gdNpcN = Math.min(GD_NPC, gdNpcTmp.length);
             for (var i = 0; i < gdNpcN; i++) { var r = gdNpc[i], q = gdNpcTmp[i]; r.t = q.t; r.o = q.o; r.id = q.id; r.name = q.name; }
             gdNpcTmp.length = 0;
         }
         var n = land.node, c = n.anchor.position, q = n.mesh.quaternion;
+        if (gdCr && obMark === 'creature' && ni < GD_N && ps && ps.creatLocal && ps.creatLocal(gdCr.id, gdV)) { gdItem(ni, 'creature', gdCr.name, '', true).copy(gdV).applyQuaternion(q).add(c); gdItems[ni++].q = true; }
         for (var k = 0; k < gdNpcN && ni < GD_N; k++) {
+            if (gdNpc[k].t === 'k' && gdCr && gdNpc[k].id === gdCr.id) continue;
             if (!npcLocal(gdNpc[k], gdV)) continue;
             gdItem(ni++, gdNpc[k].t === 'k' ? 'creature' : 'npc', gdNpc[k].name, 'is-npc', false).copy(gdV).applyQuaternion(q).add(c);
         }
@@ -1709,7 +1784,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function guideTick(dt) {
         var i, m, on = 0, n = null, ni = 0;
         var ok = state === 'piloting' && !boarding && !exiting && !dead && !cmdOpen && gmode !== 'docking' && gmode !== 'launching' && gmode !== 'sfoot' && gmode !== 'ifoot';
-        var okS = state === 'piloting' && !boarding && !exiting && !dead && !cmdOpen && gmode === 'sfoot' && sk.mode === 'deck' && !R27.dsite && !!hum.obj;
+        var okS = state === 'piloting' && !boarding && !exiting && !dead && !cmdOpen && gmode === 'sfoot' && sk.mode === 'deck' && !!hum.obj;
         if (ok && ps && ps.active) {
             n = ps.active;
             var org = (gmode === 'foot' && hum.obj) ? hum.w : shipRoot.position, Rn = n.mesh.scale.x;
@@ -1775,36 +1850,46 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function villagePn(node) {             // the planetNode both villageSite (prediction) and createVillage (build) see: identical inputs -> identical site
         var pid = String(node.id), avoid = [], i;
         if (ps.outposts) for (i = 0; i < ps.outposts.length; i++) if (ps.outposts[i].dir) avoid.push(ps.outposts[i].dir.clone().normalize());
-        return { id: pid, name: pid, radius: ps.radius, biome: ps.lookOf ? ps.lookOf(node) : 'rocky', avoid: avoid, prefer: ps.siteDir ? SITE.prefer.copy(ps.siteDir).clone() : null, preferCap: ps.siteCap || 0.15,
+        var o0 = ps.outposts && ps.outposts[0], pref = ps.siteDir ? SITE.prefer.copy(ps.siteDir).clone() : null, cap = ps.siteCap || 0.15, near;
+        if (o0 && o0.dir && ps.radius > 0) { pref = o0.dir.clone().normalize(); cap = 52 * L / ps.radius; near = 36 * L / ps.radius; }      // E2: the village sits 36-52 L from the first 7/11 pad (roofs + beacon visible on stepping out), not on the far side of the planet
+        return { id: pid, name: pid, radius: ps.radius, biome: ps.lookOf ? ps.lookOf(node) : 'rocky', avoid: avoid, prefer: pref, preferCap: cap, avoidNear: near,
             site: (SITE.vill && SITE.nid === pid && siteRadOk(SITE.R)) ? SITE.vill : null,
             floor: function (x, y, z) { return ps.floorLocal(x, y, z); }, live: function (x, y, z) { return ps.meshFloorLocal ? ps.meshFloorLocal(x, y, z) : ps.floorLocal(x, y, z); }, land: function (x, y, z) { return ps.landLocal(x, y, z); } };
+    }
+    function colKeyNow(node) { var bh = world && world.node === node && world.burgerHouse; return String(palOf().accent) + '|' + (bh && bh.pos && bh.pos.lengthSq() > 1e-9 ? 1 : 0) + '|' + (SITE.cvsOk ? 1 : 0); }
+    function siteColsApply(node) {      // E2 world beacons: village = planet accent, 7/11 tower orange (ship-planet), Burger House red, CVS red-pink, hub arch green
+        var cols = [], bh = world && world.node === node && world.burgerHouse;
+        if (SITE.vill) cols.push({ x: SITE.villPos.x, y: SITE.villPos.y, z: SITE.villPos.z, col: palHex(palOf().accent) });
+        if (SITE.hubOk) cols.push({ x: SITE.hubPos.x, y: SITE.hubPos.y, z: SITE.hubPos.z, col: 0x66FF99 });
+        if (SITE.cvsOk) cols.push({ x: SITE.cvsPos.x, y: SITE.cvsPos.y, z: SITE.cvsPos.z, col: 0xFF4A5A });
+        if (bh && bh.pos && bh.pos.lengthSq() > 1e-9) cols.push({ x: bh.pos.x, y: bh.pos.y, z: bh.pos.z, col: 0xFF2A2A });
+        SITE.colKey = colKeyNow(node);
+        try { if (ps.setColumns) ps.setColumns(node.id, cols); } catch (e2) { /* ignore */ }
     }
     function sitesTick() {
         if (!ps || !ps.active || !villMod) return;
         var node = ps.active, nid = String(node.id);
-        if (SITE.nid === nid && siteRadOk(SITE.R)) { if ((SITE.vill && !ps.sitePadOf(0)) || (SITE.hubOk && !ps.sitePadOf(1)) || (SITE.cvsOk && !ps.sitePadOf(2))) sitePads(); cvsEnsure(node); return; }
+        if (SITE.nid === nid && siteRadOk(SITE.R)) { if (SITE.colKey !== colKeyNow(node)) siteColsApply(node); if ((SITE.vill && !ps.sitePadOf(0)) || (SITE.hubOk && !ps.sitePadOf(1)) || (SITE.cvsOk && !ps.sitePadOf(2))) sitePads(); cvsEnsure(node); return; }
         SITE.nid = nid; SITE.R = ps.radius; SITE.vill = null; SITE.hubOk = false; SITE.cvsOk = false; SITE.cvsTried = false;
         var cols = [], ck = nid + '@' + ps.radius, cc = SITE.cache[ck];
         if (cc) {                                  // the village search is ~10^4 height samples: once per planet (and radius) per session
             SITE.vill = cc.vill; SITE.hubOk = cc.hubOk; SITE.villPos.copy(cc.villPos); SITE.hubPos.copy(cc.hubPos);
-            if (SITE.vill) cols.push({ x: SITE.villPos.x, y: SITE.villPos.y, z: SITE.villPos.z, col: 0x7CFFB0 });
-            if (SITE.hubOk) cols.push({ x: SITE.hubPos.x, y: SITE.hubPos.y, z: SITE.hubPos.z, col: 0x66FF99 });
-            try { if (ps.setColumns) ps.setColumns(node.id, cols); } catch (e3) { /* ignore */ }
+            siteColsApply(node);
             sitePads(); cvsEnsure(node); gdT = 0; return;
         }
         try {
             if (villMod.villageSite) {
                 var pn = villagePn(node); pn.site = null;
                 SITE.vill = villMod.villageSite(engine, GM * L, pn, L);
-                if (SITE.vill) { SITE.villPos.copy(SITE.vill.d).multiplyScalar(SITE.vill.r0); cols.push({ x: SITE.villPos.x, y: SITE.villPos.y, z: SITE.villPos.z, col: 0x7CFFB0 }); }
+                if (SITE.vill) SITE.villPos.copy(SITE.vill.d).multiplyScalar(SITE.vill.r0);
             }
         } catch (e0) { SITE.vill = null; }
         try {
             var hd = hubSpot(fnv(nid));
-            if (hd) { SITE.hubPos.set(hd.x, hd.y, hd.z).normalize(); var hr = ps.floorLocal(SITE.hubPos.x, SITE.hubPos.y, SITE.hubPos.z); if (hr > 0) { SITE.hubPos.multiplyScalar(hr); SITE.hubOk = true; cols.push({ x: SITE.hubPos.x, y: SITE.hubPos.y, z: SITE.hubPos.z, col: 0x66FF99 }); } }
+            if (hd) { SITE.hubPos.set(hd.x, hd.y, hd.z).normalize(); var hr = ps.floorLocal(SITE.hubPos.x, SITE.hubPos.y, SITE.hubPos.z); if (hr > 0) { SITE.hubPos.multiplyScalar(hr); SITE.hubOk = true; } }
         } catch (e1) { SITE.hubOk = false; }
         SITE.cache[ck] = { vill: SITE.vill, hubOk: SITE.hubOk, villPos: SITE.villPos.clone(), hubPos: SITE.hubPos.clone() };
-        try { if (ps.setColumns) ps.setColumns(node.id, cols); } catch (e2) { /* ignore */ }
+        siteColsApply(node);
         sitePads(); cvsEnsure(node); gdT = 0;
     }
     // 2026-10-14: every structure site is a terrain pad (flat in hFrac, the patch shader and the globe): village + hub arch, beside the outposts' own pads
@@ -1825,11 +1910,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             SITE.cvsDir.copy(q); SITE.cvsPos.copy(q).multiplyScalar(fl); SITE.cvsOk = true; break;
         }
         if (!SITE.cvsOk) return;
-        var cols = [];
-        if (SITE.vill) cols.push({ x: SITE.villPos.x, y: SITE.villPos.y, z: SITE.villPos.z, col: 0x7CFFB0 });
-        if (SITE.hubOk) cols.push({ x: SITE.hubPos.x, y: SITE.hubPos.y, z: SITE.hubPos.z, col: 0x66FF99 });
-        cols.push({ x: SITE.cvsPos.x, y: SITE.cvsPos.y, z: SITE.cvsPos.z, col: 0xFF4A5A });
-        try { if (ps.setColumns) ps.setColumns(node.id, cols); } catch (e2) { /* ignore */ }
+        siteColsApply(node);
         sitePads();
         try { world.setCvsSite(SITE.cvsDir, node.id); } catch (e3) { warnOnce('cvs.site', e3); }
         gdT = 0;
@@ -2473,7 +2554,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
                 var sgt = space.scanTargets(), sn2 = 0, sr2 = (500 * L) * (500 * L);
                 for (i = 0; i < sgt.length && sn2 < 14; i++) {
                     var tg2 = sgt[i]; if (tg2.pos.distanceToSquared(org) > sr2) continue;
-                    hlMark(tg2.pos, tg2.kind === 'crate' ? 'shard' : (tg2.kind === 'derelict' ? 'post' : (tg2.kind === 'convoy' ? 'friend' : 'resource')), tg2.kind === 'derelict' ? 'DERELICT' : (tg2.kind === 'crate' ? 'CRATE' : (tg2.kind === 'convoy' ? 'CONVOY' : String(tg2.kind).toUpperCase())), org, tg2.kind === 'convoy' ? 'freighter' : ''); sn2++;
+                    hlMark(tg2.pos, 'resource', String(tg2.kind).toUpperCase(), org, ''); sn2++;
                 }
             } catch (e0) { warnOnce('scan.highlight', e0); }
         }
@@ -2531,7 +2612,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             var node = ps && ps.active, depth = (node && ps.depth > 0.02) ? ps.depth : 0;
             var look = musNode && ps && ps.lookOf ? ps.lookOf(musNode) : 'rocky';
             st.biome = (musNode && !biomeWord(musNode)) ? 'gas' : look;
-            if (gmode === 'ifoot' || R27.dsite || HB.in) st.band = 'interior';
+            if (gmode === 'ifoot' || HB.in) st.band = 'interior';
             else if (gmode === 'sfoot' || gmode === 'docking' || gmode === 'launching') st.band = 'orbit';
             else if (depth > 0) st.band = (gmode === 'foot' || gmode === 'landed' || gmode === 'landing') ? 'surface' : 'atmo';
             else st.band = (musNode && bd < 3 * nr) ? 'orbit' : 'space';
@@ -4049,7 +4130,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         for (i = 0; i < allies.length; i++) { allies[i].alive = false; allies[i].g.visible = false; }
         wave = Math.max(0, n - 1); wavePending = true; nextWave = gt + 0.05;
     }
-    var HELP = 'KEYS · HOLD ESC 3 s exit · SHIFT+LMB ram (boosting) · V scan · T cycle target · A/D x2 roll · S x2 flip · CTRL drift · Q focus · X wingmen focus fire · Z ship (land; step out; board; HOLD = lift off / summon) · W lift off (landed) · F interact (shop, fight a person or a wild creature, then B to throw a GOR BALL) · T talk (on foot / station) · U POKEMANS manager (on foot) · 1-9 weapon hotbar · 0 party keys (1-6 swap) · B throw ball · F fight wild · E inventory · P photo mode (drag orbit, wheel FOV, [ ] time, S save + share link) · F/E/Esc close any panel · ENTER or / chat · CMDS · /wave N · /peaceful · /hostile · /difficulty 1-3 · /user NAME · /color #hex|name · /gorcave TEXT · /quality 0-3|auto · /volume 0-10 · /weapons [N] (owned weapons, N equips) · /ship [N|kind] (owned hulls, switch) · BOARD + DISCOVERIES: emgor.online/nomansgor/board.html · /help';
+    var HELP = 'KEYS · HOLD ESC 3 s exit · SHIFT+LMB ram (boosting) · V scan · T cycle target · A/D x2 roll · S x2 flip · CTRL drift · Q focus · X wingmen focus fire · Z ship (land; step out; board; HOLD = lift off / summon) · W lift off (landed) · F interact (shop, fight a person) · LMB blasts a wild POKEMANS (your active one hops out to help), hold B at low HP to throw a GOR BALL · T talk (on foot / station) · U POKEDEX roster (on foot; or right-click the POKEDEX in the pack) · 1-9 weapon hotbar · B throw ball · E inventory · P photo mode (drag orbit, wheel FOV, [ ] time, S save + share link) · F/E/Esc close any panel · ENTER or / chat · CMDS · /wave N · /peaceful · /hostile · /difficulty 1-3 · /user NAME · /color #hex|name · /gorcave TEXT · /quality 0-3|auto · /volume 0-10 · /weapons [N] (owned weapons, N equips) · /ship [N|kind] (owned hulls, switch) · BOARD + DISCOVERIES: emgor.online/nomansgor/board.html · /help';
     function applyDifficultyLive() {
         var D = DIFFS[difficulty];
         for (var i = 0; i < enemies.length; i++) {
@@ -4083,7 +4164,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             if (ukey) { if (ukey.length < 4) return bad('KEY NEEDS 4+ CHARACTERS'); if (!/^[a-z0-9_-]{2,20}$/i.test(un)) return bad('RELAY NAME · 2-20 of a-z 0-9 _ -'); return ok('USER ' + un + ' · ' + r27Login(un, ukey)); }
             return ok('USER ' + un);
         }
-        if (/^respawn$/i.test(raw)) { poseClear(); return ok('SAVED POSE FORGOTTEN · NEXT ENTRY FROM THE DOCK'); }
+        if (/^respawn$/i.test(raw)) { poseClear(); var pr0 = curProfile(); return ok('SAVED POSE FORGOTTEN · NEXT ENTRY ' + (pr0 && pr0.onb && pr0.onb.c && !OB.finished(pr0.onb.c) ? 'OVER THE STARTER PLANET' : 'FROM THE DOCK')); }
         if ((m = /^colou?r(?:\s+(.*))?$/i.exec(raw))) {
             var cn = String(m[1] || '').trim().toLowerCase(), cv = Object.prototype.hasOwnProperty.call(COLOR_NAMES, cn) ? COLOR_NAMES[cn] : null, hx = null;
             if (cv == null) hx = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(cn);
@@ -4423,6 +4504,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function targetSpeed(boosting) {
         // throttle in [THROTTLE_MIN,0] maps to [-REVERSE,0]
         var base = throttle >= 0 ? throttle * CRUISE : (throttle / THROTTLE_MIN) * -REVERSE, bst = lf.cap ? ATM_BOOST : BOOST;    // rev 18: atmosphere boost cap
+        if (!boosting && lf.on && lf.cap && lf.alt < SLOW_L * L) { var sa = lf.alt / (SLOW_L * L); sa = sa < 0 ? 0 : sa; base *= SLOW_MIN + (1 - SLOW_MIN) * sa * sa * (3 - 2 * sa); }     // Q58: smoothstep by altitude
         if (boosting && throttle > 0.02) base *= bst / CRUISE;
         else if (boosting && throttle < -0.02) base = (throttle / THROTTLE_MIN) * -0.7 * bst;     // rev 9: reverse boost = 0.7 x boost
         return base * engMul * fxSpeed;      // rev 22: engine upgrade tiers (+10 % cruise / boost each)
@@ -4498,6 +4580,24 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         shipRoot.add(sheath); sheathHull = hullObj;
         return sheath;
     }
+    // Q62: the entry sheath (additive white-hot hull copy) is driven only by updateEntry, which runs in the FLY step. A harness hoverAt / teleport during ENTRY (or any
+    // mode change that skips the fly frame) left entryHeat > 0 and the sheath visible with uI frozen: blown-out ghost hull on foot. Ground / dock states hard-clear it.
+    function hullMaxState() {       // Q62 probe: the largest additive / emissive-ish value any hull material carries (normal range <= ~1.15)
+        var mx = 0; if (!hullObj) return 0;
+        hullObj.traverse(function (o) {
+            var u = o.isMesh && o.material && o.material.uniforms; if (!u) return;
+            if (u.uHit) mx = Math.max(mx, u.uHit.value || 0);
+            if (u.uGl) mx = Math.max(mx, u.uGl.value || 0);
+            if (u.uRim && u.uRim.value) mx = Math.max(mx, u.uRim.value.x || 0, u.uRim.value.y || 0, u.uRim.value.z || 0);
+        });
+        if (sheath && sheath.visible) mx = Math.max(mx, 9);
+        return mx;
+    }
+    function entryOff() {
+        entryHeat = 0;
+        if (sheath) { sheath.visible = false; if (sheathMat) sheathMat.uniforms.uI.value = 0; }
+        if (cEntry) { cEntry = false; elEntry.classList.remove('is-on'); aPlay('entry', { stop: true }); }
+    }
     function updateEntry(dt, P, spd, bodies) {
         var heatT = 0, i;
         if (lf.on) {
@@ -4535,7 +4635,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     import('./ship-human.js').then(function (m) { humanMod = m; }).catch(function () { /* capsule fallback */ });
     function makeHuman(color, sid) {                 // { group (a holder, oriented + scaled by the caller), update(dt, st), setColor, dispose }
         var h = null, holder = new THREE.Group();
-        if (humanMod && typeof humanMod.createHuman === 'function') { try { var sa = skinArg(sid == null ? curStyleId : sid); h = humanMod.createHuman(THREE, { color: color, suit: suitOf(curProfile()), role: sa.role, extra: sa.extra, rig: sa.rig }); } catch (e) { h = null; } }
+        if (humanMod && typeof humanMod.createHuman === 'function') { try { h = humanMod.createHuman(THREE, { color: color, suit: suitOf(curProfile()), role: null, extra: [], rig: null }); } catch (e) { h = null; } }
         if (!h) {
             var cm = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.6, 3, 8), new THREE.MeshBasicMaterial({ color: color }));
             cm.position.y = 0.46;
@@ -4544,7 +4644,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         }
         holder.add(h.group);
         holder.traverse(function (o) { o.frustumCulled = false; });
-        return { group: holder, nozzles: function () { return (h.group && h.group.userData && h.group.userData.jetNozzles) || null; }, setSuit: function (s) { try { if (h.setSuit) h.setSuit({ suit: s }); } catch (e) { /* ignore */ } }, setSkin: function (o) { try { if (h.setSuit) h.setSuit(o); } catch (e) { /* ignore */ } }, update: function (dt, st) { try { h.update(dt, st); } catch (e) { /* ignore */ } }, setColor: function (c) { try { h.setColor(c); } catch (e) { /* ignore */ } }, dispose: function () { try { h.dispose(); } catch (e) { /* ignore */ } } };
+        return { group: holder, nozzles: function () { return (h.group && h.group.userData && h.group.userData.jetNozzles) || null; }, setSuit: function (s) { try { if (h.setSuit) h.setSuit({ suit: s }); } catch (e) { /* ignore */ } }, setSkin: function (o) { try { if (h.setSuit) h.setSuit(o); } catch (e) { /* ignore */ } }, update: function (dt, st) { try { h.update(dt, st); } catch (e) { /* ignore */ } }, setColor: function (c) { try { h.setColor(c); } catch (e) { /* ignore */ } }, setPal: function (o) { try { if (h.setPal) h.setPal(o); } catch (e) { /* ignore */ } }, pal: function () { return (h.group && h.group.userData && h.group.userData.pal) || null; }, dispose: function () { try { h.dispose(); } catch (e) { /* ignore */ } } };
     }
     function hullDrop() {                       // how far below the hull origin the landing feet reach, in L
         var d = 0;
@@ -4562,17 +4662,19 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!fo || !(fo.r > 0)) return false;
         gA.subVectors(P, c); var r0 = gA.length(); if (r0 < 1e-6) return false;
         gA.divideScalar(r0);                                         // world up at the site
+        var pdn = padSnap(node, P); if (pdn) { gA.copy(pdn); try { fo = ps.floorAt(c.clone().addScaledVector(pdn, r0), { r: 0, n: new THREE.Vector3() }) || fo; } catch (e1) { /* keep */ } }      // E2: near the 7/11 the landing targets the store pad; the lateral offset fades over the descent
         legDrop = hullDrop();
         gQi.copy(node.mesh.quaternion).invert();
         land.node = node; land.r0 = r0; land.rg = fo.r + legDrop * L; land.t = 0; land.settle = 0; land.dustT = 0; land.auto = false; land.T = 2.2;
         land.gDir.copy(gA).applyQuaternion(gQi);
         gB.copy(NEG_Z).applyQuaternion(shipRoot.quaternion); gB.addScaledVector(gA, -gB.dot(gA));
+        if (pdn && padHead.lengthSq() > 1e-12) { gB.copy(padHead); gB.addScaledVector(gA, -gB.dot(gA)); }
         if (gB.lengthSq() < 1e-6) gB.crossVectors(gA, X);
         gB.normalize(); gC.crossVectors(gB, gA); gD.copy(gB).negate();
         mM.makeBasis(gC, gA, gD); gQ.setFromRotationMatrix(mM);      // upright, nose along the old heading
         land.qFrom.copy(gQi).multiply(shipRoot.quaternion);
         land.qTo.copy(gQi).multiply(gQ);
-        lfOff(); gmode = 'landing'; landOk = false; firing = false; mdx = mdy = 0;
+        entryOff(); lfOff(); gmode = 'landing'; landOk = false; firing = false; mdx = mdy = 0;
         vel.set(0, 0, 0); speed = 0; throttle = 0; pulse = 0; pulseT = 0;
         killBolts(); combatRoot.visible = false;
         setGround(true, false);
@@ -4856,6 +4958,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             }
         }
         lf.subN = sub;
+        if (lf.cap && !lf.hover && ps && ps.active === n && landAssist()) {      // E2: FIRST STEPS 'land': with no climb input the ship eases down 2.5 L/s toward the 3 L hover band (no pitch keys exist; the mouse still overrides)
+            var ra = lp.length(), fa = ps.floorLocal(lp.x, lp.y, lp.z), vra = (lv.x * lp.x + lv.y * lp.y + lv.z * lp.z) / (ra || 1);
+            if (ra - fa < 30 * L && ra - fa > 0.9 * HOVER_L * L && vra < 0.5 * L) lp.multiplyScalar((ra - 2.5 * L * dt) / ra);
+        }
         if (lf.hover && lf.cap) {
             // hover = terrain following: keep the altitude above the ground under the ship (the user's own climb / dive still moves it)
             var rr = lp.length(), fl2 = (ps && ps.active === n) ? ps.floorLocal(lp.x, lp.y, lp.z) : R * 1.04, vrad = (lv.x * lp.x + lv.y * lp.y + lv.z * lp.z) / (rr || 1);
@@ -5075,7 +5181,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     var dockAssist = false;
     function onKeyZ() {
-        if (gmode === 'fly') { if (cvHail()) return; if (dockAssist && !dead) { dockAssist = false; beginDock(null, true); return; } if (landOk && landStill()) landReq = true; else if (!dead) ehTell(); }      // consistency: Z never leaves flight (HOLD ESC does); a failed land says why. A tap only explains: auto-land + step-out is the HOLD (ehExit)
+        if (gmode === 'fly') { if (dockAssist && !dead) { dockAssist = false; beginDock(null, true); return; } if (landOk && landStill()) landReq = true; else if (!dead) ehTell(); }      // consistency: Z never leaves flight (HOLD ESC does); a failed land says why. A tap only explains: auto-land + step-out is the HOLD (ehExit)
         else if (gmode === 'landed') exitShip();
         else if (gmode === 'foot') { if (nearShip()) { if (R25.noInt || !enterInterior()) boardShip(); } }
         else if (gmode === 'ifoot') { if (ixTarget().kind === 'hatch') interiorF(); }
@@ -5084,10 +5190,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function onKeyF() {
         if (gmode === 'foot') {
             var ft = footTarget();
-            if (ft.kind === 'wild') { wildFight(ft.obj); return; }
             if (ft.kind === 'villager' || ft.kind === 'shopper' || ft.kind === 'clerk' || ft.kind === 'dealer') { fightAsk(ft); return; }
             footAct(ft);
         }
+        else if (gmode === 'fly') { enterInteriorFlight(); }      // 2026-11-27: F in flight = step inside, instantly
         else if (gmode === 'ifoot') { if (ixTarget().kind !== 'hatch') interiorF(); }
         else if (gmode === 'sfoot') { if (sk.lt > 0) return; if (stationInteract().kind !== 'ship') stationE(); }
     }
@@ -5102,6 +5208,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         else if (ft.kind === 'store') { questDeliver(ft.obj); openStore(ft.obj); } else if (ft.kind === 'checkout') { questDeliver(ft.obj); r28Checkout(); } else if (ft.kind === 'shelf') r28Grab(ft.obj); else if (ft.kind === 'burger') openBurger(ft.obj); else if (ft.kind === 'cvs') cvsUse(ft.obj);
         else if (ft.kind === 'creature') tameStart(ft.obj);
         else if (ft.kind === 'resource') harvStart(ft.obj);
+        else if (ft.kind === 'world') ft.obj.use({ aPlay: aPlay, giveItem: function (it) { giveItem(it, 1); }, heal: function (frac) { hp = Math.min(HP_MAX, hp + HP_MAX * clamp(+frac || 1, 0, 1)); sinceHit = 0; } });      // F · REST restores health
         else punch();
     }
     // rev 19: "near the ship" = within BOARD_L ship lengths of the spot on the ground directly under the hull (the old test measured to the hull origin, ~1.1 L above the feet, so it was never true on foot)
@@ -5175,14 +5282,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         camera.position.copy(focus).add(camRel);
         camera.quaternion.slerp(tq, damp(rate, dt));
     }
-    var G_WALK = 6, G_RUN = 13;   // in human heights (/s, /s^2); rev 29: walk = the old run speed, Shift run = 2x
+    var G_WALK = 4, G_RUN = 9;    // in human heights (/s, /s^2); 2026-11-25 plush pass (was 6 / 13)
     // rev 20b: the foot controller. The human lives in the planet's LOCAL frame (hum.pos), is a capsule (feet footprint FOOT_R) and walks on the ground AS RENDERED
     // (ps.meshFloorLocal: the patch's own triangles, not the finer height function that the mesh only approximates). Motion is substepped (<= FOOT_SUB heights per
     // substep) with a slope-limited step test (rise <= run + 0.05 H) and wall sliding; the position is written once per frame. hum.vh is the VISUAL height (what the
     // human mesh and camera follow): it eases toward the physical height but never sinks below the ground.
     var FOOT_R = 0.26, FOOT_SLIDE_A = [0, 0.7, -0.7, 1.4, -1.4], FOOT_SLIDE_K = [1, 0.8, 0.8, 0.5, 0.5];
     var fsR = new THREE.Vector3(), fsF = new THREE.Vector3(), fsC = new THREE.Vector3(), fsT = new THREE.Vector3();
-    function mFloor(x, y, z, ref) { if (!ps) return hum.gr; var r = ps.groundTruth ? ps.groundTruth(x, y, z) : ps.meshFloorLocal ? ps.meshFloorLocal(x, y, z) : ps.floorLocal(x, y, z); if (BK.n > 0 && ref > 0) { var bf = blkFloor(x, y, z, ref); if (bf > r) r = bf; } return r > 0 ? r : hum.gr; }      // mashup: ref = the feet radius, so the STEEV blocks are part of the ground (columns of 1 H cubes)
+    function mFloor(x, y, z, ref) { if (!ps) return hum.gr; var r = ps.groundTruth ? ps.groundTruth(x, y, z) : ps.meshFloorLocal ? ps.meshFloorLocal(x, y, z) : ps.floorLocal(x, y, z); return r > 0 ? r : hum.gr; }
     // ground radius under the footprint: max over the centre and four points at FOOT_R human heights around it (dir = unit local direction)
     function footFloor(dir, H, ref) {
         var a = FOOT_R * H / ((ps && ps.radius) || 1), best, v; if (!(ref > 0)) ref = hum.hr; best = mFloor(dir.x, dir.y, dir.z, ref);
@@ -5221,7 +5328,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
 
     // ─── rev 29: solid objects on the planet (store + burger-house boxes, the parked hull) and jetpack FLIGHT ───────────────────────────────────────────────
-    var fl = { on: false, pit: 0, wy: 0, wp: 0, th: 0, cr: 0, lock: false, tag: '', v: new THREE.Vector3(), alt: 0 }, flT = 0;
+    var fl = { cr: 0 }, flT = 0;      // fl.cr = landing crouch (the jetpack FLIGHT mode was removed 2026-11-25)
     // Q17b2: fractal depth persistence + HUD chip. depthMod is a guarded import like ship-styles: failure leaves depth 0 and nothing else changes.
     var depthMod = null, depthOwner = null, depthStack = [], elDepth = document.createElement('div'), depthTag = '';
     elDepth.className = 'sh-depth'; hud.appendChild(elDepth);
@@ -5232,15 +5339,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function depthHud() {
         var t = depthStack.length ? 'DEPTH ' + depthStack.length : '';
-        if (t !== depthTag) { depthTag = t; elDepth.textContent = t; elDepth.classList.toggle('is-on', !!t); }
+        if (t !== depthTag) { depthTag = t; idleWake(); elDepth.textContent = t; elDepth.classList.toggle('is-on', !!t); }
     }
     import('./ship-depth.js').then(function (m) { depthMod = m; depthLoad(); }).catch(function (e) { console.info('[ship] ship-depth unavailable (depth 0 only)', e); });
-    var elFlight = document.createElement('div'); elFlight.className = 'sh-flight'; hud.appendChild(elFlight);
-    function flHud(on, alt) {
-        var t = on ? 'FLIGHT · ' + Math.round(alt) + ' H' : '';
-        if (t !== fl.tag) { fl.tag = t; elFlight.textContent = t; elFlight.classList.toggle('is-on', on); }
-    }
-    function flKill() { if (!fl) return; fl.on = false; fl.v.set(0, 0, 0); fl.th = 0; fl.cr = 0; flT = 0; flHud(false, 0); }
+    function flKill() { fl.cr = 0; flT = 0; }
     var opList = [], opPool = [], opA = new THREE.Vector3(), opB = new THREE.Vector3(), opC = new THREE.Vector3(), opU = new THREE.Vector3(), opBhI = new THREE.Matrix4(), opCvI = new THREE.Matrix4(), OP_HS = [0.25, 0.75];
     function objBegin() {      // the solid sets for this frame (planet-local frame); returns how many
         var n = 0, i, s, I, bh = world && world.burgerHouse;
@@ -5299,7 +5401,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
                 opB.copy(opA);
                 mv = opBoxes(o.a, rs); if (opBoxes(o.b, rs)) mv = true;
                 if (!mv) continue;
-                opC.copy(opA).applyMatrix4(o.m); opB.applyMatrix4(o.m); opC.sub(opB); p.add(opC); pushed = true; again = true;
+                opC.copy(opA).applyMatrix4(o.m); opB.applyMatrix4(o.m); opC.sub(opB); if (si === 0) { dl = opC.dot(opU); if (dl < 0) opC.addScaledVector(opU, -dl); }      // the lower sphere is never resolved along -up (only the head may be pushed down by a roof)
+                p.add(opC); pushed = true; again = true;
             }
         }
         }
@@ -5308,7 +5411,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             for (si = 0; si < 2; si++) {
                 opA.copy(p).addScaledVector(opU, OP_HS[si] * H).sub(land.sPos); dl = opA.length();
                 var need = hr0 + FOOT_R * H;
-                if (dl < need) { if (dl < 1e-9) opA.copy(opU), dl = 1; p.addScaledVector(opA, (need - dl) / dl); pushed = true; }
+                if (dl < need) { if (dl < 1e-9) opA.copy(opU), dl = 1; opA.multiplyScalar((need - dl) / dl); var dU = opA.dot(opU); if (dU < 0) opA.addScaledVector(opU, -dU); p.add(opA); pushed = true; }      // hull push-out: sideways or up, never down through the floor
             }
         }
         return pushed;
@@ -5319,14 +5422,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function footStep(dt, c, qM) {
         if (!foot) foot = createFoot({
             THREE: THREE, FOOT_SLIDE_A: FOOT_SLIDE_A, FOOT_SLIDE_K: FOOT_SLIDE_K, G_WALK: G_WALK, G_RUN: G_RUN, JET_HOLD: JET_HOLD, JET_UP: JET_UP, MOUSE_SENS: MOUSE_SENS,
-            R27: R27, X: X, aPlay: aPlay, clamp: clamp, damp: damp, fl: fl, flHud: flHud, footFloor: footFloor, footWind: footWind, fsC: fsC, fsC2: fsC2, fsT: fsT,
+            R27: R27, X: X, aPlay: aPlay, clamp: clamp, damp: damp, fl: fl, footFloor: footFloor, footWind: footWind, fsC: fsC, fsC2: fsC2, fsT: fsT,
             gA: gA, gB: gB, gC: gC, gD: gD, gE: gE, gQ: gQ, gQi: gQi, groundCam: groundCam, hum: hum, jetFx: jetFx, mFloor: mFloor, mM: mM, objBegin: objBegin, objPush: objPush,
-            styEggTick: styEggTick, styU: styU, styUpW: styUpW, styWallO: styWallO, styleFx: styleFx, styleStep: styleStep, styleSync: styleSync, vTmp: vTmp,
-            get fx() { return fx; }, get L() { return L; }, get ps() { return ps; }, get keys() { return keys; }, get cmdOpen() { return cmdOpen; }, get curStyle() { return curStyle; },
-            get stylesMod() { return stylesMod; }, get fxJump() { return fxJump; }, get fxSpeed() { return fxSpeed; }, get scanT() { return scanT; },
+            styUpW: styUpW, vTmp: vTmp,
+            get fx() { return fx; }, get L() { return L; }, get ps() { return ps; }, get keys() { return keys; }, get cmdOpen() { return cmdOpen; },
+            get fxJump() { return fxJump; }, get fxSpeed() { return fxSpeed; }, get scanT() { return scanT; },
             get mdx() { return mdx; }, set mdx(v) { mdx = v; }, get mdy() { return mdy; }, set mdy(v) { mdy = v; },
             get flT() { return flT; }, set flT(v) { flT = v; }, get jetT() { return jetT; }, set jetT(v) { jetT = v; }, get jetLvl() { return jetLvl; }, set jetLvl(v) { jetLvl = v; },
-            get jumpHeld() { return jumpHeld; }, set jumpHeld(v) { jumpHeld = v; }, get shake() { return shake; }, set shake(v) { shake = v; }, get styFov() { return styFov; }, set styFov(v) { styFov = v; }
+            get jumpHeld() { return jumpHeld; }, set jumpHeld(v) { jumpHeld = v; }, get shake() { return shake; }, set shake(v) { shake = v; }, get styFov() { return styFov; }, set styFov(v) { styFov = v; }, get fovAdd() { return footFovAdd; }, set fovAdd(v) { footFovAdd = v; }
         });
         return foot.footStep(dt, c, qM);
     }
@@ -5342,6 +5445,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         syncPlanet(node);
         var c = node.anchor.position, qM = node.mesh.quaternion, focus = null;
         psCalls = 0;
+        if (entryHeat > 0 || (sheath && sheath.visible) || cEntry) entryOff();      // Q62
         // 2026-10-14 (audit A4): the planet module (patch re-centre, world, creatures) updates FIRST, from last frame's ship / feet position, so the floors
         // read below (meshFloorLocal = the patch's own triangles) are the patch that renders this frame. The sky dome re-follows the camera at the end.
         // 2026-10-14 regression fix: ps.update picks the active body from the position it is given. hum.w is last frame's SMOOTHED feet, and exitShip did
@@ -5392,7 +5496,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         vel.set(0, 0, 0); speed = 0;
         shake *= Math.exp(-6 * dt);
         if (shake > 1e-4 * L) { gA.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(2 * shake); camera.position.add(gA); }
-        fov += (targetFov({ mode: gmode, base: baseFov }) - fov) * damp(4, dt);      // on foot 55 (galaxy stays 42)
+        fov += (targetFov({ mode: gmode, base: baseFov }) + (gmode === 'foot' ? footFovAdd : 0) - fov) * damp(4, dt);      // on foot 55 (galaxy stays 42)
         var gNear = gmode === 'foot' ? 0.01 * L : 0.02 * L;      // a human is ~0.0055 u tall: the 0.05 near plane would clip it
         if (Math.abs(camera.fov - fov) > 0.01 || camera.near !== gNear) { camera.fov = fov; camera.near = gNear; camera.updateProjectionMatrix(); }
         if (gmode !== 'foot') clampCamToGround(0.5);
@@ -5404,7 +5508,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         // prompt
         if (gmode === 'landing') setPrompt('', false);
         else if (gmode === 'landed') setPrompt('Z · STEP OUT · HOLD LIFT OFF', true);
-        else if (gmode === 'foot' && !storeOpen && !invOpen && footTarget().kind) setPrompt(ftI.label, true);
+        else if (gmode === 'foot' && !storeOpen && !invOpen && footTarget().kind && !((ftI.kind === 'creature' || ftI.kind === 'resource') && nearShip())) setPrompt(ftI.label, true);      // inside the hatch radius the board line wins over TAME / HARVEST (one hint line)
         else if (nearShip()) setPrompt(R25.mod ? 'Z · ENTER SHIP · HOLD LIFT OFF' : 'Z · BOARD', true);
         else setPrompt(gbHintText, false);      // GOR BALL region: 'B · THROW GOR BALL xn' / 'NO GOR BALLS · 7/11' when a catchable is within 25 H
         if (net) { net.sendPos(); net.update(dt, dockA); ghostFx(); }
@@ -5555,6 +5659,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (dt > 0.05) dt = 0.05;
         if (dt <= 0) return;
         if (resumePend) { resumeTick(); return; }
+        if (STR.on) starterTick(dt);
         if ((poseT += dt) >= 10) { poseT = 0; savePose(); }
         if (scaleChecks > 0) { scaleChecks--; refreshScale(); }
         if (station && station.group.visible) { try { station.update(engine.time, dt, shipRoot.position); } catch (e) { console.info('[ship] station.update', e); station.setVisible(false); } }
@@ -5568,7 +5673,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         lazyBuilt = false;
         if (HB.errT > 0) HB.errT -= dt; else try { hubLife(dt); } catch (eh0) { HB.fail = true; HB.errT = 2; warnOnce('hubLife', eh0); }      // hub/village can never break landing
         if (VG.errT > 0) VG.errT -= dt; else try { villageLife(dt); } catch (ev0) { VG.fail = true; VG.errT = 2; warnOnce('villageLife', ev0); }
-        if (gmode === 'ifoot') { interiorStep(dt); return; }
+        if (gmode === 'ifoot') { if (IXF.on) ixFlightTick(dt); interiorStep(dt); return; }
         if (gmode === 'docking' || gmode === 'launching' || gmode === 'sfoot') { stationStep(dt); return; }
         if (gmode !== 'fly') { groundStep(dt); return; }
         var i, bodies = gatherBodies();
@@ -5811,7 +5916,11 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var psA = null;
         if (ps) {
             try {
-                ps.moonMin = MOON_L * L; ps.footMode = false; ps.update(dt, P); psA = ps.active;
+                ps.moonMin = MOON_L * L; var tbN = ps.treeBreaks; ps.footMode = false; ps.update(dt, P); psA = ps.active;
+                if (ps.treeBreaks !== tbN) {      // Q56: tree hit: -8 % speed per tree, small camera kick, low thud
+                    var tbH = ps.treeBreaks - tbN, tbK = Math.pow(0.92, tbH); speed *= tbK; vel.multiplyScalar(tbK);
+                    shake = Math.max(shake, 0.25 * L); fovKick = Math.max(fovKick, 1.5); aPlay('treeThud', { vel: 0.5 });
+                }
                 if (psA && ps.shake > 0.01) shake = Math.max(shake, ps.shake * 0.075 * L * Math.min(1, vel.length() / BOOST));      // atmospheric entry rumble (rev 19: 15 % of 0.5 L)
             } catch (e) { planetFail(e); psA = null; }
         }
@@ -5886,7 +5995,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             if (station && station.group.visible && sk.cd <= 0 && !lf.on) {
                 for (var dk2 = 0; dk2 <= 4; dk2++) { vTmp.lerpVectors(bhPrev, P, dk2 / 4); if (station.mouth.trigger(vTmp)) { beginDock(); break; } }
             }
-            if (space && sk.cd <= 0 && !lf.on && gmode === 'fly') dkTrigger(P);          // rev 27: derelict mouths dock like the station
         }
         // rev 12: ramming. Touching a hostile = 45 HP (boss 70) + hard bounce; it takes 25 % of its max HP; 1 s invulnerability after a ram.
         if (!dead) {
@@ -5951,6 +6059,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             if (!lmsg && !dead && !lf.on && station && station.group.visible && station.mouth && sk.cd <= 0 && !sk.mode && STN()) {
                 if (P.distanceTo(station.mouth.pos) < 8 * 0.5 * station.length) { dockAssist = true; lmsg = 'Z · DOCK'; }
             }
+            if (!lmsg && !dead && !R25.noInt && R25.mod) lmsg = 'F · GO INSIDE';      // 2026-11-27: instant interior toggle; dim (not ready) so it never competes with LAND / DOCK
             setPrompt(lmsg, landOk || dockAssist);
         }
         // chase camera (rigid) + fov
@@ -5981,7 +6090,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (prof.on) { tM = performance.now(); prof.flight += tM - tS; }
         if (!dead) {
             // waves (rev 9c tempo): clear -> 8-12 s breather -> next; a spike/boss wave earns 15 s; stragglers cannot stall the 60 s cycle
-            if (!peaceful) {
+            if (!peaceful && !graceOn()) {
                 if (waveActive && qN === 0 && !bossAlive() && (aliveCount() === 0 || (gt - waveStartT > 70 && aliveCount() <= 2))) waveClear();
                 if (!waveActive && gt >= nextWave && !bossAlive()) spawnWave(bodies);
                 if (qN > 0) pumpQueue(bodies);
@@ -6134,7 +6243,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
                             }
                         }
                     }
-                    if (!dead1 && R27.cvOn) dead1 = cvBoltHit(bo, bp);
                     if (!dead1 && space && gmode === 'fly') dead1 = r28MineBolt(bo, bp, pv);      // rev 28: ore / ice / crystal rocks
                 } else {
                     var d2p = dead ? 1e30 : segDistSq(pv.x, pv.y, pv.z, bp.x, bp.y, bp.z, P.x, P.y, P.z);
@@ -6452,16 +6560,16 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function gput(el, x, y, w, h) { var S = 'calc(var(--g) * '; el.style.left = S + x + ')'; el.style.top = S + y + ')'; if (w != null) { el.style.width = S + w + ')'; el.style.height = S + h + ')'; } }
     function slotRec(attr, val, par, cls) { var d = document.createElement('div'); d.className = 'si-s is-empty' + (cls ? ' ' + cls : ''); d.setAttribute(attr, String(val)); d.innerHTML = '<canvas width="16" height="16"></canvas><em></em>'; (par || elP).appendChild(d); var cv = d.firstChild; return { el: d, cv: cv, ctx: cv.getContext('2d'), n: d.lastChild, k: '' }; }
     var elLblC = mkd('si-l', 'Crafting'), elLblI = mkd('si-l', 'Inventory'), elInvU = mkd('si-u', ''), elPv = mkd('si-pv', '<canvas></canvas>'), elArrow = mkd('si-ar', '<i></i>'), elRb = mkd('si-rb', '<i></i>');
-    var armorRec = [], offRec, elChar, elDex, dxL, dxD, chN, chS, chP, chD, chL, chR;
+    var armorRec = [], offRec, elChar, elDex, dxL, dxD, chN, chD;
     (function buildInv() {
         var i;
         for (i = 0; i < 4; i++) armorRec.push(slotRec('data-a', i));
         offRec = slotRec('data-oh', 0);
         for (i = 0; i < INV_SLOTS; i++) invSlots.push(slotRec('data-i', i));
         for (i = 0; i < INV_COLS; i++) invWSlots.push(slotRec('data-w', i));
-        elChar = mkd('si-char', '<b class="ch-a" data-ch="-1">&#9664;</b><span class="ch-n"></span><b class="ch-a" data-ch="1">&#9654;</b><canvas class="ch-p" width="16" height="16"></canvas><div class="ch-s"></div><div class="ch-d"></div>');
+        elChar = mkd('si-char', '<span class="ch-n"></span><div class="ch-d"></div>');
         elDex = mkd('si-dex', '<div class="dx-l"></div><div class="dx-d"></div>'); dxL = elDex.children[0]; dxD = elDex.children[1];
-        chL = elChar.children[0]; chN = elChar.children[1]; chR = elChar.children[2]; chP = elChar.children[3]; chD = elChar.children[5]; chS = elChar.children[4];
+        chN = elChar.children[0]; chD = elChar.children[1];
     })();
     function invPaint(sl, ic, key) {          // pooled canvas per slot; repaint only when the icon changes
         if (sl.k === key) return;
@@ -6542,6 +6650,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var pf = ensureProfile(userName()), rec = pf.items[idx], it = rec ? itemOf(rec) : null;
         if (!it) return;
         if (it.kind === 'ball') { addRow('', '', 'hold B on foot to aim, release to throw', 'is-sys'); return; }
+        if (it.kind === 'pokedex') { if (gmode !== 'foot') { addRow('', '', 'POKEDEX · ON FOOT ONLY', 'is-sys'); return; } closeInv(); ptMgr(true); return; }      // right-click = open the roster (same overlay as U)
         if (it.kind === 'pokemans') { addRow('', '', 'not food', 'is-sys'); return; }
         if (it.kind === 'graft') { addRow('', '', 'graft it at a POKEMANS counter (F on REVIVE with no one dead)', 'is-sys'); return; }
         try { if (ptFood(it)) { rec.n--; if (rec.n <= 0) pf.items.splice(idx, 1); aPlay('ui', { vel: 0.7 }); writeSave(); invFill(); invTip(null); return; } } catch (e3) { warnOnce('graft.food', e3); }
@@ -6562,7 +6671,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (t.closest && t.closest('.si-tabs') && t.parentNode === elTabs) { invSetMode(['inv', 'char', 'dex'][Array.prototype.indexOf.call(elTabs.children, t)] || 'inv'); return; }
         var dr = t.closest && t.closest('[data-dx]'); if (dr) { DXS.sel = dr.getAttribute('data-dx'); DXS.sig = ''; dexFill(); aPlay('ui', { vel: 0.4 }); return; }
         if (t.closest && t.closest('.si-rb')) { r28BookSet(!R28.book); return; }
-        var ca = t.closest && t.closest('[data-ch]'); if (ca) { styleCycle(+ca.getAttribute('data-ch')); return; }
         if (!s || s.getAttribute('data-w') == null) return;
         hbSelect(+s.getAttribute('data-w')); aPlay('ui', { vel: 0.6 }); invFill(); invTip(s);
     });
@@ -6602,7 +6710,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         gput(elChar, 62, 8, 106, 70); elChar.style.display = invMode === 'char' ? '' : 'none';
         gput(elDex, 7, 7, 162, 152); elDex.style.display = dx ? 'flex' : 'none';
         for (i = 0; i < modCells.length; i++) { gput(modCells[i].el, 94 + 15 * i, 27, 15, 18); modCells[i].el.style.display = invMode === 'char' ? '' : 'none'; }
-        gput(chL, 0, 0, 12, 14); gput(chN, 12, 0, 82, 14); gput(chR, 94, 0, 12, 14); gput(chP, 0, 18, 24, 24); gput(chS, 30, 38, 76, 8); gput(chD, 0, 48, 106, 24);
+        gput(chN, 0, 0, 106, 14); gput(chD, 0, 18, 106, 24);
         for (i = 0; i < elTabs.children.length; i++) elTabs.children[i].classList.toggle('is-on', i === (invMode === 'inv' ? 0 : invMode === 'char' ? 1 : 2));
         elInv.classList.toggle('is-book', R28.book);
         pvResize();
@@ -6636,13 +6744,11 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (c === 'KeyR') { r28BookSet(!R28.book); return; }
         if (c === 'Tab') { invSetMode(invMode === 'inv' ? 'char' : invMode === 'char' ? 'dex' : 'inv'); return; }
         if (invMode === 'dex') { if (c === 'ArrowDown' || c === 'KeyS') dexStep(1); else if (c === 'ArrowUp' || c === 'KeyW') dexStep(-1); return; }
-        if (invMode === 'char' && (c === 'ArrowLeft' || c === 'KeyA')) { styleCycle(-1); return; }
-        if (invMode === 'char' && (c === 'ArrowRight' || c === 'KeyD')) { styleCycle(1); return; }
         if (/^Digit[1-9]$/.test(c)) { hbSelect(+c.slice(5) - 1); invFill(); return; }
         if (c === 'ArrowDown') { invTop++; invFill(); } else if (c === 'ArrowUp') { invTop--; invFill(); }
     }
-    // ─── rev 25: gorCoin stacks, 3x3 crafting, interior, pets, crew, missions (ship-craft.js / ship-interior.js, guarded) ──────────────────────────
-    var R25 = { mod: null, int: null, L: 0, craftOn: false, force: false, cand: null, t: 0, ctm: null, ctF: 0, tdt: 0 };
+    // ─── rev 25: gorCoin stacks, 3x3 crafting, interior, pets (ship-craft.js / ship-interior.js, guarded) ──────────────────────────
+    var R25 = { mod: null, int: null, L: 0, craftOn: false, force: false, t: 0, ctm: null, ctF: 0, tdt: 0 };
     var ix = { on: false, snap: 0, from: '', w: new THREE.Vector3(), q: new THREE.Quaternion(), sc: 1 };
     var ik = { hp: new THREE.Vector3(), yaw: 0, pitch: 0.3, vv: 0, air: false, jumpHeld: false, moving: false, running: false };
     import('./ship-interior.js').then(function (m) { R25.mod = m; }).catch(function (e) { console.info('[ship] ship-interior unavailable', e); });
@@ -6675,6 +6781,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (it.category === 'weapon-mod') return ' · right click to fit your weapon';
         if (it.category === 'ship-upgrade') return ' · right click to install';
         if (it.pet || it.kind === 'part' || it.kind === 'material' || it.kind === 'junk') return R25.craftOn ? ' · click to place in the grid' : '';
+        if (it.kind === 'pokedex') return ' · right click to open (on foot)';
         return ' · right click to ' + (it.kind === 'drink' ? 'drink' : 'eat');
     }
     function takeKey(key, n) {
@@ -6755,7 +6862,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var pf = ensureProfile(userName()), i, c;
         if (s.getAttribute('data-i') != null) {
             var rec = pf.items[invTop * INV_COLS + (+s.getAttribute('data-i'))], it = rec ? itemOf(rec) : null;
-            if (!it || it.pet || it.kind === 'blueprint' || it.kind === 'ball' || it.kind === 'pokemans' || rec.n - r25Reserved(rec.id) <= 0) return;      // never craft away a recipe, a ball or a caught mon
+            if (!it || it.pet || it.kind === 'blueprint' || it.kind === 'ball' || it.kind === 'pokemans' || it.kind === 'pokedex' || rec.n - r25Reserved(rec.id) <= 0) return;      // never craft away a recipe, a ball or the POKEDEX
             for (i = 0; i < 9; i++) if (craftGrid[i] && craftGrid[i].key === rec.id) { craftGrid[i].n++; aPlay('ui', { vel: 0.5 }); invFill(); return; }
             for (i = 0; i < cl.length; i++) if (!craftGrid[cl[i]]) { craftGrid[cl[i]] = { key: rec.id, it: it, n: 1 }; aPlay('ui', { vel: 0.5 }); invFill(); return; }
         } else if (s.getAttribute('data-c') != null) {
@@ -6822,7 +6929,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function pvBuild() {
         if (!pv.r || !humanMod) return;
         if (pv.h) { pv.sc.remove(pv.h.group); pv.h.dispose(); pv.h = null; }
-        pv.h = makeHuman(effColor(), curStyleId); pv.h.group.scale.setScalar(1); pv.sc.add(pv.h.group); pv.sid = curStyleId;
+        pv.h = makeHuman(effColor()); pv.h.group.scale.setScalar(1); pv.sc.add(pv.h.group);
     }
     function pvResize() {
         if (!pv.r) return;
@@ -6833,7 +6940,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!invOpen) { pv.raf = 0; return; }
         pv.raf = requestAnimationFrame(pvLoop);
         var dt = Math.min(0.05, (t - pv.last) / 1000 || 0.016); pv.last = t;
-        if (!pv.h || pv.sid !== curStyleId) pvBuild();
+        if (!pv.h) pvBuild();
         if (!pv.h) return;
         var bx = elPv.getBoundingClientRect(), tx = clamp((pv.mx - (bx.left + bx.width / 2)) / Math.max(1, window.innerWidth * 0.35), -1, 1), ty = clamp((pv.my - (bx.top + bx.height * 0.3)) / Math.max(1, window.innerHeight * 0.4), -1, 1);
         pv.yaw += (tx * 1.0 - pv.yaw) * Math.min(1, 8 * dt);
@@ -6843,83 +6950,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function pvStart() { pvInit(); pvResize(); if (pv.r && !pv.raf) { pv.last = performance.now(); pv.raf = requestAnimationFrame(pvLoop); } }
     function pvStop() { if (pv.raf) { cancelAnimationFrame(pv.raf); pv.raf = 0; } }
-    // ─── rev 30: character styles (ship-styles.js, guarded): list, selection (profile + net), re-skin, and the locomotion step the foot controller calls ───
-    var stylesMod = null, curStyle = null, curStyleId = '', styIn = { keys: null, mouse: null, camYaw: 0, mdx: 0, mdy: 0 }, styCtx = { onGround: true, floorNormal: null, slope: 0, speed: 0, airTime: 0, facing: 0, mouse: null };
-    var PILOT_DEF = { id: 'pilot', name: 'PILOT', abilities: ['Walk, Shift to run, Space to jump', 'Hold Space in the air for the jetpack', 'Suit tiers scale speed and flight'] };
-    function stylesList() {
-        var raw = stylesMod && stylesMod.STYLES, arr = [], out = [PILOT_DEF];
-        if (Array.isArray(raw)) arr = raw; else if (raw && typeof raw === 'object') arr = Object.keys(raw).map(function (k) { var v = raw[k]; return (v && typeof v === 'object') ? Object.assign({ id: k }, v) : { id: k, name: String(v) }; });
-        arr.forEach(function (s) { if (typeof s === 'string') s = { id: s, name: s.toUpperCase() }; if (s && typeof s.id === 'string' && s.id !== 'pilot') out.push(s); });
-        return out;
-    }
-    function styleDef(id) { var l = stylesList(), i; for (i = 0; i < l.length; i++) if (l[i].id === (id || 'pilot')) return l[i]; return PILOT_DEF; }
-    function skinArg(id) {
-        var o = null; if (id && stylesMod && typeof stylesMod.skinFor === 'function') { try { o = stylesMod.skinFor(id); } catch (e0) { o = null; } }
-        return { role: (o && o.role) || null, extra: (o && Array.isArray(o.extra)) ? o.extra : [], rig: (o && o.rig) || null };
-    }
-    function skinRig(obj, id) { if (obj && obj.setSkin) obj.setSkin(skinArg(id)); }
-    function styleEnv() { return { walk: G_WALK, grav: 22, jump: 8.5 }; }      // the mashup styles keep their own tuned jump
-    function styleSet(id, quiet) {
-        var pf = ensureProfile(userName()); id = (id && id !== 'pilot' && stylesList().some(function (s) { return s.id === id; })) ? id : '';
-        if (curStyle) { try { if (curStyle.reset) curStyle.reset(); } catch (e0) { /* ignore */ } }
-        styDrop(); curStyle = null; curStyleId = id; pf.style = id;
-        if (id && stylesMod && typeof stylesMod.createStyle === 'function') { try { curStyle = stylesMod.createStyle(id, styleEnv()); } catch (e1) { console.info('[ship] createStyle failed', id, e1); curStyle = null; } }
-        skinRig(hum.obj, id); if (pv.h) { skinRig(pv.h, id); pv.sid = id; }
-        hum.sAnim = null; jumpHeld = true;
-        if (net && net.setStyle) net.setStyle(id);
-        if (!quiet) { if (!curUser) curUser = userName(); writeSave(); aPlay('ui', { vel: 0.7 }); addRow('', '', 'STYLE · ' + styleDef(id).name, 'is-sys'); }
-        if (invOpen) { invFill(); }
-    }
-    function styleSync() {       // cheap per-frame: follow the profile's style (profile switch, module arrival)
-        var pf = curProfile(), want = (pf && typeof pf.style === 'string') ? pf.style : '';
-        if (want === curStyleId) return;
-        if (want && !stylesMod) return;
-        styleSet(want, true);
-    }
-    function styleCycle(dir) {
-        var l = stylesList(), i = 0, j; if (l.length < 2) { aPlay('ui', { vel: 0.3, pitch: 0.6 }); return; }
-        for (j = 0; j < l.length; j++) if (l[j].id === (curStyleId || 'pilot')) i = j;
-        j = (i + dir + l.length) % l.length; styleSet(l[j].id === 'pilot' ? '' : l[j].id);
-    }
-    import('./ship-styles.js').then(function (m) { stylesMod = m; styleSync(); if (invOpen) invFill(); }).catch(function (e) { console.info('[ship] ship-styles unavailable (PILOT only)', e); });
-    var STYLE_TXT = {
-        MARO: ['Jump chain: single, double, triple', 'Long jump, backflip, side flip, wall kick', 'Dive, ground pound, slide, punch'],
-        JOSHI: ['Flutter jump: hold Space past the apex', 'Throw eggs, tongue grab', 'Ground pound; Space 2 s = jetpack flight'],
-        STEEV: ['Sprint jump, sneak at ledges', 'Mine and place blocks', 'Opens the 3x3 crafting table'],
-        SONIK: ['Momentum builds on flats and slopes', 'Roll and spin dash (charge, release)', 'Homing attack in the air'],
-        SWIFT: ['Double-tap W to dash (air dash once)', 'Hold C in the air to fast fall', 'Right click reflects, left click jabs'],
-        SPARKLET: ['Tiny and fast', 'Left click zaps a chain arc'],
-        JELLY: ['Five mini-jumps, then hold Space to glide', 'Hold right click to sleep and heal (you are hit harder)'],
-        HAULER: ['Slow and heavy', 'C in the air for a quake pound', 'Right click grabs, left click throws'],
-        HOPPER: ['Hold Space after the apex to flutter (0.9 s)', 'High air control'],
-        HUM: ['Two jumps, then hold Space to feather-fall', 'Left click sings nearby mobs to sleep'],
-        RACER: ['Hold W to ramp up to 1.6x speed', 'Slow to turn: you drift', 'Left click rams at speed'],
-        SEER: ['Double jump, hold Space to float briefly', 'Right click reflects bolts']
-    };
-    function abilityLines(def) {
-        var tx = STYLE_TXT[def.id]; if (tx) return tx;
-        var a = def.abilities, out = [], k;
-        if (Array.isArray(a)) a.forEach(function (x) { out.push(typeof x === 'string' ? x : (x && (x.name || x.id) ? String(x.name || x.id) + (x.desc ? ' · ' + x.desc : (x.text ? ' · ' + x.text : '')) : '')); });
-        else if (a && typeof a === 'object') for (k in a) out.push(typeof a[k] === 'string' ? k + ' · ' + a[k] : (a[k] && a[k].desc ? k + ' · ' + a[k].desc : k));
-        if (def.blurb) out.push(def.blurb); if (def.desc) out.push(def.desc); if (def.portraitHint && out.length < 3) out.push(String(def.portraitHint));
-        out = out.filter(Boolean).slice(0, 3); while (out.length < 3) out.push('');
-        return out;
-    }
-    function hexOfCol(c) { return '#' + ('000000' + (c >>> 0).toString(16)).slice(-6); }
-    function portraitPaint(def, id) {
-        var c = chP.getContext('2d'), sk0 = skinArg(id), ex = sk0.extra, hue = (hash25(id || 'pilot') % 360), col = def.color != null ? hexOfCol(def.color) : (def.palette && typeof def.palette === 'object' && def.palette.main != null ? hexOfCol(def.palette.main) : (id ? 'hsl(' + hue + ',55%,58%)' : hexOfCol(effColor()))), has = function (n) { return ex.indexOf(n) >= 0; };
-        c.clearRect(0, 0, 16, 16); c.fillStyle = '#20182c'; c.fillRect(0, 0, 16, 16);
-        c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(2, 12, 12, 4); c.fillStyle = col; c.fillRect(2, 12, 12, 4); c.fillStyle = 'rgba(0,0,0,.3)'; c.fillRect(2, 14, 12, 2);
-        var hx = has('blocky') || has('cube') ? 3 : 4, hw = has('blocky') || has('cube') ? 10 : 8;
-        c.fillStyle = col; c.fillRect(hx, 3, hw, 9); c.fillStyle = 'rgba(255,255,255,.25)'; c.fillRect(hx, 3, hw, 1); c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(hx + hw - 1, 4, 1, 8);
-        c.fillStyle = '#0b0b16'; c.fillRect(has('visor') ? 3 : 5, 6, has('visor') ? 10 : 6, 2); c.fillStyle = '#9fe8ff'; c.fillRect(has('visor') ? 4 : 6, 6, 2, 1);
-        c.fillStyle = '#0b0b16'; c.fillRect(6, 10, 4, 1);
-        if (has('cap')) { c.fillStyle = '#ff7a3a'; c.fillRect(3, 1, 10, 3); c.fillRect(2, 3, 6, 1); }
-        if (has('crest')) { c.fillStyle = '#ffd36a'; c.fillRect(7, 0, 2, 3); }
-        if (has('quills')) { c.fillStyle = '#e8d4ff'; c.fillRect(3, 2, 1, 2); c.fillRect(6, 0, 1, 3); c.fillRect(9, 0, 1, 3); c.fillRect(12, 2, 1, 2); }
-        if (has('snout')) { c.fillStyle = col; c.fillRect(11, 8, 4, 3); c.fillStyle = '#0b0b16'; c.fillRect(14, 8, 1, 1); }
-        if (has('tail')) { c.fillStyle = col; c.fillRect(13, 12, 3, 1); c.fillRect(15, 10, 1, 3); }
-    }
+    var PILOT_LINES = ['Walk, Shift to run, Space to jump', 'Hold Space in the air for the jetpack', 'Suit tiers scale speed and flight'];
     // ── Q25 DEX tab: species seen/caught per planet, pixel icon from the recipe (ship-icons.creatureIcon), base stat bars, grafts, moves ──
     var DXS = { sel: '', sig: '', ids: [], urls: {} }, DX_ST = ['hp', 'atk', 'def', 'spd', 'sp'];
     function monIconUrl(rec, dim) {
@@ -6962,125 +6993,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         dxD.innerHTML = d;
     }
     function charFill() {
-        var l = stylesList(), id = curStyleId || 'pilot', def = styleDef(id), i = 0, j, ln = abilityLines(def);
-        for (j = 0; j < l.length; j++) if (l[j].id === id) i = j;
-        chN.textContent = String(def.name || id).toUpperCase(); chS.textContent = l.length > 1 ? 'STYLE ' + (i + 1) + ' / ' + l.length : 'PILOT ONLY';
-        chL.classList.toggle('is-off', l.length < 2); chR.classList.toggle('is-off', l.length < 2);
-        chD.innerHTML = ln.map(function (t) { return '<div>' + qEsc(t) + '</div>'; }).join('');
-        portraitPaint(def, curStyleId);
+        chN.textContent = 'PILOT';
+        chD.innerHTML = PILOT_LINES.map(function (t) { return '<div>' + qEsc(t) + '</div>'; }).join('');
     }
-    // ═══ mashup (rev 31): styles live on the foot controller (real slope / wall ctx), collidable STEEV blocks, night mobs, planet rooms (host-simulated) ═══════════
-    var styU = {}, styM = { l: false, r: false }, STY_EMPTY = {}, styFloorN = { x: 0, y: 1, z: 0 };
-    var styFov = 1, styUpW = new THREE.Vector3(), styN = { x: 0, y: 1, z: 0 }, styWallO = { x: 0, y: 0, z: 0 }, styAimO = { x: 0, y: 0, z: -1 }, styTgPool = [], styTg = [];
-    var styTgt = { dist: 99, mat: 'air', hardness: 0.75, cx: 0, cy: 0, cz: 0, px: null, py: null, pz: null };
+    // ═══ night mobs + planet rooms (host-simulated). The movement styles / STEEV blocks were cut 2026-11-27. ═══
+    var styFov = 1, styUpW = new THREE.Vector3();      // styUpW = the on-foot world-up vector (written by ship-foot each frame)
+    var footFovAdd = 0;      // indoor FOV widening written by ship-foot (degrees)
     var snA = new THREE.Vector3(), snB = new THREE.Vector3(), snC = new THREE.Vector3(), snD = new THREE.Vector3(), snM = new THREE.Matrix4(), snQ = new THREE.Quaternion();
-    document.addEventListener('mousedown', function (e) { if (e.button === 0) styM.l = true; else if (e.button === 2) styM.r = true; }, true);
-    document.addEventListener('mouseup', function (e) { if (e.button === 0) styM.l = false; else if (e.button === 2) styM.r = false; }, true);
     function hwU() { return hOf(L); }
-    // ── STEEV blocks: 1 H cubes on a lattice anchored at the first placement (profile.blk[planet]); columns act as extra ground in mFloor ──
-    var BK_MAT = ['dirt', 'stone', 'plank', 'table', 'torch', 'door', 'glass', 'brick', 'wool'], BK_COL = [0x8a6a4a, 0x8d8d9a, 0xc9a266, 0xb5793a, 0xffd36a, 0x7a5230, 0x9fe8ff, 0xb5503c, 0xe8e0f0], BK_HARD = [0.75, 1.5, 1, 1, 0.1, 1, 0.4, 1.5, 0.5], BK_MAX = 64;
-    var BK = { n: 0, nid: '', basis: false, cols: new Map(), list: [], e1: new THREE.Vector3(1, 0, 0), e2: new THREE.Vector3(0, 0, 1), e3: new THREE.Vector3(0, 1, 0), H: 1, mesh: null, grp: null, ci: 0, cj: 0, ck: 0 };
-    function bkCol(i, j) { return (i + 1048576) * 2097152 + (j + 1048576); }
-    function bkAt(i, j, k) { var c = BK.cols.get(bkCol(i, j)); if (!c) return -1; for (var q = 0; q < c.length; q++) if (c[q].k === k) return c[q].m; return -1; }
-    function blkFloor(x, y, z, ref) {      // (x,y,z) = a planet-local DIRECTION (not necessarily unit); the point is that direction at radius ref
-        var e1 = BK.e1, e2 = BK.e2, e3 = BK.e3, H = BK.H, l = Math.sqrt(x * x + y * y + z * z) || 1, dz = (x * e3.x + y * e3.y + z * e3.z) / l, k = ref / (l * H);
-        if (dz < 0.55) return 0;
-        var c = BK.cols.get(bkCol(Math.floor((x * e1.x + y * e1.y + z * e1.z) * k), Math.floor((x * e2.x + y * e2.y + z * e2.z) * k)));
-        if (!c) return 0;
-        var rw = ref * dz / H, best = -1e9, q, r;
-        for (q = 0; q < c.length; q++) { r = c[q]; if (r.k < rw + 0.999 && r.k + 1 > best) best = r.k + 1; }
-        return best > -1e8 ? best * H / dz : 0;
-    }
-    function bkCellOf(p) {
-        var H = BK.H; BK.ci = Math.floor(p.dot(BK.e1) / H); BK.cj = Math.floor(p.dot(BK.e2) / H); BK.ck = Math.floor(p.dot(BK.e3) / H);
-    }
-    function bkCenter(i, j, k, out) { return out.set(0, 0, 0).addScaledVector(BK.e1, (i + 0.5) * BK.H).addScaledVector(BK.e2, (j + 0.5) * BK.H).addScaledVector(BK.e3, (k + 0.5) * BK.H); }
-    function bkRebuild() {
-        BK.cols.clear(); BK.n = BK.list.length;
-        BK.list.forEach(function (r) { var k = bkCol(r.i, r.j), c = BK.cols.get(k); if (!c) BK.cols.set(k, c = []); c.push(r); });
-        if (!BK.mesh) {
-            var gm = new THREE.BoxGeometry(1, 1, 1), pc = gm.attributes.position.count, cl = new Float32Array(pc * 3), fk = [0.78, 0.78, 1, 0.5, 0.88, 0.7], i, f;     // per-face shade: +x -x +y -y +z -z
-            for (i = 0; i < pc; i++) { f = fk[Math.floor(i / 4)]; cl[i * 3] = cl[i * 3 + 1] = cl[i * 3 + 2] = f; }
-            gm.setAttribute('color', new THREE.BufferAttribute(cl, 3));
-            var cv = document.createElement('canvas'); cv.width = cv.height = 16; var c2 = cv.getContext('2d'); c2.fillStyle = '#fff'; c2.fillRect(0, 0, 16, 16);
-            c2.fillStyle = 'rgba(0,0,0,.28)'; c2.fillRect(0, 0, 16, 1); c2.fillRect(0, 15, 16, 1); c2.fillRect(0, 0, 1, 16); c2.fillRect(15, 0, 1, 16);
-            for (i = 0; i < 26; i++) { c2.fillStyle = 'rgba(0,0,0,' + (0.05 + 0.06 * ((i * 7) % 3)) + ')'; c2.fillRect((i * 5) % 14 + 1, (i * 11) % 14 + 1, 2, 2); }
-            var tx = new THREE.CanvasTexture(cv); tx.magFilter = THREE.NearestFilter; tx.minFilter = THREE.NearestFilter;
-            BK.mesh = new THREE.InstancedMesh(gm, new THREE.MeshBasicMaterial({ map: tx, vertexColors: true }), BK_MAX); BK.mesh.frustumCulled = false; BK.mesh.count = 0;
-            BK.grp = new THREE.Group(); BK.grp.add(BK.mesh); scene.add(BK.grp);
-        }
-        var m = BK.mesh, H = BK.H, cc = new THREE.Color();
-        BK.list.forEach(function (r, q) {
-            snM.makeBasis(BK.e1, BK.e2, BK.e3).scale(snA.set(H, H, H)); bkCenter(r.i, r.j, r.k, snB); snM.setPosition(snB); m.setMatrixAt(q, snM);
-            m.setColorAt(q, cc.setHex(BK_COL[r.m]));
-        });
-        m.count = BK.list.length; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    }
-    function bkSave() {
-        if (!BK.nid || !BK.basis) return; var pf = ensureProfile(userName()); if (!curUser) curUser = userName();
-        pf.blk[BK.nid] = { b: [BK.e3.x, BK.e3.y, BK.e3.z, BK.e1.x, BK.e1.y, BK.e1.z].map(function (v) { return +v.toFixed(6); }), c: BK.list.map(function (r) { return [r.i, r.j, r.k, r.m]; }) };
-        var ks = Object.keys(pf.blk); if (ks.length > 24) delete pf.blk[ks[0]];
-        writeSave();
-    }
-    function bkLoad(pid) {
-        BK.nid = pid; BK.list = []; BK.basis = false; BK.H = hwU();
-        var pf = curProfile(), d = pf && pf.blk && pf.blk[pid];
-        if (d && Array.isArray(d.b) && d.b.length === 6 && Array.isArray(d.c)) {
-            BK.e3.set(d.b[0], d.b[1], d.b[2]).normalize(); BK.e1.set(d.b[3], d.b[4], d.b[5]); BK.e1.addScaledVector(BK.e3, -BK.e1.dot(BK.e3)).normalize(); BK.e2.crossVectors(BK.e3, BK.e1); BK.basis = true;
-            d.c.slice(0, BK_MAX).forEach(function (a) { if (a && a.length === 4 && isFinite(a[0] + a[1] + a[2]) && a[3] >= 0 && a[3] < BK_MAT.length) BK.list.push({ i: a[0] | 0, j: a[1] | 0, k: a[2] | 0, m: a[3] | 0 }); });
-        }
-        bkRebuild();
-    }
-    function bkTick() {
-        var node = land.node, on = !!node && (gmode === 'foot' || gmode === 'landed' || gmode === 'landing');
-        if (!on) { if (BK.grp) BK.grp.visible = false; if (BK.n > 0 || BK.nid) { BK.n = 0; BK.nid = ''; BK.cols.clear(); } return; }
-        var pid = String(node.id); if (BK.nid !== pid) bkLoad(pid);
-        if (BK.grp) { BK.grp.visible = BK.list.length > 0; BK.grp.position.copy(node.anchor.position); BK.grp.quaternion.copy(node.mesh.quaternion); }
-    }
-    function bkBasisFromHere() {
-        BK.e3.copy(hum.pos).normalize(); BK.e1.copy(hum.hf).addScaledVector(BK.e3, -hum.hf.dot(BK.e3)).normalize(); BK.e2.crossVectors(BK.e3, BK.e1); BK.basis = true; BK.H = hwU();
-    }
-    function bkLocal(w, out) { return out.copy(w).sub(land.node.anchor.position).applyQuaternion(snQ.copy(land.node.mesh.quaternion).invert()); }
-    function bkTarget() {      // ray from the head along the camera: first block cell hit (or the terrain: place only) within 3 H
-        var T = styTgt, node = land.node, H = hwU(), t, prevI = 0, prevJ = 0, prevK = 0, havePrev = false, hit = false;
-        T.dist = 99; T.mat = 'air'; T.px = null;
-        if (!node || !hum.obj) return T;
-        snC.copy(hum.w).addScaledVector(styUpW, 0.8 * H); bkLocal(snC, snA);
-        snD.set(0, 0, -1).applyQuaternion(camera.quaternion).applyQuaternion(snQ.copy(node.mesh.quaternion).invert());
-        if (!BK.basis) bkBasisFromHere();
-        for (t = 0.25 * H; t <= 3 * H; t += 0.125 * H) {
-            snB.copy(snA).addScaledVector(snD, t); bkCellOf(snB);
-            if (VG.v && VG.v.overlaps(snB, 0.05 * H)) { T.dist = t / H; T.mat = 'air'; T.cx = T.cy = T.cz = 0; T.px = null; hit = true; break; }      // a village wall: not breakable, not a place target
-            var m = BK.n ? bkAt(BK.ci, BK.cj, BK.ck) : -1;
-            if (m >= 0) { T.dist = t / H; T.mat = BK_MAT[m]; T.hardness = BK_HARD[m]; T.cx = BK.ci; T.cy = BK.cj; T.cz = BK.ck; if (havePrev) { T.px = prevI; T.py = prevJ; T.pz = prevK; } hit = true; break; }
-            var l = snB.length(); if (l < mFloor(snB.x / l, snB.y / l, snB.z / l)) { T.dist = t / H; T.mat = 'air'; T.cx = T.cy = T.cz = 0; if (havePrev) { T.px = prevI; T.py = prevJ; T.pz = prevK; } hit = true; break; }
-            prevI = BK.ci; prevJ = BK.cj; prevK = BK.ck; havePrev = true;
-        }
-        return T;
-    }
-    function bkPlace(i, j, k, mi) {
-        if (!land.node || !hum.obj) return false;
-        if (!BK.basis) bkBasisFromHere();
-        if (bkAt(i, j, k) >= 0) return false;
-        bkCenter(i, j, k, snB); if (VG.v && VG.v.overlaps(snB, BK.H * 0.75)) return false;      // village walls are indestructible and never built into
-        bkCenter(i, j, k, snB); if (snB.normalize().dot(BK.e3) < Math.cos(0.45)) return false;      // build zone: 0.45 rad round the anchor
-        var pu = hum.pos.dot(BK.e1) / BK.H, pv = hum.pos.dot(BK.e2) / BK.H, pw = hum.pos.dot(BK.e3) / BK.H;
-        if (Math.abs(pu - (i + 0.5)) < 0.5 + FOOT_R && Math.abs(pv - (j + 0.5)) < 0.5 + FOOT_R && pw < k + 1 - 0.02 && pw + 1 > k + 0.02) return false;      // not inside the capsule
-        var mm = BK_MAT.indexOf(mi); if (mm < 0) mm = 0;
-        BK.list.push({ i: i, j: j, k: k, m: mm }); if (BK.list.length > BK_MAX) BK.list.shift();
-        bkRebuild(); bkSave(); return true;
-    }
-    function bkBreak(i, j, k) {
-        for (var q = 0; q < BK.list.length; q++) { var r = BK.list[q]; if (r.i === i && r.j === j && r.k === k) { BK.list.splice(q, 1); bkRebuild(); bkSave(); return true; } }
-        return false;
-    }
-    function bkExplode(wpos, radiusH) {      // creeper blast: every block whose centre is within radius H
-        if (!BK.n || !land.node) return 0;
-        bkLocal(wpos, snA); var rr = radiusH * BK.H, n = 0;
-        for (var q = BK.list.length - 1; q >= 0; q--) { var r = BK.list[q]; bkCenter(r.i, r.j, r.k, snB); if (snB.distanceTo(snA) <= rr + 0.5 * BK.H) { BK.list.splice(q, 1); n++; } }
-        if (n) { bkRebuild(); bkSave(); }
-        return n;
-    }
     // ── mob item stacks ──
     var MOB_ITEM = { boomdust: [0xffa040, 30, 'Boomdust', 'Still a little warm.'], 'warp pearl': [0x8a3cff, 80, 'Warp Pearl', 'Falls up, sometimes.'], 'rotten bite': [0x7a8a4a, 4, 'Rotten Bite', 'Do not.'], bone: [0xe8e0d0, 8, 'Bone', 'Rattles on its own.'], bolt: [0xe8d4ff, 10, 'Bolt', 'Pointy and honest.'], goo: [0x9cffd0, 12, 'Creature Goo', 'Swallowed whole.'] };
     function mobGive(id, n) {
@@ -7088,110 +7008,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var d = MOB_ITEM[id]; if (!d) return;
         giveItem({ id: 'mob-' + id.replace(/\W+/g, '-'), kind: 'material', base: id, name: d[2], color: d[0], price: d[1], blurb: d[3], tags: ['mob'], stackKey: 'mob-' + id.replace(/\W+/g, '-') }, n);
         addRow('', '', '+' + n + ' ' + d[2].toUpperCase(), 'is-sys');
-    }
-    // ── style step: the real ctx ──
-    function styleStep(dt, up, right, H) {
-        var sty = curStyle; if (!sty || typeof sty.step !== 'function') return null;
-        styIn.keys = cmdOpen ? STY_EMPTY : keys; styIn.mouse = cmdOpen ? STY_EMPTY : styM; styIn.camYaw = 0; styIn.mdx = 0; styIn.mdy = 0;
-        var c = styCtx, i, e;
-        c.onGround = !hum.air; c.speed = hum.sSpd || 0; c.airTime = hum.airT || 0; c.mouse = styIn.mouse;
-        // floor normal from four rendered-floor samples round the feet (tangent frame: x right, y up, z back)
-        var d = 0.3 * H, a = d / (ps.radius || 1), dir = snA.copy(hum.pos).normalize(), hf = hum.hf;
-        var hR = mFloor(dir.x + right.x * a, dir.y + right.y * a, dir.z + right.z * a), hL = mFloor(dir.x - right.x * a, dir.y - right.y * a, dir.z - right.z * a);
-        var hF = mFloor(dir.x + hf.x * a, dir.y + hf.y * a, dir.z + hf.z * a), hB = mFloor(dir.x - hf.x * a, dir.y - hf.y * a, dir.z - hf.z * a);
-        var gx = (hR - hL) / (2 * d), gf = (hF - hB) / (2 * d), onBlk = !hum.air && BK.n > 0 && hum.hr > mFloor(dir.x, dir.y, dir.z) + 0.3 * H;
-        if (onBlk) { gx = 0; gf = 0; }
-        var il = 1 / Math.sqrt(gx * gx + 1 + gf * gf), k = Math.min(1, 14 * dt);
-        styN.x += (-gx * il - styN.x) * k; styN.y += (il - styN.y) * k; styN.z += (gf * il - styN.z) * k;
-        c.floorNormal = styN; c.slope = Math.acos(clamp(styN.y / (Math.sqrt(styN.x * styN.x + styN.y * styN.y + styN.z * styN.z) || 1), -1, 1)) * 57.29578;
-        if (hum.wallT < 0.12) { styWallO.x = hum.wallX; styWallO.z = hum.wallZ; c.wallNormal = styWallO; c.wallH = hum.wallH; } else c.wallNormal = undefined;
-        c.facing = Math.atan2(-hum.face.dot(right), hum.face.dot(hf));
-        // aim (camera ray) + homing / tongue targets + hostile proximity
-        snB.set(0, 0, -1).applyQuaternion(camera.quaternion); snC.set(0, 0, 0);
-        styAimO.x = snB.dot(right); styAimO.y = snB.dot(styUpW); styAimO.z = -snB.dot(snD.copy(hf).applyQuaternion(land.node.mesh.quaternion)); c.aim = styAimO;
-        var Hw = hwU(), nT = 0, near = 99, fuse = 0, qM = land.node.mesh.quaternion;
-        for (i = 0; i < R27.gnd.length && nT < 8; i++) {
-            e = R27.gnd[i]; if (!e.alive || !e.mob || e.mode !== 'planet') continue;
-            snC.subVectors(e.w, hum.w); var dd = snC.length() / Hw; if (dd < near) near = dd; if (e.fuseT > 0) fuse = Math.max(fuse, e.fuseT);
-            if (dd > 12) continue;
-            var tg = styTgPool[nT] || (styTgPool[nT] = { x: 0, y: 0, z: 0 });
-            tg.x = snC.dot(right) / Hw; tg.y = snC.dot(styUpW) / Hw; tg.z = -snC.dot(snD.copy(hf).applyQuaternion(qM)) / Hw; nT++;
-        }
-        styTg.length = nT; for (i = 0; i < nT; i++) styTg[i] = styTgPool[i];
-        c.targets = styTg; c.hostileNear = near; c.fuse = fuse;
-        c.target = (curStyleId === 'STEEV') ? bkTarget() : undefined;
-        try { return sty.step(styIn, c, dt) || null; } catch (e0) { console.info('[ship] style step failed, back to PILOT', e0); curStyle = null; return null; }
-    }
-    var styEgg = [], styEggGeo = null, styEggMat = null, styStats = { eggs: 0, tongue: 0, placed: 0, broke: 0, poundHits: 0, homing: 0, last: '' };
-    function styleFx(list, H, up, right) {
-        var i, e, k, Hw = hwU();
-        for (i = 0; i < list.length; i++) {
-            e = list[i]; styStats.last = e.type;
-            if (e.type === 'egg') {
-                if (!styEggGeo) { styEggGeo = new THREE.SphereGeometry(0.08, 8, 6); styEggMat = new THREE.MeshBasicMaterial({ color: 0xf4f0d8 }); }
-                var m = new THREE.Mesh(styEggGeo, styEggMat); m.scale.setScalar(H); scene.add(m);
-                gD.copy(right).multiplyScalar(e.x).addScaledVector(up, e.y).addScaledVector(hum.hf, -e.z).applyQuaternion(land.node.mesh.quaternion).multiplyScalar(H).add(hum.w); m.position.copy(gD);
-                gE.copy(right).multiplyScalar(e.dx).addScaledVector(up, e.dy).addScaledVector(hum.hf, -e.dz).applyQuaternion(land.node.mesh.quaternion).multiplyScalar((e.v || 14) * H);
-                styEgg.push({ m: m, v: gE.clone(), t: 2.5, b: e.n | 0, dmg: e.dmg || 8 }); if (styEgg.length > 12) { k = styEgg.shift(); scene.remove(k.m); }
-                styStats.eggs++; aPlay('ui', { vel: 0.6, pitch: 1.4 });
-            } else if (e.type === 'blockPlace') { if (bkPlace(e.x | 0, e.y | 0, e.z | 0, e.tag)) { styStats.placed++; aPlay('ui', { vel: 0.5 }); } }
-            else if (e.type === 'blockBreak') { if (bkBreak(e.x | 0, e.y | 0, e.z | 0)) { styStats.broke++; aPlay('hit', { pitch: 1.2, vel: 0.4 }); } }
-            else if (e.type === 'melee') { punch(e.dmg, true); }
-            else if (e.type === 'tongue') tongueGrab(Math.min(3, e.r || 3));
-            else if (e.type === 'craft') { R25.sty = true; if (!invOpen) openInv(); }
-            else if (e.type === 'pound' || e.type === 'groundpound') { aPlay('hit', { pitch: 0.3, vel: 0.8 }); shake = Math.max(shake, 0.05 * L); styStats.poundHits += mobAoe(hum.w, (e.r || 2), e.dmg || 12); }
-            else if (e.type === 'homing') { styStats.homing++; aPlay('hit', { pitch: 0.9, vel: 0.5 }); if (styTg.length && e.n >= 0 && e.n < styTg.length) mobNearHurt(6, 3); }
-            else if (e.type === 'zap') { mobNearHurt(e.dmg || 5, e.r || 6); aPlay('hit', { pitch: 1.4, vel: 0.4 }); }
-            else if (e.type === 'sing') { aPlay('ui', { vel: 0.5, pitch: 1.2 }); var sgR = (e.r || 4) * Hw; R27.gnd.forEach(function (sg) { if (sg.alive && sg.mob && !sg.remote && sg.w.distanceTo(hum.w) < sgR) sg.sleepT = gt + (e.v || 3); }); }
-            else if (e.type === 'dash') { sa.iF = Math.max(sa.iF, e.v || 0.15); }
-            else if (e.type === 'reflect') { sa.rT = e.v || 0.3; sa.rR = e.r || 1.6; aPlay('ui', { vel: 0.5, pitch: 1.8 }); }
-            else if (e.type === 'regen') { if (stylesMod && regenOk()) hp = stylesMod.regenStep(hp, HP_MAX, e.v || 0, 1, true); }
-            else if (e.type === 'grab') {
-                var gb = null, gd = 2 * Hw, gc, gx; for (k = 0; k < R27.gnd.length; k++) { gc = R27.gnd[k]; if (!gc.alive || !gc.mob || gc.remote || gc.styHeld || gc.styFly) continue; gx = gc.w.distanceTo(hum.w); if (gx < gd) { gd = gx; gb = gc; } }
-                if (gb && curStyle && curStyle.grab) { sa.held = gb; gb.styHeld = true; curStyle.grab(1); aPlay('tame', { vel: 0.5, pitch: 0.7 }); }
-            }
-            else if (e.type === 'throw') {
-                aPlay('hit', { pitch: 0.7, vel: 0.6 });
-                if (sa.held && sa.held.alive) {
-                    var tm = sa.held; sa.held = null; tm.styHeld = false;
-                    gE.copy(right).multiplyScalar(e.dx).addScaledVector(up, e.dy).addScaledVector(hum.hf, -e.dz).applyQuaternion(land.node.mesh.quaternion).normalize();
-                    tm.styFly = { p0: tm.w.clone(), v: { x: gE.x * (e.v || 14) * Hw, y: gE.y * (e.v || 14) * Hw, z: gE.z * (e.v || 14) * Hw }, up: tm.up.clone(), t: 0, dmg: e.dmg || 10 };
-                } else mobAoe(hum.w, e.r || 4, e.dmg || 10);
-            }
-            else if (e.type === 'spindash' || e.type === 'spinRelease') { aPlay('hit', { pitch: 0.9, vel: 0.5 }); mobAoe(hum.w, 1.6, 5); }
-        }
-    }
-    // Q41 style ability consumers: dash i-frames (sa.iF), reflect window (sa.rT/sa.rR), regen (event gated on calm), HAULER grab (sa.held) + throw (mob.styFly)
-    var sa = { iF: 0, rT: 0, rR: 1.6, held: null }, saV = { x: 0, y: 0, z: 0 }, saW = new THREE.Vector3(), saP0 = new THREE.Vector3(), saQ = new THREE.Quaternion(), SA_G = 22;
-    function styDrop() { if (sa.held) { sa.held.styHeld = false; sa.held = null; } for (var i = 0; i < R27.gnd.length; i++) { R27.gnd[i].styHeld = false; R27.gnd[i].styFly = null; } sa.iF = sa.rT = 0; }
-    function saLocal(e, w) {      // world point -> the mob's planet-local dir/hr
-        if (!e.node) return; saQ.copy(e.node.mesh.quaternion).invert(); saW.copy(w).sub(e.node.anchor.position).applyQuaternion(saQ);
-        var l = saW.length(); if (l > 1e-6) { e.dir.copy(saW).divideScalar(l); e.hr = l; }
-    }
-    function regenOk() { return sinceHit > 3 && !FG.on && !(styCtx.hostileNear < 8); }      // out of fight: no recent hit, no fight session, no hostile mob within 8 H
-    function styCarry(e) {      // held mob rides in front of the chest (hand height)
-        var Hw = hwU(); saW.copy(hum.w).addScaledVector(styUpW, 1.1 * Hw).addScaledVector(snD.copy(hum.hf).applyQuaternion(land.node.mesh.quaternion), 0.5 * Hw); saLocal(e, saW);
-    }
-    function styFlyTick(e, dt) {
-        var f = e.styFly, Hw = hwU(); if (!stylesMod) { e.styFly = null; return; } f.t += dt;
-        stylesMod.throwArc(saV, f.p0, f.v, f.up, SA_G * Hw, f.t); saW.set(saV.x, saV.y, saV.z); saLocal(e, saW);
-        var fl = mFloor(e.dir.x, e.dir.y, e.dir.z);
-        if (f.t > 0.12 && (e.hr <= fl + 0.02 * L || f.t > 3)) { e.hr = Math.max(e.hr, fl); e.styFly = null; mobHurt(e, f.dmg, 'me'); fx.impact(e.w, 0xe8d4ff, 1.2, 'hit'); aPlay('hit', { pitch: 0.5, vel: 0.7 }); }
-    }
-    function styAbilTick(dt) {
-        if (sa.iF > 0) sa.iF -= dt; if (sa.rT > 0) sa.rT -= dt;
-        for (var i = 0; i < R27.gnd.length; i++) { var e = R27.gnd[i]; if (e.styFly && e.alive) styFlyTick(e, dt); }
-    }
-    function styEggTick(dt) {
-        var Hw = hwU(), i, g, j, d; styAbilTick(dt);
-        for (i = styEgg.length - 1; i >= 0; i--) {
-            g = styEgg[i]; g.t -= dt; g.v.addScaledVector(styUpW, -7 * Hw * dt); g.m.position.addScaledVector(g.v, dt);
-            for (j = 0; j < R27.gnd.length && g.t > 0; j++) {
-                d = R27.gnd[j]; if (!d.alive || !d.mob) continue;
-                if (g.m.position.distanceTo(gndSphere(d, snC)) < d.cr.hitR * GM * L + 0.25 * Hw) { mobHurt(d, g.dmg, 'me'); fx.impact(g.m.position, 0xf4f0d8, 1, 'hit'); g.t = 0; }
-            }
-            if (g.t <= 0) { scene.remove(g.m); styEgg.splice(i, 1); }
-        }
     }
     // ── mobs: spawn / AI (host or local) / snapshots (guests) ──
     var MOB_SPD = 6, MOB_CAP = 12, MB = { peaceful: false, nid: 0, spawnT: 0, host: true, hostId: '', planet: '', joined: false, snapT: 0, seq: 0, last: null, lastAt: 0, hitQ: [], hitT: 0, evQ: [], evT: 0, bolts: [], nightForce: -1, stats: { spawned: 0, killed: 0, exploded: 0, teleports: 0, bolts: 0, stare: 0, snapsOut: 0, snapsIn: 0 }, msgT: 0 };
@@ -7218,12 +7034,13 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         r27C.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5); r27C.addScaledVector(e.dir, -r27C.dot(e.dir)).normalize(); e.face.copy(r27C).applyQuaternion(land.node.mesh.quaternion);
         e.sdir.copy(e.dir); e.shr = e.hr; e.remote = !mobIsHost(); gndPlace(e); return e;
     }
-    function mobInsideOp(w) {      // world point inside any structure box (same op-local transform as hasLineOfSight)
+    function mobInsideOp(w, mg) {      // world point inside (or within mg op-local units of) any structure box (same op-local transform as hasLineOfSight)
+        mg = mg == null ? 0.3 : mg;
         losQ.copy(land.node.mesh.quaternion).invert();
         losA.copy(w).sub(land.node.anchor.position).applyQuaternion(losQ);
         for (var oi = 0; oi < opList.length; oi++) {
             var o = opList[oi]; losC.copy(losA).applyMatrix4(o.inv);
-            for (var bi = 0; bi < 2; bi++) { var arr = bi ? o.b : o.a; if (!arr) continue; for (var j = 0; j < arr.length; j++) { var q = arr[j]; if (losC.x > q.min.x - 0.3 && losC.x < q.max.x + 0.3 && losC.y > q.min.y - 0.3 && losC.y < q.max.y + 0.3 && losC.z > q.min.z - 0.3 && losC.z < q.max.z + 0.3) return true; } }
+            for (var bi = 0; bi < 2; bi++) { var arr = bi ? o.b : o.a; if (!arr) continue; for (var j = 0; j < arr.length; j++) { var q = arr[j]; if (losC.x > q.min.x - mg && losC.x < q.max.x + mg && losC.y > q.min.y - mg && losC.y < q.max.y + mg && losC.z > q.min.z - mg && losC.z < q.max.z + mg) return true; } }
         }
         return false;
     }
@@ -7238,7 +7055,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function mobSpawnTick(dt) {
         MB.spawnT -= dt; if (MB.spawnT > 0) return; MB.spawnT = 1;
-        if (peaceful || MB.peaceful || !mobIsHost() || !ps || ps.active !== land.node || HB.in) return;
+        if (peaceful || MB.peaceful || graceOn() || !mobIsHost() || !ps || ps.active !== land.node || HB.in) return;
         var live = mobList().length; if (live >= MOB_CAP) return;
         var night = mobNight(), look = ps.lookOf ? ps.lookOf(land.node) : 'rocky', i, ws = [], tot = 0;
         for (i = 0; i < ENM.MOB_KINDS.length; i++) { var w = ENM.mobSpawnRule(ENM.MOB_KINDS[i], { night: night, lightLevel: 1 - night, biome: look }); ws.push(w); tot += w; }
@@ -7246,6 +7063,11 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var pick = Math.random() * tot, kind = ENM.MOB_KINDS[0]; for (i = 0; i < ws.length; i++) { pick -= ws[i]; if (pick <= 0) { kind = ENM.MOB_KINDS[i]; break; } }
         var d = 20 + Math.random() * 38, a = Math.random() * 6.283, n = 1;
         if (kind === 'zomby') n = 2 + ((Math.random() * 3) | 0);
+        if (kind === 'lurker') {      // ambusher: only waits beside a structure (store, house, pad); up to 8 tries at random bearings, none = no spawn this second
+            for (i = 0; i < 8; i++) { var la = Math.random() * 6.283, le = mobSpawnAt(kind, 14 + Math.random() * 40, la); if (!le) continue; if (opList.length && mobInsideOp(le.w, 12)) break; gndFree(le); MB.stats.spawned--; }
+            return;
+        }
+        if (kind === 'skitter') n = 1 + ((Math.random() * 2) | 0);
         for (i = 0; i < n && live + i < MOB_CAP; i++) mobSpawnAt(kind, d + (Math.random() - 0.5) * 3, a + (Math.random() - 0.5) * 0.06);
     }
     function mobTargets() {      // me + on-foot players the relay shows (host sim aims at the nearest)
@@ -7259,6 +7081,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (e.remote) { MB.hitQ.push([e.mid, Math.round(dmg)]); return; }      // guest: the host applies it
         e.hp -= dmg; e.lastBy = by || 'me';
         if (e.mob === 'ender' && !e.angry) { e.angry = true; e.lookT = 1; }
+        if (e.mob === 'lurker' && !e.angry) { e.angry = true; e.tpT = e.cr.stats.lurk.pounceFor; }
+        if (e.mob === 'skitter') e.fleeT = e.cr.stats.skit.fleeFor;
         if (e.hp <= 0) { if (e.mob) mobKill(e, e.lastBy === 'me'); else gndKill(e); }      // hub WARDEN is a non-mob ground enemy
     }
     // consistency: ONE kill-reward path. Tier-scaled gorCoin (addUnits = float text + units chime), party XP, quest event stays with the caller; the 'kill' cue plays once in the caller.
@@ -7289,8 +7113,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         losFrom.copy(from).addScaledVector(losU, 0.8 * Hw);
         return hasLineOfSight(losFrom, to);
     }
-    function punch(dmg, fromStyle) {
-        if ((punchCd > 0 && !fromStyle) || !hum.obj || cmdOpen) return; if (!fromStyle) punchCd = 0.35; dmg = dmg > 0 ? dmg : 6; var Hw = hwU(), hit = 0;
+    function punch(dmg) {
+        if (punchCd > 0 || !hum.obj || cmdOpen) return; punchCd = 0.35; dmg = dmg > 0 ? dmg : 6; var Hw = hwU(), hit = 0;
         gA.copy(hum.hf).applyQuaternion(land.node.mesh.quaternion);
         R27.gnd.slice().forEach(function (e) {
             if (!e.alive || e.held) return; snC.subVectors(e.w, hum.w); var d = snC.length(); if (d > 2.2 * Hw + e.cr.hitR * GM * L || snC.divideScalar(d || 1).dot(gA) < 0.3 || !losMelee(hum.w, e.w)) return;
@@ -7299,18 +7123,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         });
         if (VG.v) { var vp = VG.v.punchHit(hum.pos, hum.hf, 2.2 * Hw, dmg); if (vp) { hit++; fx.impact(hum.w, vp.type === 'golum' ? 0xb070ff : 0xffd36a, 1, 'hit'); } }      // villagers flinch + the golums answer; golums are tough
         aPlay(hit ? 'hit' : 'ui', { vel: 0.5, pitch: hit ? 1 : 0.8 });
-    }
-    function tongueGrab(rH) {
-        var Hw = hwU(), best = null, bd = rH * Hw, kind = '', i, c, d;
-        for (i = 0; i < R27.gnd.length; i++) { c = R27.gnd[i]; if (!c.alive || !c.mob) continue; d = c.w.distanceTo(hum.w); if (d < bd && losMelee(hum.w, c.w)) { bd = d; best = c; kind = 'mob'; } }
-        var cl = (ps && ps.creatures) ? ps.creatures() : [], cb = null;
-        for (i = 0; i < cl.length; i++) { c = cl[i]; if (!c.pos) continue; d = c.pos.distanceTo(hum.w); if (d < bd && losMelee(hum.w, c.pos)) { bd = d; cb = c; best = null; kind = 'creature'; } }
-        if (!kind) return false;
-        styStats.tongue++;
-        if (kind === 'mob') { var dr = []; try { dr = ENM.mobDrops(best.mob, Math.random) || []; } catch (e0) { dr = []; } dr.forEach(function (x) { mobGive(x.id, x.n); }); fx.impact(best.w, 0x9cffd0, 1.5, 'hit'); gndFree(best); MB.stats.killed++; }
-        else { try { ps.setCreatureTamed(cb.id, true, land.node.id); var cid = cb.id, nid = land.node.id; setTimeout(function () { try { ps.setCreatureTamed(cid, false, nid); } catch (e1) { /* ignore */ } }, 25000); } catch (e2) { /* ignore */ } mobGive('goo', 1); }
-        if (curStyle && curStyle.swallow) curStyle.swallow(1);
-        aPlay('tame', { vel: 0.5 }); return true;
     }
     function mobMoveDir(e, v, s) {      // steer round walls: the wanted heading, then +-0.7 / +-1.4 rad
         for (var i = 0; i < 5; i++) { snD.copy(v); if (FOOT_SLIDE_A[i] !== 0) snD.applyAxisAngle(e.up, FOOT_SLIDE_A[i]); if (gndMove(e, snD, s * FOOT_SLIDE_K[i])) return true; }
@@ -7324,7 +7136,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function mobTeleport(e, tw, minH, maxH) {
         if (e.hub) return false;
         var Hw = hwU(), R = ps.radius || 1, d = (minH + Math.random() * (maxH - minH)) * Hw;
-        bkLocal(tw, snA); snA.normalize(); snB.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5); snB.addScaledVector(snA, -snB.dot(snA)).normalize();
+        snQ.copy(land.node.mesh.quaternion).invert(); snA.copy(tw).sub(land.node.anchor.position).applyQuaternion(snQ).normalize(); snB.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5); snB.addScaledVector(snA, -snB.dot(snA)).normalize();
         snD.copy(snA).addScaledVector(snB, d / R).normalize(); if (!ps.landLocal(snD.x, snD.y, snD.z)) return false;
         if (e.cr.teleport) e.cr.teleport(); e.dir.copy(snD); e.hr = mFloor(snD.x, snD.y, snD.z, e.hr); gndPlace(e); if (e.cr.teleport) e.cr.teleport(); MB.stats.teleports++; return true;
     }
@@ -7335,7 +7147,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var dH = e.w.distanceTo(hum.w) / Hw;
         if (dH < ex.radius + 0.5 && mobSees(e)) footHurt(Math.round(ex.edgeDmg + (ex.dmg - ex.edgeDmg) * clamp(1 - dH / ex.radius, 0, 1)));
         mobEv({ k: 'x', p: [+e.w.x.toFixed(2), +e.w.y.toFixed(2), +e.w.z.toFixed(2)], r: ex.radius, a: ex.dmg, b: ex.edgeDmg });
-        bkExplode(e.w, ex.radius);
         for (var q = 0; q < 3 && !e.hub; q++) { snD.copy(e.face).applyAxisAngle(e.up, q * 1.047); try { ps.scar(e.w, snD, 2 * ex.radius * Hw, 25); } catch (e0) { /* ignore */ } }
         gndFree(e);
     }
@@ -7384,12 +7195,45 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
                 if (dm > 2.6) moving = mobMoveDir(e, r27C, sp * 1.4);
                 else if (e.cd <= 0) { e.cd = 1.2; if (me && !mobSees(e)) { /* no line of sight: the claw misses, same as zomby */ } else if (me) footHurt(7); else mobEv({ k: 'a', i: e.mid, d: 7, r: 3.4 }); aPlay('hit', { dist: aDist(e.w), pitch: 0.5, vel: 0.5 }); }
             }
+        } else if (kind === 'brute') {      // slow heavy: walks you down, a visible windup, one huge hit
+            if (dH < 45 && tl > 1e-9) {
+                e.face.lerp(r27C, damp(3.5, dt)).normalize();
+                if (dm > 3.4) { moving = mobMoveDir(e, r27C, sp); cr.setWindup(0); }
+                else if (e.cd <= 0) {
+                    e.cd = 2.2; cr.setWindup(0);
+                    if (me && !mobSees(e)) { /* wall between: the smash hits stone */ } else if (me) { footHurt(14); shake = Math.max(shake, 0.2 * L); } else mobEv({ k: 'a', i: e.mid, d: 14, r: 4.4 });
+                    aPlay('hit', { dist: aDist(e.w), pitch: 0.3, vel: 0.9 });
+                } else if (e.cd < 0.9) cr.setWindup(1 - e.cd / 0.9);
+            }
+        } else if (kind === 'lurker') {      // ambusher: motionless until you are close, then a fast pounce, then a normal chase; re-hides when you leave
+            var lk = st.lurk;
+            if (!e.angry) { if (dH < lk.wake && tl > 1e-9 && (!me || mobSees(e))) { e.angry = true; e.tpT = lk.pounceFor; aPlay('hit', { dist: aDist(e.w), pitch: 0.4, vel: 0.5 }); } }
+            else if (dH > lk.rest) e.angry = false;
+            else if (tl > 1e-9) {
+                e.face.lerp(r27C, damp(10, dt)).normalize();
+                var lmul = e.tpT > 0 ? lk.pounce : 1; if (e.tpT > 0) e.tpT -= dt;
+                if (dm > 1.8) moving = mobMoveDir(e, r27C, sp * lmul);
+                else if (e.cd <= 0) { e.cd = 1.1; if (me && !mobSees(e)) { /* wall between */ } else if (me) footHurt(9); else mobEv({ k: 'a', i: e.mid, d: 9, r: 2.4 }); aPlay('hit', { dist: aDist(e.w), pitch: 0.7, vel: 0.5 }); }
+            }
+        } else if (kind === 'skitter') {      // fast skittish: holds a ring around you, darts in every few seconds for one bite, then bolts; hits make it bolt too
+            var sk2 = st.skit; e.tpT += dt;
+            if (tl > 1e-9) e.face.lerp(r27C, damp(9, dt)).normalize();
+            if (dH < 60 && tl > 1e-9) {
+                if (e.fleeT > 0) { e.fleeT -= dt; snA.copy(r27C).negate(); moving = mobMoveDir(e, snA, sp * 1.1); }
+                else if (e.dashT > 0) {
+                    e.dashT -= dt; moving = mobMoveDir(e, r27C, sp * 1.5);
+                    if (dm <= 1.5 && e.cd <= 0) { e.cd = 0.8; e.dashT = 0; e.fleeT = sk2.fleeFor; if (me && !mobSees(e)) { /* wall between */ } else if (me) footHurt(4); else mobEv({ k: 'a', i: e.mid, d: 4, r: 2.4 }); aPlay('hit', { dist: aDist(e.w), pitch: 1.3, vel: 0.4 }); }
+                } else if (e.tpT > sk2.every && dH < sk2.far + 6) { e.tpT = 0; e.dashT = sk2.dashFor; }
+                else if (dH < sk2.near) { snA.copy(r27C).negate(); moving = mobMoveDir(e, snA, sp); }
+                else if (dH > sk2.far) moving = mobMoveDir(e, r27C, sp);
+                else { snA.crossVectors(e.up, r27C); if (((e.mid + Math.floor(gt / 1.5)) & 1)) snA.negate(); moving = mobMoveDir(e, snA, sp * 0.8); }
+            }
         }
         cr.setSpeed(moving ? st.speed : 0); e.mvd = moving;
     }
     var mobLosP = new THREE.Vector3();
     function mobSees(e) {      // the mob's eye to the player's chest: one ray, called only once a mob is already in range
-        if (e.hub || e.mode === 'derelict' || !hum.obj) return true;
+        if (e.hub || !hum.obj) return true;
         var Hw = hwU(); snA.copy(e.w).addScaledVector(e.up, 0.8 * Hw); snB.copy(hum.w).addScaledVector(styUpW, 0.5 * Hw);
         return hasLineOfSight(snA, snB);
     }
@@ -7399,8 +7243,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             if (b.t > 0 && !hasLineOfSight(mobLosP, b.p)) { b.t = 0; fx.impact(b.p, 0xe8d4ff, 0.8, 'hit'); }
             if (b.mine) {      // Q41: a reflected bolt hurts the first mob it meets
                 for (var bj = 0; bj < R27.gnd.length && b.t > 0; bj++) { var bm = R27.gnd[bj]; if (bm.alive && bm.mob && b.p.distanceTo(gndSphere(bm, snA)) < bm.cr.hitR * GM * L + 0.3 * hwU()) { mobHurt(bm, (b.dmg || 4) * 2, 'me'); fx.impact(b.p, 0xe8d4ff, 1, 'hit'); b.t = 0; } }
-            } else if (hum.obj && sa.rT > 0 && stylesMod && b.p.distanceTo(snA.copy(hum.w).addScaledVector(styUpW, 0.5 * hwU())) < sa.rR * hwU()) {
-                saW.copy(b.src).sub(b.p); stylesMod.reflectVel(saV, b.v.x, b.v.y, b.v.z, saW.x, saW.y, saW.z, 1.25); b.v.set(saV.x, saV.y, saV.z); b.mine = true; b.t = 2; aPlay('hit', { pitch: 1.8, vel: 0.5 });
             } else if (hum.obj && b.p.distanceTo(snA.copy(hum.w).addScaledVector(styUpW, 0.5 * hwU())) < 0.55 * hwU()) { footHurt(b.dmg || 4); b.t = 0; }
             if (b.t <= 0) MB.bolts.splice(i, 1);
         }
@@ -7461,7 +7303,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function mobTick(dt) {
         if (punchCd > 0) punchCd -= dt;
-        bkTick();
         if (gmode !== 'foot' || !hum.obj || !land.node) return;
         mobSpawnTick(dt); mobBoltTick(dt); mobSnapOut(dt); mobFlush(dt);
     }
@@ -7563,7 +7404,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function hubToWorld(ph, out) { hubToLocal(ph, out); var n = land.node; return out.applyQuaternion(n.mesh.quaternion).add(n.anchor.position); }
     function hubEnter() {
         var hb = HB.hub; if (!hb || HB.in || gmode !== 'foot' || !hum.obj) return false;
-        jetKill(); fl.on = false; for (var i = R27.gnd.length - 1; i >= 0; i--) if (R27.gnd[i].mob && !R27.gnd[i].hub) gndFree(R27.gnd[i]);
+        jetKill(); for (var i = R27.gnd.length - 1; i >= 0; i--) if (R27.gnd[i].mob && !R27.gnd[i].hub) gndFree(R27.gnd[i]);
         HB.in = true; hubNetEnter(); HB.p.fromArray(hb.interior.spawn); HB.vy = 0; HB.air = false; HB.fight = null; HB.cd = 0; HB.camD = 3;
         hum.hf.set(0, 0, 1).applyQuaternion(HB.q); hum.face.copy(hum.hf); hum.pitch = 0.3; hum.air = false; hum.vv = 0; camRelInit = false; mdx = mdy = 0;
         hum.up.copy(HB.up); hubToLocal(HB.p, hum.pos); hum.hr = hum.gr = hum.vh = hum.pos.length();
@@ -7622,7 +7463,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         gA.copy(hum.face).applyQuaternion(qM); gB.copy(up).applyQuaternion(qM); styUpW.copy(gB);
         gC.crossVectors(gA, gB); gD.copy(gA).negate(); mM.makeBasis(gC, gB, gD);
         o.group.quaternion.setFromRotationMatrix(mM); o.group.position.copy(hum.w); o.group.scale.set(H, H, H);
-        flHud(false, 0);
         o.update(dt, { moving: moving, running: run, airborne: HB.air, speed: moving ? (run ? 1 : 0.5) : 0, facing: 0, jet: 0, scan: scanT > 0 ? Math.min(1, scanT / 1.2) : 0 });
         // camera: orbit behind the head, shortened until the ray is clear of walls / floor / ceiling
         hbC.set(p.x, p.y + 1.44, p.z); hbD.copy(hum.hf).applyQuaternion(HB.qi); hbD.y = 0; hbD.normalize();
@@ -7787,7 +7627,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!HB.fight && ((rm && rm.id === 'start') || p.z < 24)) { ftI.kind = 'hubexit'; ftI.label = 'F · LEAVE'; return ftI; }
         return null;
     }
-    // ═══ villages: one per lush/rocky planet (ship-village.js). Planet-local frame under the ride group (like the hub); huts are solid for the capsule and indestructible for STEEV ═══
+    // ═══ villages: one per lush/rocky planet (ship-village.js). Planet-local frame under the ride group (like the hub); huts are solid for the capsule ═══
     var villMod = null, VG = { v: null, node: null, nid: '', L: 0, fail: false, nightForce: -1, evT: 0 }, vgA = new THREE.Vector3(), vgB = new THREE.Vector3(), vgQ = new THREE.Quaternion();
     var vgCtx = { t: 0, night: 0, player: null, known: null, mobs: [], hurtMob: function (ref, dmg) { if (ref && ref.alive) { mobHurt(ref, dmg, 'golum'); fx.impact(ref.w, 0xb070ff, 1.5, 'hit'); aPlay('hit', { dist: aDist(ref.w), pitch: 0.7 }); } }, hurtPlayer: function (dmg) { footHurt(dmg); addRow('', '', 'GOLUM HIT · -' + dmg, 'is-sys'); } };
     import('./ship-village.js').then(function (m) { villMod = m; }).catch(function (e) { console.info('[ship] ship-village unavailable', e); });
@@ -7840,7 +7680,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!VG.v || !v) return;
         var m = VG.v.market(v); if (!m) return;
         questDeliver(v);      // consistency: the village trader takes quest deliveries like a 7/11 counter
-        if (openTrade(m, v.name + ' · TRADER', String(v.name).toUpperCase(), '') && shopCtx) shopCtx.vil = true;
+        if (openTrade(m, v.name + ' · TRADER', String(v.name).toUpperCase()) && shopCtx) shopCtx.vil = true;
     }
     // ── menus (kitchen, pens, pods, board) ──
     var menuOpen = false, menuSpec = null, menuRows = [], menuSel = 0;
@@ -8063,7 +7903,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         for (var k in qObjs) if (!ids[k]) qKill(k);
     }
     function trackerText() {
-        var a = activeQuests(), t = [], i, ob = obChain(), oe = ob && OB.entry(ob);
+        var a = activeQuests(), t = [], i, ob = obChain(), oe = ob && OB.entry(ob, obSn.far);
         if (oe) t.push(oe[0] + '\n' + oe[1]);      // Q26: the first-steps chain is the top quest-board entry
         for (i = 0; i < a.length; i++) {
             var d = QST.describe(a[i]).split('\n'), o = qObjs[a[i].id], ds = '';
@@ -8079,7 +7919,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         questExpire(); qObjTick(0.5);
         var t = state === 'piloting' ? trackerText() : '';
         if (t !== qTrkC) {      // HUD system: one dim line, the first quest, "+N" for the rest
-            qTrkC = t; elQT.textContent = ''; var parts = t ? t.split('\n\n') : [];
+            qTrkC = t; idleWake(); elQT.textContent = ''; var parts = t ? t.split('\n\n') : [];
             if (parts.length) { var l = parts[0].split('\n'); elQT.innerHTML = '<b>' + qEsc(l[0]) + '</b><span>' + qEsc(l[1] || '') + (parts.length > 1 ? ' · +' + (parts.length - 1) : '') + '</span>'; }
             elQT.classList.toggle('is-on', !!t);
         }
@@ -8128,11 +7968,15 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         sn.landed = gmode === 'landing' || gmode === 'landed' || gmode === 'foot';
         sn.beacon = false;
         if (gmode === 'foot' && hum.obj) for (i = 0; i < gdLocal.length; i++) { g = gdLocal[i]; if (g.kind === '7/11' && g.loc.distanceTo(hum.pos) < 15 * L) { sn.beacon = true; break; } }
+        sn.village = false;
+        if (gmode === 'foot' && hum.obj) for (i = 0; i < gdLocal.length; i++) { g = gdLocal[i]; if (g.kind === 'village' && g.loc.distanceTo(hum.pos) < 25 * L) { sn.village = true; break; } }
+        sn.far = false;          // E2: the 7/11 is often 1K+ L away (walking ~1 L/s): the beacon step says to fly there instead of promising a walk
+        if ((gmode === 'foot' || gmode === 'landed') && !sn.beacon) { var fo = gmode === 'foot' && hum.obj ? hum.pos : land.sPos, fm = Infinity; for (i = 0; i < gdLocal.length; i++) { g = gdLocal[i]; if (g.kind === '7/11') fm = Math.min(fm, g.loc.distanceTo(fo)); } sn.far = fm > 120 * L && fm < Infinity; }
         sn.ball = false; for (i = 0; i < pf.items.length; i++) if (/^gorball-/.test(pf.items[i].id) && pf.items[i].n > 0) { sn.ball = true; break; }
         sn.caught = pf.party.length + pf.pen.length > 0; sn.won = c.won; sn.station = gmode === 'docking' || gmode === 'sfoot' || gmode === 'ifoot';
         return sn;
     }
-    var obSn = { planet: false, landed: false, beacon: false, ball: false, caught: false, won: false, station: false };
+    var obSn = { village: false, far: false, planet: false, landed: false, beacon: false, ball: false, caught: false, won: false, station: false };
     function obSync(force) {          // the chain advances from game state (never from a timer); each new step shows its line for 8 s
         var pf = curProfile(), c = obChain(); if (!pf || !c) { obMark = ''; return; }
         var was = c.i, n = OB.advance(c, obSnap(pf, c));
@@ -8140,16 +7984,51 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             obMark = OB.markKind(c); qTrkC = ''; gdT = 0;
             if (n) {
                 var s = OB.current(c); if (c.i >= OB.STEPS.length) pf.onb.done = true;
-                if (was > 0 || n > 1 || gmode !== 'fly') aPlay('ui', { vel: 0.5, pitch: 1.3 });
-                onb.line = s ? s.text : 'FIRST STEPS DONE'; onb.lineT = 8; if (!s) addRow('', '', 'FIRST STEPS COMPLETE', 'is-sys'); writeSave();
+                if (was > 0 || n > 1 || gmode !== 'fly') { aPlay('ui', { vel: 0.5, pitch: 1.3 }); toast('\u2713 ' + OB.STEPS[Math.min(c.i, OB.STEPS.length) - 1].title); }      // E3: every step ends with a sound + a ✓ toast
+                onb.line = s ? OB.textOf(s, obSn.far) : 'FIRST STEPS DONE'; onb.lineT = 8; if (!s) addRow('', '', 'FIRST STEPS COMPLETE', 'is-sys'); writeSave();
             }
         } else if (obMark !== OB.markKind(c)) obMark = OB.markKind(c);
     }
+    // ── A10/A11: planet palette -> suit (base = ramp mid, trim = ramp light, accent = the player's own colour) + villagers + HUD accent; idle-hide of the ground HUD ──
+    var PAL_FB = { ramp: ['#1B1033', '#3A2466', '#6B3FB0', '#B58CF0', '#E0C8FF'], accent: '#A855F7' }, palS = { sig: '', obj: null, ground: false }, idleS = { t: 0, on: false };
+    function youSuit(f) {                      // the pixel-battle YOU sprite takes the suit hue (drawSprite recolours the pilot atlas when hue >= 0)
+        var h = suitMid(), r = (h >> 16 & 255) / 255, g = (h >> 8 & 255) / 255, b = (h & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, hu = 0;
+        if (d > 0.02) { hu = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hu = (hu * 60 + 360) % 360; f.hue = hu; }
+        return f;
+    }
+    function suitMid() { var p = palOf(); return palHex(p.ramp[2]); }
+    function palOf() { var p = ps && ps.palette; return (p && Array.isArray(p.ramp) && p.ramp.length >= 5 && p.accent != null) ? p : PAL_FB; }
+    function palHex(v) { return typeof v === 'string' ? parseInt(v.replace('#', ''), 16) : (v >>> 0); }
+    function inkOn(hex) {                      // lighten toward white until >= 4.5:1 on the HUD panel (#0d0221)
+        var c = [hex >> 16 & 255, hex >> 8 & 255, hex & 255], k = 0, i, L;
+        function lum(a) { return 0.2126 * lin(a[0]) + 0.7152 * lin(a[1]) + 0.0722 * lin(a[2]); }
+        function lin(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+        for (; k <= 1; k += 0.05) { var m = [0, 1, 2].map(function (j) { return Math.round(c[j] + (255 - c[j]) * k); }); L = lum(m); if ((L + 0.05) / (lum([13, 2, 33]) + 0.05) >= 4.5) { c = m; break; } }
+        return c;
+    }
+    function palTick(dt) {
+        var ground = gmode === 'landed' || gmode === 'foot', p = palOf(), ec = effColor(), sig = p.ramp.join() + '|' + p.accent + '|' + ec + '|' + ground;
+        if (sig !== palS.sig || (hum.obj && hum.obj !== palS.obj)) {
+            palS.sig = sig; palS.obj = hum.obj;
+            try { if (humanMod && humanMod.charPalette) { if (hum.obj) hum.obj.setPal(humanMod.charPalette(p.ramp, ec)); if (ground) humanMod.setWorldPalette({ ramp: p.ramp, accent: p.accent }); } } catch (e) { /* ignore */ }
+            var ah = ground ? palHex(p.accent) : 0xA855F7, ik = inkOn(ah), ink = 'rgb(' + ik.join(',') + ')';
+            hud.style.setProperty('--hud-accent', hexCss(ah)); hud.style.setProperty('--hud-accent-ink', ink);
+            hud.style.setProperty('--hud-ink', ground ? ink : ''); hud.style.setProperty('--hud-line', ground ? 'rgba(' + (ah >> 16 & 255) + ',' + (ah >> 8 & 255) + ',' + (ah & 255) + ',0.55)' : '');
+            hud.style.setProperty('--hud-dim', ground ? 'rgba(' + ik.join(',') + ',0.7)' : '');
+        }
+        if (hum.moving || hum.air || hum.running) idleS.t = 0; else idleS.t += dt;
+        var want = ground && idleS.t > 6 && !document.body.classList.contains('sh-fight');
+        if (want !== idleS.on) { idleS.on = want; hud.classList.toggle('is-idle', want); }
+    }
+    function idleWake() { idleS.t = 0; if (idleS.on) { idleS.on = false; hud.classList.remove('is-idle'); } }
+    ['keydown', 'mousemove', 'pointerdown', 'wheel', 'touchstart'].forEach(function (ev) { window.addEventListener(ev, idleWake, true); });
     function onbTick(dt) {
+        palTick(dt);
         var pf = curProfile(); if (!pf || !pf.onb || state !== 'piloting') { onbSet(''); if (onb.card) { onb.card = false; elStart.classList.remove('is-on'); } return; }
         var o = pf.onb, txt = '', c = obChain();
+        if (o.c && o.c.gt < OB.GRACE_S && !dead && gmode !== 'ifoot') o.c.gt += dt;      // E2: grace clock = time spent flying / walking
         if (c && !o.c.card && !onb.card && (gmode === 'fly' || gmode === 'foot')) { o.c.card = true; obCardShow(); writeSave(); }      // first entry of a new profile
-        if (onb.card) { onb.cardT += dt; if (onb.cardT > 1.5 && (keys.KeyW || keys.Enter || keys.Space || speed > 1.2 * CRUISE)) { onb.card = false; elStart.classList.remove('is-on'); onb.lineT = 8; onb.line = c ? OB.current(c).text : ''; } }
+        if (onb.card) { onb.cardT += dt; if (onb.cardT > 1.5 && (keys.KeyW || keys.Enter || keys.Space || speed > 1.2 * CRUISE)) { onb.card = false; elStart.classList.remove('is-on'); onb.lineT = 8; onb.line = c ? OB.textOf(OB.current(c), obSn.far) : ''; } }
         onb.snapT -= dt; if (c && onb.snapT <= 0) { onb.snapT = 0.4; obSync(false); c = obChain(); }
         if (c && !onb.card && !storeOpen && !invOpen && !cmdOpen && !menuOpen && !PT.pm && onb.lineT > 0) { onb.lineT -= dt; txt = onb.line; }
         if (!txt && !storeOpen && !invOpen) {      // first-time hints (one line, 6 s)
@@ -8196,12 +8075,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         tcRes.id = best.id; tcRes.d = Math.sqrt(bd); tcRes.kind = crKind(best); tcRes.v = tcRes.kind === 1 ? 1 : 0; tcRes.pos.copy(best.lp);
         return tcRes;
     }
-    function wildFind() {      // Q48: nearest wild creature inside 3 H (pure predicate: PKC.wildEncounterIndex)
-        if (gmode !== 'foot' || !hum.obj || !ps || !ps.active || land.node !== ps.active) return null;
-        var list = creatList(), H = hOf(L), i = PKC.wildEncounterIndex(list, hum.pos, 3 * H);
-        return i < 0 || !PKC.encounterOk(list[i].lp.distanceTo(hum.pos) / H, gbKindOf(list[i]), null, 3) ? null : list[i];
-    }
-    function wildFight(cr) { battleBegin(null, cr, null); }      // F within 3 H of a wild creature starts the same pixel battle a thrown ball does
+    // (F-wild removed: wild POKEMANS are fought in real time with the blaster, then caught with a GOR BALL — see WILD ENCOUNTER below)
     function tameStart(c) { if (tame.on || !c) return; tame.on = true; tame.t = 0; tame.id = c.id; aPlay('ui', { vel: 0.6 }); addRow('', '', 'taming... hold still', 'is-sys'); }
     // ── harvesting: F near a resource node = 3 s channel, chunk bursts, then the stack goes to the inventory; spent nodes persist on the profile ──
     var harv = { on: false, t: 0, id: '', pos: new THREE.Vector3(), bt: 0 };
@@ -8257,69 +8131,11 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         R27.tamedKey = key;
         for (var ti = 0; ti < pf.taken.length; ti++) { var t = pf.taken[ti]; if (t.id && t.n === String(ps.active.id)) { try { ps.setCreatureTamed(t.id, true, t.n); } catch (e0) { /* ignore */ } } }
     }
-    // ── crew + missions ──
-    function r25Cand() { var pf = curProfile(); return (R25.cand && pf && pf.crew.length < 4) ? R25.cand : null; }
-    function r25BurgerVisit(bh) {
-        var pf = ensureProfile(userName()); pf.visits = (pf.visits | 0) + 1; R25.cand = null;
-        try { if (bh && typeof bh.recruit === 'function' && pf.crew.length < 4) R25.cand = bh.recruit(pf.visits); } catch (e0) { R25.cand = null; }
-        writeSave();
-    }
-    function r25Hire() {
-        var pf = ensureProfile(userName()), c = r25Cand(); if (!c) return;
-        var m = { id: 'c' + c.seed, seed: c.seed, name: c.name, role: c.role, color: c.color, rank: 1, lines: (c.lines || []).map(String).slice(0, 3), busy: '' };
-        pf.crew.push(m); R25.cand = null;
-        try { if (world && world.burgerHouse) world.burgerHouse.candidate = null; } catch (e0) { /* ignore */ }
-        aPlay('hire'); addRow(String(m.name).toUpperCase(), cssHex(m.color), m.lines[0] || 'Reporting for duty.');
-        addRow('', '', m.name + ' joined your crew (' + m.role + ') · ' + pf.crew.length + '/4', 'is-sys'); writeSave();
-    }
     var PART_MAP = { 'plasma-coil': 'coil', 'flux-capacitor': 'capacitor', 'hull-plate': 'plate', 'logic-chip': 'chip', 'fuel-cell': 'battery' };
-    function genMission(seed) {
-        var m = null, r = mulberry32(seed);
-        try { if (station && station.interior && station.interior.missions) m = station.interior.missions(seed, 1)[0]; } catch (e0) { m = null; }
-        if (!m || !(m.title || m.name)) {
-            var kinds = [['mine', 'Mine ore on '], ['scout', 'Scout the belt of '], ['trade', 'Trade run to '], ['bounty', 'Bounty hunt over ']], k = kinds[(r() * 4) | 0], pl = ['Papers', 'Ember', 'the Rim', 'Vesper', 'Cinder'][(r() * 5) | 0], mins = 3 + ((r() * 18) | 0);
-            m = { kind: k[0], title: k[1] + pl, minutes: mins, reward: { gor: Math.round((40 + mins * (8 + r() * 10)) / 5) * 5, stacks: [{ item: 'hull-plate', n: 1 + ((r() * 3) | 0) }], itemChance: 0.25 } };
-        }
-        var rw = m.reward || {};
-        return { id: 'm' + seed.toString(36), name: String(m.title || m.name), kind: m.kind || 'mine', minutes: clamp(m.minutes | 0 || 5, 1, 30), gor: Math.max(10, rw.gor | 0 || 60), stacks: (rw.stacks || []).map(function (s) { return { k: PART_MAP[s.item] || s.item, n: Math.max(1, s.n | 0) }; }), chance: rw.itemChance || 0.2, crewId: '', start: 0, end: 0 };
-    }
-    function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; var t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-    function r25Board() {
-        var pf = ensureProfile(userName()), b = pf.board;
-        if (!b.seed) b.seed = (hash25(userName()) ^ (pf.created | 0)) >>> 0 || 7;
-        while (b.list.length < 3) { b.seed = (Math.imul(b.seed, 1664525) + 1013904223) >>> 0; b.list.push(genMission(b.seed)); }
-        return b;
-    }
-    function missionDone(pf, m, i) {
-        var c = pf.crew.filter(function (x) { return x.id === m.crewId; })[0], got = [], r = Math.random();
-        pf.gor = (pf.gor | 0) + m.gor;
-        m.stacks.forEach(function (s) {
-            var base = null, pi; for (pi = 0; pi < CRF.PARTS.length; pi++) if (CRF.PARTS[pi].id === s.k) base = CRF.PARTS[pi];
-            if (!base) base = R25_SCRAP[0]; giveItem(base, s.n); got.push(s.n + ' ' + base.name);
-        });
-        if (r < m.chance) { try { var gi = ITM.generateItem((Math.random() * 1e9) >>> 0); giveItem(gi, 1); got.push(gi.name); } catch (e0) { warnOnce('mission.roll', e0); } }
-        if (c) { c.rank = (c.rank | 0) + 1; c.busy = ''; }
-        aPlay('units', { n: 6 }); if (c) aPlay('levelUp');
-        addRow(c ? String(c.name).toUpperCase() : 'CREW', c ? cssHex(c.color) : '#ffd36a', 'back from "' + m.name + '": +' + CRF.fmt(m.gor) + (got.length ? ', ' + got.join(', ') : '') + (c ? ' · rank ' + c.rank : ''));
-        pf.board.seed = (Math.imul(pf.board.seed || 1, 1664525) + 1013904223) >>> 0; pf.board.list[i] = genMission(pf.board.seed);
-    }
-    function missionTick() {
-        var pf = curProfile(); if (!pf || !pf.board) return;
-        var now = Date.now(), i, ch = false;
-        for (i = 0; i < pf.board.list.length; i++) { var m = pf.board.list[i]; if (m && m.end > 0 && m.end <= now) { missionDone(pf, m, i); ch = true; } }
-        if (ch) { writeSave(); r25Refresh(); }
-    }
-    function boardSync() {
-        var int = R25.int, pf = curProfile(); if (!int || !pf || !int.board || !int.board.setMissions) return;
-        var b = r25Board(), now = Date.now();
-        try { int.board.setMissions(b.list.map(function (m) { var c = pf.crew.filter(function (x) { return x.id === m.crewId; })[0]; return { title: m.name, status: m.end > 0 ? (c ? c.name : 'CREW') + ' ' + fmtT((m.end - now) / 1000) : 'OPEN ' + m.minutes + ' MIN · ' + CRF.fmt(m.gor) }; })); } catch (e0) { /* ignore */ }
-    }
     function r25Tick(dt) {
         questTick(dt); hullTick(dt); r27Tick(dt);
         if (tame.on) tameTick(dt);
         if (harv.on) harvTick(dt);
-        R25.t += dt; if (R25.t < 1) return; R25.t = 0;
-        missionTick(); if (ix.on) boardSync();
     }
     // ── interior ──
     function ensureInt() {
@@ -8335,11 +8151,11 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             int.cargo.setStacks(pf.items.slice(0, 24).map(function (r) { var it = itemOf(r); return { id: r.id, name: it ? it.name : r.id, count: r.n, color: it ? it.color : 0x888888 }; }));
             for (i = 0; i < 4; i++) {
                 int.pens[i].clear(); var p = pf.petPens[i]; if (p) int.pens[i].setPet({ seed: p.seed, name: p.name, tier: 1 });
-                int.pods[i].clear(); var c = pf.crew[i]; if (c) int.pods[i].setCrew({ seed: c.seed, name: c.name, color: c.color });
             }
+            var am = ptMon();      // the active POKEDEX POKEMANS walks the ship with you (same pet rig as the pens; pens stay for stored pets)
+            if (am) int.companion.setPet({ seed: (am.sp.bodyRecipe.seed | 0) || 1, name: am.sp.name, plan: ptBodyRec(am).plan }); else int.companion.clear();
         } catch (e0) { console.info('[ship] interior sync', e0); }
         r27Interior(int, pf);
-        boardSync();
     }
     function enterInterior() {
         if (ix.on) return true;
@@ -8360,6 +8176,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function leaveInterior(fadeSound) {
         if (!ix.on) return;
+        if (IXF.on) { leaveInteriorFlight(); return; }
         ix.on = false; gmode = ix.from; closeMenu(); closeInv();
         if (R25.int) R25.int.setVisible(false);
         shipRoot.visible = true;
@@ -8379,35 +8196,95 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             var d = hum.w.distanceTo(o.pos), lim = Math.max(o.radius || 0, 0.18 * L) + 0.1 * L;
             if (d < lim && d / lim < bd) { bd = d / lim; best = { kind: kind, obj: o, label: label, i: idx || 0 }; }
         }
-        test(int.hatch, 'hatch', 'Z · STEP OUT');
+        if (!IXF.on) test(int.hatch, 'hatch', 'Z · STEP OUT'); else test(int.cockpit, 'cockpit', 'F · BACK TO FLYING');
         test(int.table, 'table', 'F · CRAFTING TABLE');
         test(int.kitchen, 'kitchen', 'F · KITCHEN');
-        test(int.board, 'board', 'F · MISSIONS');
-        for (i = 0; i < 4; i++) { test(int.pens[i], 'pen', 'F · PEN ' + (i + 1) + (pf && pf.petPens[i] ? ' · ' + pf.petPens[i].name : ''), i); test(int.pods[i], 'pod', 'F · POD ' + (i + 1) + (pf && pf.crew[i] ? ' · ' + pf.crew[i].name : ''), i); }
+        for (i = 0; i < 4; i++) { test(int.pens[i], 'pen', 'F · PEN ' + (i + 1) + (pf && pf.petPens[i] ? ' · ' + pf.petPens[i].name : ''), i); }
         if (best) { ixI.kind = best.kind; ixI.obj = best.obj; ixI.label = best.label; ixI.i = best.i; }
         return ixI;
+    }
+    // ── 2026-11-27: instant interior toggle in flight. F in flight steps inside (no docking sequence): the ship coasts on autopilot (velocity vector and heading
+    //    held, no input, no damage), the interior hull rides the ship so the cockpit window shows the live sky, and F at the cockpit hands the ship back exactly
+    //    where the autopilot took it. If the coast would reach a planet, the autopilot brakes to a stop IXF_STOP_L ship lengths short. One 0.25 s fade each way. ──
+    var IXF = { on: false, vel: new THREE.Vector3(), fade: null, held: false }, IXF_STOP_L = 3, IXF_DECEL = 30;
+    var ixfQ = new THREE.Quaternion(), ixfQY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI), ixfV = new THREE.Vector3(), ixfN = new THREE.Vector3();
+    function ixFade() {      // switch happens at once under a black flash that fades out over 0.25 s
+        var el = IXF.fade;
+        if (!el) { el = IXF.fade = document.createElement('div'); el.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:#000;opacity:0;pointer-events:none;z-index:60'; document.body.appendChild(el); }
+        el.style.transition = 'none'; el.style.opacity = '1'; void el.offsetWidth; el.style.transition = 'opacity 0.25s linear'; el.style.opacity = '0';
+    }
+    function ixFlightPose(int) {      // interior +Z = ship nose (-Z in ship space): half-turn about Y; the cockpit window centre sits half a ship length ahead of the hull centre
+        ixfQ.copy(shipRoot.quaternion).multiply(ixfQY);
+        int.group.quaternion.copy(ixfQ);
+        ixfV.set(0, 4.45, 29.7).multiplyScalar(int.unit).applyQuaternion(ixfQ);
+        ixfN.set(0, 0, -1).applyQuaternion(shipRoot.quaternion).multiplyScalar(0.5 * L);
+        int.group.position.copy(shipRoot.position).add(ixfN).sub(ixfV);
+        int.group.updateMatrixWorld(true);
+    }
+    function enterInteriorFlight() {
+        if (gmode !== 'fly' || ix.on || dead || state !== 'piloting' || boarding || exiting || cmdOpen || storeOpen || menuOpen || invOpen || R25.noInt || photo.on || resumePend || sk.mode) return false;
+        var int = ensureInt(); if (!int) return false;
+        IXF.vel.copy(vel); IXF.on = true; IXF.climb = null; IXF.held = false; landReq = false; dockAssist = false; firing = false; mdx = mdy = 0;
+        jetKill(); eh.on = false; eh.t = 0; ehShow(0, '');
+        if (!hum.obj) { hum.obj = makeHuman(effColor()); scene.add(hum.obj.group); }
+        ix.from = 'fly'; ix.w.copy(hum.w); ix.q.copy(hum.obj.group.quaternion); ix.sc = hum.obj.group.scale.x;
+        ix.on = true; gmode = 'ifoot'; shipRoot.visible = false; combatRoot.visible = false; hum.obj.group.visible = true;
+        ixFlightPose(int); int.setVisible(true);
+        var lp = int.spawn.localPos; ik.hp.copy(lp); ik.hp.y = 0; ik.yaw = Math.PI; ik.pitch = 0.3; ik.vv = 0; ik.air = false; ik.jumpHeld = true;
+        camera.near = 0.01 * L; camera.updateProjectionMatrix();
+        camRelInit = true; ix.snap = 3; setGround(true, true); setPrompt('', false);
+        r25Refresh(); ixFade(); aPlay('land', { vel: 0.3 });
+        addRow('', '', 'INSIDE · autopilot holds course · F at the cockpit to fly', 'is-sys');
+        return true;
+    }
+    function leaveInteriorFlight() {
+        if (!IXF.on || !ix.on) return false;
+        ix.on = false; IXF.on = false; IXF.held = false; gmode = 'fly'; closeMenu(); closeInv();
+        if (R25.int) R25.int.setVisible(false);
+        shipRoot.visible = true; combatRoot.visible = true; if (hum.obj) hum.obj.group.visible = false;
+        vel.copy(IXF.vel); var fw = ixfN.set(0, 0, -1).applyQuaternion(shipRoot.quaternion).dot(vel);
+        speed = fw; throttle = clamp(fw / CRUISE, THROTTLE_MIN, 1); pulse = 0; pulseT = 0;      // the flight model keeps chasing the speed the autopilot held
+        keys = Object.create(null); mdx = mdy = 0; camRelInit = false;
+        camera.near = baseNear; camera.updateProjectionMatrix();
+        fov = camera.fov; chaseTargets(0); camera.position.copy(camPos); camera.quaternion.copy(camQuat);
+        setGround(false, false); setPrompt('', false); ixFade(); aPlay('ui', { vel: 0.5 });
+        return true;
+    }
+    function ixFlightTick(dt) {      // the ship keeps moving while you are inside: constant velocity + heading, stopped IXF_STOP_L lengths short of any planet
+        var P = shipRoot.position, bodies = gatherBodies(), i, rb, c, dist, base, d, vr, vmax, fo, held = false;
+        psCalls = 0; stepN++;
+        for (i = 0; i < bodies.length; i++) {
+            rb = bodies[i]; syncPlanet(rb.node); c = rb.node.anchor.position;
+            if (rb.pN === stepN - 1 && dt > 1e-5) { rb.vx = (c.x - rb.px) / dt; rb.vy = (c.y - rb.py) / dt; rb.vz = (c.z - rb.pz) / dt; } else { rb.vx = rb.vy = rb.vz = 0; }
+            rb.px = c.x; rb.py = c.y; rb.pz = c.z; rb.pN = stepN;      // bodies orbit: brake on the velocity RELATIVE to the body, else a planet can drift into a stopped ship
+            ixfN.subVectors(P, c); dist = ixfN.length(); if (dist < 1e-6) continue; ixfN.divideScalar(dist);
+            base = HARD_F * rb.R;      // the hard sphere, not the local floor: planets spin, so terrain up to ~1.07 R rotates under a parked ship (measured: floor r at one point swung 1.013-1.071 R)
+            d = dist - base - IXF_STOP_L * L; vr = IXF.vel.dot(ixfN) - (rb.vx * ixfN.x + rb.vy * ixfN.y + rb.vz * ixfN.z);
+            if (d < 0) {      // entered while already inside the hold radius (low atmosphere): climb out gently, then hold
+                vmax = Math.min(-d * 0.5, 60 * L);      // 60 L/s: planets are ~13k L in radius, so the climb from low atmosphere takes tens of seconds, not minutes
+                if (vr < vmax) { IXF.vel.addScaledVector(ixfN, vmax - vr); held = true; IXF.climb = rb.node; }
+                continue;
+            }
+            if (IXF.climb === rb.node && vr > 0) { IXF.vel.addScaledVector(ixfN, -vr); IXF.climb = null; held = true; continue; }      // the climb we added stops at THIS body's hold radius; a player's own outward coast (and other bodies) never touched
+            if (vr >= 0) continue;
+            vmax = Math.min(Math.sqrt(2 * IXF_DECEL * L * Math.max(0, d)), Math.max(0, d) / dt);
+            if (-vr > vmax) { IXF.vel.addScaledVector(ixfN, -vmax - vr); held = true; }
+        }
+        if (held && !IXF.held) addRow('', '', 'AUTOPILOT · holding ' + IXF_STOP_L + ' ship lengths off the planet', 'is-sys');
+        IXF.held = held;
+        P.addScaledVector(IXF.vel, dt); vel.copy(IXF.vel); speed = vel.length();
+        if (ps) { try { ps.moonMin = MOON_L * L; ps.footMode = false; ps.update(dt, P); } catch (e) { planetFail(e); } }
+        if (R25.int) ixFlightPose(R25.int);
     }
     function interiorF() {
         var t = ixTarget(), pf = ensureProfile(userName());
         if (t.kind === 'hatch') leaveInterior(true);
+        else if (t.kind === 'cockpit') leaveInteriorFlight();
         else if (t.kind === 'table') { R25.force = true; openInv(); R25.force = false; }
         else if (t.kind === 'kitchen') openMenu({ build: function () {
             var rows = [], p2 = ensureProfile(userName());
             p2.items.forEach(function (r, idx) { var it = itemOf(r); if (it && (it.kind === 'food' || it.kind === 'drink' || it.kind === 'snack' || it.kind === 'fries' || it.category === 'food')) rows.push({ name: it.name, sub: 'x' + r.n, fn: function () { eatSlot(idx); return true; } }); });
             return { title: 'KITCHEN · EAT', rows: rows };
-        } });
-        else if (t.kind === 'board') openMenu({ build: function () {
-            var p2 = ensureProfile(userName()), b = r25Board(), now = Date.now();
-            return { title: 'MISSION BOARD', rows: b.list.map(function (m, mi) {
-                var c = p2.crew.filter(function (x) { return x.id === m.crewId; })[0];
-                return { name: m.name, sub: m.end > 0 ? (c ? c.name : 'CREW') + ' · ' + fmtT((m.end - now) / 1000) : m.minutes + ' MIN · ' + CRF.fmt(m.gor), fn: function () {
-                    if (m.end > 0) return true;
-                    var free = p2.crew.filter(function (x) { return !x.busy; });
-                    if (!free.length) { addRow('', '', p2.crew.length ? 'all crew are out on missions' : 'no crew · recruit at the Burger House', 'is-sys'); return false; }
-                    closeMenu(); setTimeout(function () { openMenu({ build: function () { return { title: 'ASSIGN CREW · ' + m.name, rows: free.map(function (cw) { return { name: cw.name.toUpperCase(), sub: cw.role + ' · rank ' + cw.rank, fn: function () { m.crewId = cw.id; m.start = Date.now(); m.end = m.start + m.minutes * 60000; cw.busy = m.id; addRow(String(cw.name).toUpperCase(), cssHex(cw.color), 'on it. ' + m.minutes + ' min.'); writeSave(); boardSync(); return false; } }; }) }; } }); }, 0);
-                    return true;
-                } };
-            }) };
         } });
         else if (t.kind === 'pen') {
             var pi = t.i;
@@ -8420,11 +8297,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
                 } else p2.items.forEach(function (r) { var it = itemOf(r); if (it && it.pet) rows.push({ name: it.name, sub: 'x' + r.n + ' · put in pen', fn: function () { takeKey(r.id, 1); p2.petPens[pi] = JSON.parse(JSON.stringify(it.pet)); addRow('', '', it.name + ' settles in', 'is-sys'); writeSave(); r25Refresh(); return false; } }); });
                 return { title: 'PEN ' + (pi + 1), rows: rows };
             } });
-        } else if (t.kind === 'pod') {
-            var c = pf.crew[t.i];
-            if (!c) { addRow('', '', 'empty bunk · recruit crew at a Burger House', 'is-sys'); return; }
-            c.li = ((c.li | 0) + 1) % Math.max(1, c.lines.length);
-            addRow(String(c.name).toUpperCase(), cssHex(c.color), (c.lines[c.li] || '...') + '  [' + c.role + ' · rank ' + c.rank + (c.busy ? ' · on a mission' : '') + ']'); aPlay('npc', { seed: c.name });
         }
     }
     var ikA = new THREE.Vector3(), ikB = new THREE.Vector3(), ikC = new THREE.Vector3(), ikQ = new THREE.Quaternion();
@@ -8542,7 +8414,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (ctx.mode === 'trade') { tradeFill(ctx, pf); tab = -1; }
         if (tab === 0) {
             var menu = ctx.items || [];
-            if (ctx.mode === 'burger' && r25Cand()) { var cd0 = r25Cand(); shopRows.push({ k: 'r', tag: 'CR', name: 'HIRE ' + String(cd0.name).toUpperCase(), sub: String(cd0.role).toUpperCase() + ' · JOINS YOUR CREW', price: 0 }); }
             if (ctx.mode === 'store' && st && ITM.dailyDeal) {
                 try { var dl = ITM.dailyDeal(st.id); shopRows.push({ k: 'deal', deal: dl, tag: 'DL', name: dl.name, sub: 'TODAY ONLY · COMBO OF 3', price: dl.price, was: dl.originalPrice, special: true, info: dl.name + '\n' + dl.items.map(function (x) { return '- ' + x.name; }).join('\n') + '\n' + dl.blurb }); } catch (e0) { /* ignore */ }
             }
@@ -8568,7 +8439,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             for (i = 0; i < pm.length; i++) { var pi = pm[i]; shopRows.push({ k: 'i', item: pi, name: pi.name, sub: String(pi.blurb || '').slice(0, 44), price: pi.price }); }
         } else if (tab === 2) {
             for (i = 0; i < pf.weapons.length; i++) { var o = pf.weapons[i]; shopRows.push({ k: 'x', i: i, tag: String(o.cls || 'C'), name: o.name, sub: (pf.weapon && pf.weapon.id === o.id) ? 'EQUIPPED' : 'OWNED', price: Math.round(shopPrice(o) * (CRF.SELL_K || 0.4)) }); }
-            for (i = 0; i < pf.items.length; i++) { var r = pf.items[i], io = itemOf(r); if (io && io.kind !== 'pokemans') shopRows.push({ k: 'xi', i: i, item: io, name: io.name, sub: 'x' + r.n + ' OWNED', price: CRF.sellPrice(io) }); }
+            for (i = 0; i < pf.items.length; i++) { var r = pf.items[i], io = itemOf(r); if (io && io.kind !== 'pokemans' && io.kind !== 'pokedex') shopRows.push({ k: 'xi', i: i, item: io, name: io.name, sub: 'x' + r.n + ' OWNED', price: CRF.sellPrice(io) }); }
             if (!shopRows.length) shopRows.push({ k: '-', tag: '--', name: 'NOTHING TO SELL', sub: '', price: null });
         }
         shopTop = clamp(shopTop, 0, Math.max(0, shopRows.length - SHOP_ROWS)); shopSel = clamp(shopSel, 0, Math.max(0, shopRows.length - 1));
@@ -8641,7 +8512,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var c = bh.clerk, line = '';
         try { line = world.npcSay('burger', 'fries') || ''; } catch (e) { line = ''; }
         if (!line && c && typeof c.say === 'function') line = c.say('fries');
-        r25BurgerVisit(bh);
         shopOpenCommon({ mode: 'burger', items: ITM.FRIES_TIERS || (bh.menu && bh.menu.length ? bh.menu : [ITM.FRIES]) }, 'BURGER HOUSE', String((c && c.name) || 'CLERK').toUpperCase(), line, 'burger');
     }
     function closeStore() {
@@ -8660,7 +8530,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!row || !shopCtx) return;
         if (!curUser) curUser = userName();
         if (row.k === '-') { aPlay('ui', { vel: 0.3 }); return; }
-        if (row.k === 'r') { r25Hire(); shopFill(); return; }
         if (row.k === 'tb' || row.k === 'ts') { tradePick(row, pf); return; }
         if (row.k === 'x') {
             var ow = pf.weapons[row.i]; if (!ow) return;
@@ -8722,9 +8591,12 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     // F on foot: the nearest thing to use. counter -> store, Burger House window -> fries, dealer -> street menu, shopper -> a line, clerk -> a line
     var ftI = { kind: '', obj: null, label: '' }, mutterT = 0;
+    function worldInteract() { return (world && world.interactNear && world.interactNear(hum.pos)) || (VG.v && VG.v.interactNear && VG.v.interactNear(hum.pos)) || null; }
     function footTarget() {
         ftI.kind = ''; ftI.obj = null; ftI.label = '';
         if (gmode !== 'foot' || !hum.obj || !world || !world.node) return ftI;
+        var wi = worldInteract();
+        if (wi && wi.kind === 'stand') { ftI.kind = 'world'; ftI.obj = wi; ftI.label = wi.label; return ftI; }      // seated: F stands up first
         if (HB.hub) { var hk = hubTarget(); if (hk || HB.in) return ftI; }
         if (VG.v && villageTarget()) return ftI;
         var c = counterNear(), n, k;
@@ -8734,6 +8606,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         }
         if (world.nearBurger) { ftI.kind = 'burger'; ftI.obj = world.nearBurger; ftI.label = 'F · FRIES'; return ftI; }
         if (world.nearCvs) { ftI.kind = 'cvs'; ftI.obj = world.nearCvs; ftI.label = world.nearCvs.kind === 'revive' ? cvsLabel() : 'F · HEAL'; return ftI; }
+        if (wi) { ftI.kind = 'world'; ftI.obj = wi; ftI.label = wi.label; return ftI; }      // F · SIT / F · RING BELL / F · DRAW WATER
         var shf = r28ShelfFind(); if (shf) { ftI.kind = 'shelf'; ftI.obj = shf; ftI.label = 'F · GRAB ' + String(shf.item && shf.item.name || 'ITEM').toUpperCase() + ' ' + ((shf.item && shf.item.price) | 0); return ftI; }
         var rn = resFind(); if (rn) { ftI.kind = 'resource'; ftI.obj = rn; ftI.label = 'F · HARVEST ' + String(rn.kind).toUpperCase(); return ftI; }
         var tc = tameFind(); if (tc) { ftI.kind = 'creature'; ftI.obj = tc; ftI.label = 'F · TAME'; return ftI; }
@@ -8741,8 +8614,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (n) { k = n.role === 'dealer' ? 'dealer' : 'shopper'; ftI.kind = k; ftI.obj = n; ftI.label = fightLabel(n.id || n.name || k, k === 'dealer' ? 'T · DEAL' : 'T · TALK'); return ftI; }
         c = npcNear();
         if (c) { ftI.kind = 'clerk'; ftI.obj = c; ftI.label = fightLabel(c.id || 'clerk', 'T · TALK'); return ftI; }
-        c = wildFind();      // Q48: a wild creature within 3 H and nothing else to do: F = ring fight (a treat in the bag makes F tame instead, above)
-        if (c) { ftI.kind = 'wild'; ftI.obj = c; ftI.label = fightLabel('wild:' + c.id, 'WILD'); }
         return ftI;
     }
 
@@ -8751,7 +8622,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     var FG = { ask: null, on: false, sess: null, mod: null, loading: false, cd: {}, npc: null, keys: Object.create(null), mouse: 0, tmpA: new THREE.Vector3(), tmpB: new THREE.Vector3(), tmpM: new THREE.Vector3(), tmpT: new THREE.Vector3(), tmpD: new THREE.Vector3(), t: 0,
         ck: 0, cL: new THREE.Vector3(), uL: new THREE.Vector3(), tL: new THREE.Vector3(), cW: new THREE.Vector3(), uW: new THREE.Vector3(), tW: new THREE.Vector3(), nW: new THREE.Vector3(), eW: new THREE.Vector3(), lW: new THREE.Vector3(), cM: new THREE.Matrix4(), cQ: new THREE.Quaternion(), hid: false };      // ck: 0..1 side-on camera blend (0.4 s tween); the rest are pooled temps for it
     var FG_STYLE = { farmer: 'builder', trader: 'hauler', elder: 'seer', kid: 'sparklet', guard: 'bounty', golum: 'bounty', clerk: 'twin', cashier: 'twin', dealer: 'racer' };
-    var FG_TIER = { villager: 1, shopper: 1, clerk: 1, cashier: 1, farmer: 1, kid: 1, trader: 2, dealer: 2, guard: 2, elder: 3, golum: 3 };      // bot difficulty: 1 easy, 2 medium, 3 hard (smash-engine BOT_TIERS)
+    var FG_TIER = { villager: 3, shopper: 3, clerk: 4, cashier: 4, farmer: 3, kid: 3, trader: 5, dealer: 5, guard: 6, elder: 8, golum: 9 };      // CPU level 1-9 (smash-bot.js BOT_TIERS); villager L3-4, trader/guard L5-6, elder L8, golum L9
     var FG_ASK_T = 4;
     var FG_COIN = { farmer: 25, kid: 25, villager: 25, shopper: 25, clerk: 25, cashier: 25, trader: 50, dealer: 50, elder: 100, golum: 100, guard: 100 };
     function fgPreload() {      // load the ring modules as soon as a fightable human is in reach, so the first F shows the ask at once and a fast F,F starts the fight
@@ -8804,10 +8675,11 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         try {
             FG.sess = M.createFightSession({
                 mode: 'local', seed: seed || 1, stageSamples: samples, stocks: 2, skyAlpha: 0,
+                onSfx: function (n, p) { var FSX = { hit_light: 'hit', hit_heavy: 'hit', hit_crit: 'explosion', shot: 'laser', boost: 'boost', ko: 'explosion', jump: 'jump', tech: 'boost' }; aPlay(FSX[n] || n, p ? { pitch: p } : undefined); },      // same cue map as smash.html
                 skyPalette: night > 0.5 ? { top: '#07051a', horizon: '#2a1a5a' } : { top: '#2a4a9a', horizon: '#9ac0ff' },
                 fighters: [
-                    Object.assign({ slot: 0, styleId: curStyleId || 'PILOT', name: userName(), color: effColor(), isLocal: true, isBot: false, id: 'me' }, meF || {}),
-                    Object.assign({ slot: 1, styleId: styleNpc, name: info.name, color: 0xffd36a, isLocal: false, isBot: true, id: info.id, level: role === 'elder' || role === 'golum' ? 3 : 2, tier: FG_TIER[role] || 1 }, npcF || {})
+                    Object.assign({ slot: 0, styleId: 'PILOT', name: userName(), color: suitMid(), isLocal: true, isBot: false, id: 'me' }, meF || {}),
+                    Object.assign({ slot: 1, styleId: styleNpc, name: info.name, color: 0xffd36a, isLocal: false, isBot: true, id: info.id, cpuLevel: FG_TIER[role] || 4 }, npcF || {})
                 ]
             });
         } catch (e) { console.info('[ship] fight session failed', e); FG.sess = null; return; }
@@ -8867,12 +8739,12 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var w = res.winner, info = FG.npc; FG.won = w === 0;
         setTimeout(function () { fightEnd(w); }, 2600);      // let the GAME! card show (a wild KO closes early: the 3 s GOR BALL window runs from the KO)
         if (info && w === 0 && !(res.dealt && res.dealt[0] >= 1)) {
-            addRow('', '', 'YOU WON · no hit landed · no payout', 'is-sys'); FG.cd[info.id] = Date.now() + 60000;
+            addRow('', '', 'YOU WON · no hit landed · no payout', 'is-sys'); FG.cd[info.id] = Date.now() + 60000; obWon();      // E3: the FIRST STEPS win counts even without a payout
         } else if (info && w === 0) {
             var coin = FG_COIN[info.role] || 25; if (FG.tr) coin *= FG.tr.team.length; addUnits(coin, hum.w, true); obWon();
             var rwPart = '', rwXp = 0, rwBond = 0;
             if (FG.tr) { try { var tt = 1; FG.tr.team.forEach(function (q) { tt = Math.max(tt, q.sp.tier); }); var pd = PKF.partDrop(tt, 'catch', 0, Math.random()), pit = PKF.partItem(pd.part, pd.tier); if (giveItem(pit, 1)) { addRow('', '', '+ ' + pit.name, 'is-sys'); rwPart = pit.name; } } catch (eP) { warnOnce('trainer.part', eP); } }
-            try { var am = ptMon(); if (am) { rwXp = 8 + 4 * (FG.tr ? FG.tr.team.length : 1) + (FG_TIER[info.role] || 1) * 4; rwBond = PKF.BOND_PER_WIN; var lv0 = PKP.awardXp(am, rwXp); ptBond(am, rwBond); if (lv0 > 0) { addRow('', '', am.sp.name.toUpperCase() + ' → L' + am.level, 'is-sys'); aPlay('levelUp'); } ptHud(true); writeSave(); } } catch (eX) { warnOnce('fight.xp', eX); }
+            try { var am = ptMon(); if (am) { rwXp = 8 + 4 * (FG.tr ? FG.tr.team.length : 1) + Math.ceil((FG_TIER[info.role] || 3) / 2) * 4; rwBond = PKF.BOND_PER_WIN; var lv0 = PKP.awardXp(am, rwXp); ptBond(am, rwBond); if (lv0 > 0) { addRow('', '', am.sp.name.toUpperCase() + ' → L' + am.level, 'is-sys'); aPlay('levelUp'); } ptHud(true); writeSave(); } } catch (eX) { warnOnce('fight.xp', eX); }
             var line = ''; try { line = LNG.line({ seed: info.seed, role: info.role, name: info.name, known: knownFor() }, 'goodgame'); } catch (e0) { line = 'Good game.'; }
             try { if (FG.sess && FG.sess.setReward) FG.sess.setReward({ coin: coin, xp: rwXp, part: rwPart, bond: rwBond, line: line, who: String(info.name) }); } catch (eR) { warnOnce('fight.reward', eR); }
             addRow(String(info.name).toUpperCase(), '#8fe0a8', line); addRow('', '', 'YOU WON · +' + coin + ' gorCoin', 'is-sys'); FG.cd[info.id] = Date.now() + 60000;
@@ -8964,7 +8836,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     })();
     function freighterHud() {
         var fr = space && space.freighters, i, W = window.innerWidth, H = window.innerHeight;
-        cvTick();
         for (i = 0; i < frtEls.length; i++) {
             var m = frtEls[i], f = fr && fr[i], show = false;
             if (f && f.pos) {
@@ -9006,7 +8877,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         sk.len = sk.cum[sk.cum.length - 1];
     }
     function beginDock(dd, auto) {
-        R27.dsite = dd ? dkSite(dd) : null;
         if (!STN() || sk.mode || gmode !== 'fly' || dead || state !== 'piloting' || boarding || exiting) return false;
         var pad = 0, i;
         for (i = 0; i < STN().pads.length; i++) if (STN().pads[i].free) { pad = i; break; }
@@ -9019,7 +8889,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         lfOff(); killBolts(); combatRoot.visible = false; firing = false; mdx = mdy = 0; keys = Object.create(null);
         vel.set(0, 0, 0); speed = 0; throttle = 0; pulse = 0; pulseT = 0; eh.on = false; eh.t = 0; ehShow(0, '');
         setGround(true, false); setPrompt('DOCKING', true);
-        addRow('', '', (sk.auto ? 'AUTOPILOT · ' : '') + 'DOCKING · ' + (R27.dsite ? 'DERELICT' : (STN().interior.stores[0] ? String(STN().interior.stores[0].name).toUpperCase() : '7/11 ORBITAL')), 'is-sys');
+        addRow('', '', (sk.auto ? 'AUTOPILOT · ' : '') + 'DOCKING · ' + (STN().interior.stores[0] ? String(STN().interior.stores[0].name).toUpperCase() : '7/11 ORBITAL'), 'is-sys');
         aPlay('liftoff', { vel: 0.6 }); aPlay('warp');
         return true;
     }
@@ -9046,7 +8916,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (camera.near !== baseNear) { camera.near = baseNear; camera.updateProjectionMatrix(); }
         combatRoot.visible = true; gmode = 'fly'; setGround(false, false); setPrompt('', false);
         net && net.setMode && net.setMode('fly');
-        dkLeave();
     }
     function dockCancel() {      // Q30: W during the autopilot dock: control returns where the ship is, drifting with the station
         sk.mode = ''; sk.auto = false; sk.cd = 4; gmode = 'fly';
@@ -9066,15 +8935,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!hum.obj) { hum.obj = makeHuman(effColor()); scene.add(hum.obj.group); } else hum.obj.setColor(effColor());
         hum.obj.group.visible = true;
         var px = sk.shipL.x;
-        if (R27.dsite && R27.dsite.spawn) sk.hp.copy(R27.dsite.spawn); else sk.hp.set(px + (px > 0 ? -1.7 : 1.7), 0, sk.shipL.z + 0.4);
+        sk.hp.set(px + (px > 0 ? -1.7 : 1.7), 0, sk.shipL.z + 0.4);
         sk.yaw = Math.atan2(-(sk.shipL.x - sk.hp.x), -(sk.shipL.z - sk.hp.z)); sk.pitch = 0.3; sk.vv = 0; sk.air = false; sk.jumpHeld = true;
         sk.moving = sk.running = false; camRelInit = false; mdx = mdy = 0;
         setGround(true, true); setPrompt('', false);
         net && net.setMode && net.setMode('landed'); sk.nl = 0.4;
         shake = Math.max(shake, 0.06 * L); aPlay('land', { vel: 1 });
         STN().toWorld(sk.shipL, skB); for (var i = 0; i < 3; i++) fx.impact(skB, 0x9ab0ff, 2);
-        if (R27.dsite) { addRow('', '', 'DERELICT · loot crates glow in the far room (F) · something is awake in here', 'is-sys'); dkOnDock(R27.dsite.d); }
-        else addRow('', '', sk.auto ? 'DOCKED · Z to step out · F at the counter, NPCs, shipyard, map pedestal' : 'DOCKED · F near the counter, NPCs, shipyard, map pedestal or your ship', 'is-sys');
+        addRow('', '', sk.auto ? 'DOCKED · Z to step out · F at the counter, NPCs, shipyard, map pedestal' : 'DOCKED · F near the counter, NPCs, shipyard, map pedestal or your ship', 'is-sys');
         sk.auto = false; sk.lt = DOCK_LT; sk.ls = 0;      // Q45: landing-light sequence; F (shop) waits for it
         r28Dock();
     }
@@ -9089,7 +8957,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (camera.near !== baseNear) { camera.near = baseNear; camera.updateProjectionMatrix(); }
         net && net.setMode && net.setMode('fly');
         shake = Math.max(shake, 0.05 * L);
-        dkLeave();
     }
     function skCollide(p, yFoot) {
         var b = STN().deck.bounds, w = STN().deck.walls, i, r = SK_R, q;
@@ -9116,15 +8983,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!STN() || !hum.obj || sk.mode !== 'deck' || storeOpen) return skI;
         var hw = hum.w, st0 = STN().interior.stores[0], npcs = STN().interior.npcs, ped = STN().interior.mapPedestal, i;
         if (st0 && hw.distanceTo(st0.counter.pos) < Math.max(st0.counter.radius * 1.8, 2 * SK_H * L)) { skI.kind = 'store'; skI.obj = st0; skI.label = 'F · SHOP'; return skI; }
-        var cv = !R27.dsite && STN().interior.cvs;      // Q14b station POKEMANS CVS: same {kind, cvs} shape as world.nearCvs
+        var cv = STN().interior.cvs;      // Q14b station POKEMANS CVS: same {kind, cvs} shape as world.nearCvs
         if (cv && cv.radius) {
             var dR = hw.distanceTo(cv.reviveWin), dH = hw.distanceTo(cv.healWin);
             if (Math.min(dR, dH) < cv.radius) { skI.kind = 'cvs'; skI.obj = { kind: dR <= dH ? 'revive' : 'heal', cvs: cv }; skI.label = dR <= dH ? cvsLabel() : 'F · HEAL'; return skI; }
         }
         for (i = 0; i < npcs.length; i++) if (hw.distanceTo(npcs[i].pos) < 1.4 * L) { skI.kind = 'npc'; skI.obj = npcs[i]; skI.label = 'T · TALK'; return skI; }
         var tr = STN().interior.trade; if (tr && tr.pos && hw.distanceTo(tr.pos) < Math.max(tr.radius || 0, 1.8 * L)) { skI.kind = 'trade'; skI.obj = tr; skI.label = 'F · TRADE'; return skI; }
-        var yd = !R27.dsite && STN().interior.shipyard; if (yd && yd.pos && yd.ships && hw.distanceTo(yd.pos) < Math.max(yd.radius || 0, 1.5 * L)) { skI.kind = 'shipyard'; skI.obj = yd; skI.label = 'F · SHIPYARD'; return skI; }
-        if (R27.dsite) { var dc = dkCrateNear(); if (dc) { skI.kind = 'loot'; skI.obj = dc; skI.label = 'F · LOOT'; return skI; } }
+        var yd = STN().interior.shipyard; if (yd && yd.pos && yd.ships && hw.distanceTo(yd.pos) < Math.max(yd.radius || 0, 1.5 * L)) { skI.kind = 'shipyard'; skI.obj = yd; skI.label = 'F · SHIPYARD'; return skI; }
         if (hw.distanceTo(ped.pos) < ped.radius + 0.3 * L) { skI.kind = 'map'; skI.label = 'F · GALAXY MAP'; return skI; }
         if (hw.distanceTo(shipRoot.position) < BOARD_L * L) { skI.kind = 'ship'; skI.label = R25.mod ? 'Z · ENTER SHIP · HOLD LAUNCH' : 'Z · LAUNCH'; return skI; }
         return skI;
@@ -9133,9 +8999,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var si = stationInteract();
         if (si.kind === 'store') openStore(si.obj);
         else if (si.kind === 'cvs') cvsUse(si.obj);
-        else if (si.kind === 'trade') { if (si.obj.refresh && Math.floor(Date.now() / 864e5) !== si.obj.day) si.obj.refresh(); openTrade(si.obj, 'STATION TRADE', 'TRADER', null, 'st'); }      // roll the stock over at UTC midnight
+        else if (si.kind === 'trade') { if (si.obj.refresh && Math.floor(Date.now() / 864e5) !== si.obj.day) si.obj.refresh(); openTrade(si.obj, 'STATION TRADE', 'TRADER', 'st'); }      // roll the stock over at UTC midnight
         else if (si.kind === 'shipyard') openShipyard();
-        else if (si.kind === 'loot') dkLoot(si.obj);
         else if (si.kind === 'npc') {
             var n = si.obj; n.li = ((n.li | 0) + 1) % Math.max(1, n.lines.length);
             if (r28Talk({ id: 'station-' + n.name, name: n.name, role: 'shopper', kind: 'station', obj: n, seed: n.name })) return;
@@ -9152,8 +9017,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function skCommon(dt) {      // shake / fov / camera plane / fx / hud / net: shared by every station sub-state
         shake *= Math.exp(-6 * dt);
         if (shake > 1e-4 * L) { vA.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(2 * shake); camera.position.add(vA); }
-        fov += (targetFov({ mode: gmode, base: baseFov }) - fov) * damp(4, dt);
-        var near = gmode === 'ifoot' ? Math.min(0.002, 0.02 * L) : (gmode === 'sfoot' ? (R27.dsite ? Math.min(0.003, 0.01 * L) : 0.01 * L) : 0.02 * L);      // rev 27: 0.003 inside a derelict
+        fov += (targetFov({ mode: gmode, base: baseFov }) + (gmode === 'foot' ? footFovAdd : 0) - fov) * damp(4, dt);
+        var near = gmode === 'ifoot' ? Math.min(0.002, 0.02 * L) : (gmode === 'sfoot' ? 0.01 * L : 0.02 * L);
         if (Math.abs(camera.fov - fov) > 0.01 || camera.near !== near) { camera.fov = fov; camera.near = near; camera.updateProjectionMatrix(); }
         camera.updateMatrixWorld(true);
         fx.setMotion(vel, 0, false); fx.update(dt, camera);
@@ -9188,8 +9053,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         } else if (m === 'deck') {
             sfootStep(dt);
         }
-        if (R27.dsite) dkTick(dt);
-        else if (m === 'deck' && sk.lt > 0) dkLights(dt);      // Q45: the station deck ticks the landing lights too (dkTick is derelict-only; sk.lt never reached 0 so F at the counter stayed gated)
+        if (m === 'deck' && sk.lt > 0) dkLights(dt);      // Q45: the station deck ticks the landing lights too (sk.lt never reached 0 so F at the counter stayed gated)
         skCommon(dt);
         if (m === 'deck' || sk.mode === 'deck') {
             if (sk.nl > 0) { sk.nl -= dt; if (sk.nl <= 0 && net && net.setMode) net.setMode('foot'); }
@@ -9236,15 +9100,15 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         groundCam(dt, skC, vTmp, gQ, 16);
     }
 
-    // ═══ rev 27: wiring (audio ambience, weather, creatures + followers, suit, convoys, derelicts, ground predators, relay profile / discoveries / events) ═══
+    // ═══ rev 27: wiring (audio ambience, weather, creatures + followers, suit, ground predators, relay profile / discoveries / events) ═══
     // Every module hook is guarded: an older ship-audio / ship-planet / ship-enemies / ship-interior simply leaves its feature off.
     var R27 = {
-        su: { jetpack: 0, scanner: 0, sprint: 0, storage: 0 }, suitSig: '', suitT: 0, windOn: true, tamedKey: '', dsite: null, cvOn: false, titan: null,
+        su: { jetpack: 0, scanner: 0, sprint: 0, storage: 0 }, suitSig: '', suitT: 0, windOn: true, tamedKey: '', titan: null,
         fire: false, ffCd: 0, gnd: [], gT: 0, nestT: {}, nestSpec: null, nestFor: '', ambT: 0, wxTxt: '', evT: 0, evt: null, evKey: '', sale: 0, sg: 0, ndT: 0,
         meteor: { node: null, until: 0, t: 0, list: [] }, claimed: {}, touchSig: '', intSig: '', follow: { key: '', pet: null, holder: null, pp: new THREE.Vector3(), lpp: new THREE.Vector3(), init: false, name: '', chk: 0 },
         rl: { name: '', key: '', loaded: false, pend: false, retry: 0, sig: '', lastSend: 0, bigWarned: false }, wxOn: false
     };
-    function STN() { return R27.dsite || station; }
+    function STN() { return station; }
     var fsC2 = new THREE.Vector3(), fsW = new THREE.Vector3(), qW = new THREE.Quaternion();
     var r27R = new THREE.Vector3(), r27U = new THREE.Vector3(), r27F = new THREE.Vector3(), r27G = new THREE.Vector3(), r27T = new THREE.Vector3(), r27D = new THREE.Vector3(), r27Qi = new THREE.Quaternion(), r27Fo = { r: 0, n: new THREE.Vector3() };
     var r27A = new THREE.Vector3(), r27B = new THREE.Vector3(), r27C = new THREE.Vector3();
@@ -9276,15 +9140,15 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function salePrice(p) { return R27.sale > Date.now() ? 0 : p; }
 
-    // ── 5. trade overlay (convoys via space.hail, station via interior.trade) ──
-    function openTrade(trade, title, who, convoyId, stockKey) {
+    // ── 5. trade overlay (station via interior.trade) ──
+    function openTrade(trade, title, who, stockKey) {
         if (storeOpen || cmdOpen || state !== 'piloting' || !trade) return false;
         knownFor(); shopSt = null; shopTab = 0;
         if (stockKey) {      // restore what is left of today's stock (a reload no longer refills a bought-out shelf)
             var pf0 = curProfile(), sv = pf0 && pf0.tstock && pf0.tstock.day === dayKey() ? pf0.tstock.m[stockKey] : null;
             if (sv && trade.sells) trade.sells = trade.sells.filter(function (r) { if (!(r.id in sv)) return false; r.n = Math.min(r.n, sv[r.id] | 0); return r.n > 0; });
         }
-        shopOpenCommon({ mode: 'trade', trade: trade, cid: convoyId || '' }, title, who, convoyId ? 'Cargo is cargo. Make it quick.' : 'Prices move with the day.', null);
+        shopOpenCommon({ mode: 'trade', trade: trade }, title, who, 'Prices move with the day.', null);
         if (shopCtx) shopCtx.stockKey = stockKey || '';
         return true;
     }
@@ -9323,150 +9187,12 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         rec.n--; if (rec.n <= 0) pf.items.splice(row.i, 1);
         pf.gor = (pf.gor | 0) + row.price; aPlay('buy', { pitch: 0.8 }); shopMsg('SOLD ' + row.name + ' · +' + row.price); tradeSaveStock(); writeSave(); shopFill();
     }
-    // convoys: HUD markers (<= 300 L), hail at <= 20 L, piracy, hostile escorts, crates
-    var cvEls = [], cvNear = null, cvNearD = 1e30;
-    function cvEnsure() {
-        while (cvEls.length < 3) { var el = document.createElement('div'); el.className = 'sh-cvm'; el.style.display = 'none'; el.innerHTML = '<i></i><b></b>'; hud.appendChild(el); cvEls.push({ el: el, b: el.lastChild, on: false, txt: '', x: -1e9, y: -1e9, hot: false }); }
-    }
-    function cvTick() {
-        if (!space || !space.convoys || !space.convoys.length) { R27.cvOn = false; return; }
-        cvEnsure();
-        var P = shipRoot.position, i, j, c, W = window.innerWidth, H = window.innerHeight, any = false;
-        cvNear = null; cvNearD = 1e30;
-        for (i = 0; i < cvEls.length; i++) {
-            var m = cvEls[i], show = false; c = space.convoys[i];
-            if (c && c.ships[0] && c.ships[0].pos.x < 1e11 && !dead) {
-                var f = c.ships[0], d = f.pos.distanceTo(P) / L;
-                if (d < 600) any = true;
-                if (c.state === 'attacked') {          // hostile escorts: they harry the player
-                    for (j = 0; j < c.ships.length; j++) {
-                        var s = c.ships[j];
-                        if (s.kind !== 'fighter' || !s.alive) continue;
-                        var ds = s.pos.distanceTo(P) / L;
-                        if (ds < 160 && gt > (s.fireT || 0)) {
-                            s.fireT = gt + 1.3 + Math.random() * 1.2; r27A.subVectors(P, s.pos).normalize(); r27A.x += (Math.random() - 0.5) * 0.04; r27A.y += (Math.random() - 0.5) * 0.04; r27A.normalize();
-                            fireBolt(s.pos.x, s.pos.y, s.pos.z, r27A.x, r27A.y, r27A.z, 90 * L, 2.4, true, 5, L * 2, L * 0.15);
-                        }
-                    }
-                }
-                if (d <= 20 && c.state !== 'attacked' && c.state !== 'fled' && d < cvNearD) { cvNear = c; cvNearD = d; }
-                if (d < 300) {
-                    vSc.copy(f.pos).project(camera);
-                    if (vSc.z < 1 && vSc.z > -1 && Math.abs(vSc.x) < 1.05 && Math.abs(vSc.y) < 1.05) {
-                        show = true;
-                        var tx = (c.faction === 'dealers' ? 'DEALER' : 'CORP') + ' CONVOY ' + Math.round(d) + ' L' + (c.state === 'attacked' ? ' · HOSTILE' : (c === cvNear ? ' · F HAIL' : ''));
-                        if (tx !== m.txt) { m.txt = tx; m.b.textContent = tx; }
-                        var hot = c.state === 'attacked' || c === cvNear; if (hot !== m.hot) { m.hot = hot; m.el.classList.toggle('is-hot', hot); }
-                        var x = (vSc.x * 0.5 + 0.5) * W, y = (-vSc.y * 0.5 + 0.5) * H;
-                        if (Math.abs(x - m.x) > 0.5 || Math.abs(y - m.y) > 0.5) { m.x = x; m.y = y; m.el.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) translate(-50%,-50%)'; }
-                    }
-                }
-            }
-            if (show !== m.on) { m.on = show; m.el.style.display = show ? '' : 'none'; }
-        }
-        R27.cvOn = any;
-        var cr = space.crates;
-        for (i = 0; i < cr.length; i++) {          // crates: fly through them
-            c = cr[i]; if (c.taken || c.pos.distanceToSquared(P) > (8 * L) * (8 * L)) continue;
-            c.taken = true; var got = [];
-            for (j = 0; j < c.stacks.length; j++) { var st = c.stacks[j]; giveItem(st.item, st.n); got.push(st.n + ' ' + st.item.name); }
-            aPlay('buy', { pitch: 1.2 }); addRow('', '', 'CARGO CRATE · ' + got.join(', '), 'is-sys'); writeSave(); questEvent({ type: 'crate' });
-        }
-    }
-    function cvAttackNow(c) {
-        var d = space.attack(c.id), pf = ensureProfile(userName());
-        pf.rep.corp = clamp(pf.rep.corp + d.corp, -99, 99); pf.rep.dealers = clamp(pf.rep.dealers + d.dealers, -99, 99);
-        addRow('', '', 'PIRACY · ' + (c.faction === 'dealers' ? 'DEALERS' : 'CORP') + ' CONVOY HOSTILE · rep corp ' + pf.rep.corp + ' dealers ' + pf.rep.dealers, 'is-sys'); writeSave();
-    }
-    function cvBoltHit(bo, bp) {
-        var cs = space.convoys, i, j, pv = bo.prev;
-        for (i = 0; i < cs.length; i++) {
-            var c = cs[i];
-            for (j = 0; j < c.ships.length; j++) {
-                var s = c.ships[j]; if (!s.alive || s.pos.x > 1e11) continue;
-                var r = (s.kind === 'hauler' ? 14 : 3.5) * L;
-                if (segDistSq(pv.x, pv.y, pv.z, bp.x, bp.y, bp.z, s.pos.x, s.pos.y, s.pos.z) > r * r) continue;
-                if (c.state === 'cruising' || c.state === 'hailed') cvAttackNow(c);
-                if (s.hit) {
-                    var left = s.hit(bo.dmg); fx.impact(bp, 0xff8a5c, 1.6); aPlay('hit', { dist: aDist(bp), vel: 0.6 });
-                    if (left <= 0) { burst(s.pos, 18, 0, 18, 2); aPlay('explosion', { dist: aDist(s.pos), pitch: 1.1 }); addUnits(UNIT_KILL, s.pos, false); }
-                } else { fx.impact(bp, 0xffb35c, 2); aPlay('shieldHit', { dist: aDist(bp) }); }
-                return true;
-            }
-        }
-        return false;
-    }
-    function cvHail() {
-        if (!cvNear || dead || !space || typeof space.hail !== 'function') return false;
-        var t = null; try { t = space.hail(cvNear.id); } catch (e0) { t = null; }
-        if (!t) return false;
-        return openTrade(t, (cvNear.faction === 'dealers' ? 'DEALER' : 'CORP') + ' CONVOY', 'HAULER', cvNear.id, 'cv:' + cvNear.id);
-    }
-
-    // ── 6. derelicts: the station dock sequence on an adapter that quacks like `station` (deck floor shifted to y = 0) ──
-    function dkSite(d) {
-        if (d._site) return d._site;
-        var FY = d.crates && d.crates[0] ? d.crates[0].localPos.y : -0.5, b = d.deck.bounds, tmp = new THREE.Vector3(), V = THREE.Vector3;
-        var walls = d.deck.walls.map(function (w) { return { name: w.name, field: w.field, min: new V(w.min.x, w.min.y - FY, w.min.z), max: new V(w.max.x, w.max.y - FY, w.max.z) }; });
-        var pts = d.dockPath(), lastW = pts[pts.length - 1], lp = d.toLocal(lastW, new V());
-        var S = {
-            isDerelict: true, d: d, group: d.group, pos: d.pos, quat: d.quat, vel: new V(), mouth: d.mouth,
-            pads: [{ free: true, local: new V(lp.x, lp.y - FY, lp.z) }],
-            spawn: new V(lp.x, 0, lp.z - 1.5),
-            deck: { bounds: { min: new V(b.min.x, b.min.y - FY, b.min.z), max: new V(b.max.x, b.max.y - FY, b.max.z) }, walls: walls },
-            interior: { stores: [], npcs: [], mapPedestal: { pos: new V(1e9, 1e9, 1e9), radius: 0 }, trade: null },
-            toLocal: function (wp, out) { d.toLocal(wp, out); out.y -= FY; return out; },
-            toWorld: function (lv, out) { tmp.set(lv.x, lv.y + FY, lv.z); return d.toWorld(tmp, out); },
-            dockPath: function () { return d.dockPath(); }, launchPath: function () { return d.launchPath(); }, setVisible: function () {}
-        };
-        d._site = S; return S;
-    }
-    function dkTrigger(P) {
-        var ds = space.derelicts, i, k;
-        for (i = 0; i < ds.length; i++) {
-            var d = ds[i]; if (!d.group.visible || !d.mouth || !d.mouth.trigger) continue;
-            for (k = 0; k <= 4; k++) { vTmp.lerpVectors(bhPrev, P, k / 4); if (d.mouth.trigger(vTmp)) { beginDock(d); return; } }
-        }
-    }
-    function dkLeave() { R27.dsite = null; for (var i = 0; i < R27.gnd.length; i++) if (R27.gnd[i].site) R27.gnd[i].g.visible = false; R27.fire = false; }
-    function dkOnDock(d) {
-        if (d._gdDead) return;
-        for (var i = 0; i < R27.gnd.length; i++) if (R27.gnd[i].site && R27.gnd[i].site.d === d && R27.gnd[i].alive) { R27.gnd[i].g.visible = true; return; }
-        var tier = Math.max(1, (d.guardian && d.guardian.tier) | 0), seed = 0xD3AD + (d.index | 0) * 7717;
-        var e = gndMake(seed, tier, null);
-        if (!e) return;
-        e.site = R27.dsite; e.guard = d; e.lp.copy(R27.dsite.toLocal(d.guardian.pos, r27A)); e.lp.y = 0; e.aggro = 60; e.mode = 'derelict';
-        gndPlace(e);
-    }
-    function dkCrateNear() {
-        var d = R27.dsite && R27.dsite.d, i; if (!d) return null;
-        for (i = 0; i < d.crates.length; i++) { var c = d.crates[i]; if (!c.taken && c.pos.distanceToSquared(hum.w) < (0.7 * L) * (0.7 * L)) return c; }
-        return null;
-    }
-    function dkLoot(c) {
-        c.taken = true; var got = [], i;
-        for (i = 0; i < c.stacks.length; i++) { giveItem(c.stacks[i].item, c.stacks[i].n); got.push(c.stacks[i].n + ' ' + c.stacks[i].item.name); }
-        var bpI = r28BpDrop(c.id, c.rare ? 0.6 : 0.12); if (bpI) { giveItem(bpI, 1); got.push(bpI.name); }      // rev 28
-        aPlay(c.rare ? 'levelUp' : 'harvest'); addRow('', '', 'SALVAGE · ' + got.join(', '), 'is-sys'); writeSave();
-        for (i = 0; i < 3; i++) fx.impact(c.pos, c.rare ? 0xff5ce1 : 0xffb030, 2.5);
-    }
+    // ── 6. station dock lights ──
     function ownedN(id) { var pf = curProfile(), n = 0; if (pf) pf.items.forEach(function (r) { if (r.id === id) n += r.n; }); return n; }
     function dkLights(dt) {      // Q45: dock light sequence: a chase of impact flashes from the pad out to the mouth over DOCK_LT s
         sk.lt -= dt; var p = clamp(1 - sk.lt / DOCK_LT, 0, 1), st = Math.floor(p * 6);
         if (st > sk.ls && STN()) { sk.ls = st; STN().toWorld(sk.shipL, skB); vA.lerpVectors(skB, STN().mouth.pos, 1 - st / 6); fx.impact(vA, 0x9ab0ff, 1); }
         if (sk.lt <= 0) { sk.lt = 0; addRow('', '', 'DOCK LIGHTS GREEN', 'is-sys'); }
-    }
-    function dkTick(dt) { try { if (space) space.update(dt, shipRoot.position); } catch (e0) { warnOnce('space.update', e0); } if (sk.mode === 'deck') { if (sk.lt > 0) dkLights(dt); r27Foot(dt); } }
-    function dkCollide(p, r) {
-        var st = R27.dsite, b = st.deck.bounds, w = st.deck.walls, i, q;
-        p.x = clamp(p.x, b.min.x + r, b.max.x - r); p.z = clamp(p.z, b.min.z + r, b.max.z - r);
-        for (i = 0; i < w.length; i++) {
-            q = w[i]; if (q.name === 'mouthField') { if (p.z > q.min.z - r) p.z = q.min.z - r; continue; }
-            var cx = clamp(p.x, q.min.x, q.max.x), cz = clamp(p.z, q.min.z, q.max.z), dx = p.x - cx, dz = p.z - cz, d2 = dx * dx + dz * dz;
-            if (d2 >= r * r) continue;
-            if (d2 > 1e-12) { var dd = Math.sqrt(d2), k = (r - dd) / dd; p.x += dx * k; p.z += dz * k; }
-            else { var l = p.x - q.min.x, rr = q.max.x - p.x, t = p.z - q.min.z, bb = q.max.z - p.z, mn = Math.min(l, rr, t, bb); if (mn === l) p.x = q.min.x - r; else if (mn === rr) p.x = q.max.x + r; else if (mn === t) p.z = q.min.z - r; else p.z = q.max.z + r; }
-        }
     }
 
     // ── 7. ground predators (ship-enemies generateGroundEnemy / nestSpec; guarded) ──
@@ -9486,8 +9212,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function gndFree(e) { e.alive = false; scene.remove(e.g); try { e.cr.dispose(); } catch (e0) { /* ignore */ } var i = R27.gnd.indexOf(e); if (i >= 0) R27.gnd.splice(i, 1); }
     function gndClear(mode) { for (var i = R27.gnd.length - 1; i >= 0; i--) if (!mode || R27.gnd[i].mode === mode) gndFree(R27.gnd[i]); }
     function gndPlace(e) {          // world position / up from the entity's frame, then the holder pose
-        if (e.mode === 'derelict') { if (!e.site) return; e.site.toWorld(e.lp, e.w); e.up.set(0, 1, 0).applyQuaternion(e.site.quat); }
-        else { if (!e.node) return; e.w.copy(e.dir).multiplyScalar(e.hr).applyQuaternion(e.node.mesh.quaternion).add(e.node.anchor.position); e.up.copy(e.hub ? HB.up : e.dir).applyQuaternion(e.node.mesh.quaternion); }
+        { if (!e.node) return; e.w.copy(e.dir).multiplyScalar(e.hr).applyQuaternion(e.node.mesh.quaternion).add(e.node.anchor.position); e.up.copy(e.hub ? HB.up : e.dir).applyQuaternion(e.node.mesh.quaternion); }
         e.face.addScaledVector(e.up, -e.face.dot(e.up)); if (e.face.lengthSq() < 1e-8) e.face.set(1, 0, 0).addScaledVector(e.up, 0); e.face.normalize();
         r27R.crossVectors(e.face, e.up); r27B.copy(e.face).negate();
         mM.makeBasis(r27R, e.up, r27B); e.g.quaternion.setFromRotationMatrix(mM); e.g.position.copy(e.w);
@@ -9506,7 +9231,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
                 if (e.cd <= 0 && dM < cr.moves[0].reachL * 1.1) { e.mv = dM > reach * 1.3 ? cr.moves[0] : cr.moves[1]; e.ph = 'tele'; e.t = 0; cr.att.type = e.mv.type; cr.att.ph = 'tele'; cr.att.u = 0; }
             }
             cr.setSpeed(moving ? st.speed : 0);
-            if (e.mode === 'derelict' && cr.setBurrowed) cr.setBurrowed(false);
         } else if (e.ph === 'tele') {
             e.t += dt; k = clamp(e.t / mv.tele, 0, 1); cr.att.ph = 'tele'; cr.att.u = k; cr.setWindup(k); cr.setSpeed(0);
             if (tl > 1e-9) e.face.lerp(r27C, damp(8, dt)).normalize();
@@ -9527,19 +9251,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function gndMove(e, v, s) {
         if (!(s > 0)) return false;
         if (e.hub) return hubGndMove(e, v, s);
-        if (e.mode === 'derelict') {
-            r27A.copy(e.w).addScaledVector(v, s); e.site.toLocal(r27A, r27B); e.lp.x = r27B.x; e.lp.z = r27B.z; e.lp.y = 0; dkCollide(e.lp, 0.04);
-        } else {
-            r27A.copy(e.w).addScaledVector(v, s).sub(e.node.anchor.position).applyQuaternion(qW.copy(e.node.mesh.quaternion).invert()).normalize();
-            var fr = ps && ps.active === e.node ? mFloor(r27A.x, r27A.y, r27A.z, e.hr) : e.hr;
-            if (fr - e.hr < 0.03 * L + s) { e.dir.copy(r27A); e.hr = fr; return true; }          // never up a cliff taller than ~0.7 m (STEEV blocks are walls)
-            return false;
-        }
-        return true;
+        r27A.copy(e.w).addScaledVector(v, s).sub(e.node.anchor.position).applyQuaternion(qW.copy(e.node.mesh.quaternion).invert()).normalize();
+        var fr = ps && ps.active === e.node ? mFloor(r27A.x, r27A.y, r27A.z, e.hr) : e.hr;
+        if (fr - e.hr < 0.03 * L + s) { e.dir.copy(r27A); e.hr = fr; return true; }          // never up a cliff taller than ~0.7 m
+        return false;
     }
     function gndSphere(e, out) { out.copy(e.w).addScaledVector(e.up, e.cr.stats.height * 0.5 * GM * L); return e.cr.hitR * GM * L; }
     function footHurt(dmg) {          // on-foot damage never kills: you are knocked to a sliver and the shield regrows
-        dmg = +dmg; if (!isFinite(dmg)) return; if (sa.iF > 0 && curStyle) return; dmg = clamp(dmg, 0, 200);      // Q41: SWIFT dash i-frames
+        dmg = +dmg; if (!isFinite(dmg)) return; dmg = clamp(dmg, 0, 200);
               // PF2: peer-sent damage could be NaN (hp became NaN)
         hp = Math.max(6, hp - dmg); sinceHit = 0; aPlay('hit', { pitch: 0.55, vel: Math.min(1, dmg / 30) });
         shake = Math.max(shake, Math.min(0.5 * L, dmg / 20 * 0.2 * L)); fovKick = Math.max(fovKick, 1.5);
@@ -9548,7 +9267,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (e.mob) { mobKill(e, true); return; }
         for (var i = 0; i < 4; i++) fx.impact(e.w, 0xff8a5c, 3, 'explode');
         aPlay('kill', { dist: aDist(e.w) }); rewardKill((e.cr && e.cr.tier) || 1, e.w, 2, true);
-        if (e.guard) { e.guard._gdDead = true; addRow('', '', 'GUARDIAN DOWN', 'is-sys'); }
         if (e.nest) R27.nestT[e.nest] = Date.now() + (e.respawn || 120) * 1000;
         questEvent({ type: 'kill', n: 1 });
         gndFree(e); writeSave();
@@ -9646,7 +9364,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!tier) { addRow('', '', 'NO GOR BALLS · 7/11', 'is-sys'); return; }
         for (var i = 0; i < pf.items.length; i++) if (pf.items[i].id === 'gorball-' + tier) { pf.items[i].n--; if (pf.items[i].n <= 0) pf.items.splice(i, 1); break; }
         gbMesh(); gbAim(); gbPickAim();
-        if (GB.tgtId) { try { ps.calmCreature(GB.tgtId, PKC.CALM_SECS); } catch (e0) { /* ignore */ } }      // an aimed-at creature stops fleeing for 2 s
         gbLocalize(); GB.pp.copy(GB.lo); GB.mats.btn.color.setHex(ITM.GORBALL_TIERS[tier - 1].color);
         GB.id = 1; GB.on = true; GB.t = 0; GB.tier = tier; GB.phase = 'fly'; GB.e = null; GB.gr = null; GB.miss = false; GB.missD = 1e9; GB.spin = 16; GB.pt = 0; GB.hitId = '';
         GB.tEnd = Math.max(PKC.throwTime(), GB.tAim > 0 ? GB.tAim + 0.35 : 0); GB.aimT = 0; gbPips(false, 1);
@@ -9657,7 +9374,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function gbEnd() {
         if (GB.gr && ps && ps.shrinkCreature) { try { ps.shrinkCreature(GB.gr.id, 1); } catch (e0) { /* ignore */ } }
         if (GB.m) { GB.m.visible = false; GB.mFlash.visible = false; }
-        GB.id = -1; GB.on = false; GB.phase = ''; GB.e = null; GB.gr = null; GB.hitId = '';
+        if (GB.cx && GB.cx.e) GB.cx.e.held = false;
+        GB.cx = null; GB.id = -1; GB.on = false; GB.phase = ''; GB.e = null; GB.gr = null; GB.hitId = '';
     }
     function gbHitTest(H) {      // swept ball segment (GB.pp -> GB.lp, planet-local) vs the creature's real body sphere (live, not the 250 ms cache); true on a hit, sets GB.e / GB.gr / GB.cl / GB.hitR
         var i, e, r, cl, rb = PKC.BALL.radius * H;
@@ -9689,6 +9407,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var node = land.node, pid = String(node.id), tier, seed, kind, sp, ind, lvl;
         if (e) { tier = e.cr.tier || 1; seed = e.cr.seed | 0; kind = e.cr.kind || 'creature'; } else { tier = 1 + (hash25(pid + ':' + g.id) % 2); seed = hash25(pid + ':' + g.id); kind = CR_NAMES[crKind(g)]; }
         sp = ptSpeciesOf(node, kind, tier + (e ? 1 : 0)); ind = PKG.individual(sp, seed + ':' + pid); lvl = Math.min(PKG.MAX_LEVEL, 1 + sp.tier * 2);      // early grazers L3-5, guardians up to ~L7
+        if (g && ps.creatSize) {      // the caught mon IS the wild: its world height + body variant become the species shape (no re-roll); palette slots stay the species' (planet ramp)
+            var cz = ps.creatSize(g.id);
+            if (cz) { var pl0 = ['quadruped', 'floater', 'quadruped', 'biped'][cz.v & 3], br = sp.bodyRecipe; Object.assign(br, PKG.bodyShape(pl0, br.seed >>> 0), { plan: pl0, h: Math.round(cz.h * 100) / 100, pal: br.pal || PKG.bodyShape(pl0, br.seed >>> 0).pal }); ind.size = 1; }
+        }
         return PKC.makeMon(sp, ind, lvl, PKG.xpForLevel(lvl), pid);
     }
     function gbCatch(pf, mon, e, g) {      // a battle ended in 'caught': record + party/pen + dex + world removal of the creature (e / g are null for a console test battle)
@@ -9696,72 +9418,130 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         mon.at = Date.now();
         for (nid = 0; pf.pokemans.some(function (m) { return m.id === mon.id + (nid ? '#' + nid : ''); }); nid++) { /* same species+size twice: suffix */ } if (nid) mon.id += '#' + nid;
         PDX.note(pf, sp, planetLabel(node)); pf.pokemans.push(mon);
-        (pf.party.length < PKC.PARTY_MAX ? pf.party : pf.pen).push(mon.id);
-        PKP.trimMons(pf, 200);      // after the new mon is in party/pen, so a full roster can never evict the catch itself
-        giveItem({ id: mon.id, seed: seed >>> 0, name: sp.name, kind: 'pokemans', base: sp.types.join('/'), infusion: null, modifier: null, color: new THREE.Color().setHSL(sp.bodyRecipe.hue / 360, 0.6, 0.55).getHex(), price: 0, tier: sp.tier, category: 'pokemans', tags: ['pokemans'], stackKey: mon.id, iconHint: 'candy', blurb: sp.types.join(' / ') + ' · L' + lvl + ' · ' + sp.moves.map(function (m) { return m.name; }).join(', '), dealer: false }, 1);
-        if (e) { if (e.guard) e.guard._gdDead = true; if (e.nest) R27.nestT[e.nest] = Date.now() + (e.respawn || 120) * 1000; gndFree(e); }      // PF2: a caught guardian is dead for the guard spawner too, as in gndKill
+        pf.party.push(mon.id);      // POKEDEX roster: unlimited; the active one is whoever activeMon names (first living by default)
+        PKP.trimMons(pf, PKC.PARTY_MAX);      // after the new mon is in party/pen, so a full roster can never evict the catch itself
+        if (!pf.items.some(function (r) { return r.id === 'pokedex'; })) giveItem(ITM.POKEDEX, 1);      // the first catch hands over the POKEDEX (the only POKEMANS item in the pack)
+        if (e) { if (e.nest) R27.nestT[e.nest] = Date.now() + (e.respawn || 120) * 1000; gndFree(e); }      // PF2: a caught guardian is dead for the guard spawner too, as in gndKill
         else if (g) { try { ps.setCreatureTamed(g.id, true); } catch (e0) { /* ignore */ } crCache.t = -1e9; pf.taken.push({ n: pid, id: g.id, k: g.kind }); pf.taken = pf.taken.slice(-40); }
         try { ptSpoils(sp.tier, 'catch'); } catch (e2) { warnOnce('graft.drop', e2); }
         discClaim('creature', pid + ':' + sp.name, sp.name);
         ptGainXp(PKP.xpForCatch(sp.tier, lvl));
-        addRow('', '', 'CAUGHT ' + sp.name.toUpperCase() + ' · L' + lvl + (ind.shiny ? ' · SHINY' : '') + (pf.party.indexOf(mon.id) >= 0 ? ' · party ' + pf.party.length + '/' + PKC.PARTY_MAX : ' · sent to the pen'), 'is-sys');
+        addRow('', '', 'CAUGHT ' + sp.name.toUpperCase() + ' · L' + lvl + (ind.shiny ? ' · SHINY' : '') + ' · POKEDEX ' + pf.party.length, 'is-sys');
         writeSave(); invFill();
     }
-    // ═══ BATTLE: the only catch path. A thrown GOR BALL hit, or F within 3 H, opens js/pokemans-battle.js (pixel FIGHT / BALL / RUN). Balls are spent in the battle; 'caught' -> gbCatch.
     window.addEventListener('pagehide', function () { try { if (ps && ps.creatSpriteDispose) ps.creatSpriteDispose(); } catch (e0) { /* ignore */ } });
-    var BT = { on: false, loading: false, mod: null, ctrl: null, css: false };
     function gbBallTier(pf) { var t = 0, i, r, n; for (i = 0; i < pf.items.length; i++) { r = pf.items[i]; n = /^gorball-([123])$/.exec(r.id); if (n && r.n > 0 && (!t || +n[1] < t)) t = +n[1]; } return t; }
     function gbBallCount(pf) { var n = 0, i, r; for (i = 0; i < pf.items.length; i++) { r = pf.items[i]; if (/^gorball-[123]$/.test(r.id) && r.n > 0) n += r.n; } return n; }
-    function battleBegin(e, g, opt) {
-        opt = opt || {};
-        if (BT.on || BT.loading || !ps || !land.node || (!e && !g && !opt.dbg)) return null;
-        var pf = ensureProfile(userName()), wild = opt.mon || gbMon(e, g);
-        if (opt.wildLevel) { wild.level = opt.wildLevel; wild.xp = PKG.xpForLevel(wild.level); wild.hp = PKP.maxHp(wild); }
-        BT.loading = true;
-        return import('./pokemans-battle.js').then(function (B) {
-            BT.loading = false; BT.mod = B;
-            if (!BT.css) { BT.css = true; var lk = document.createElement('link'); lk.rel = 'stylesheet'; lk.href = 'style/pokemans-battle.css'; document.head.appendChild(lk); }
-            var wf = B.fighterOf(wild); if (g && ps.creatLook) { var lk0 = ps.creatLook(g.id); if (lk0) wf.v = lk0.v; }      // the world creature's own rig variant
-            var mineMon = pf.party.length ? PKP.monById(pf, pf.party[0]) : null; if (mineMon && mineMon.dead) mineMon = null;
-            BT.on = true; cmdOpen = true; keys = Object.create(null); mdx = mdy = 0; try { document.exitPointerLock(); } catch (e0) { /* ignore */ }
-            if (g) { try { ps.calmCreature(g.id, 600); } catch (e1) { /* ignore */ } } if (e) e.held = true;
-            aPlay('ui', { vel: 0.6, pitch: 0.7 });
-            var u = opt.catchU;
-            BT.ctrl = B.startBattle({
-                mine: mineMon ? B.fighterOf(mineMon) : B.youFighter(), wild: wf, sprite: function (q) { return ps.creatSprite ? ps.creatSprite(q.v, q.rgb, q.view, q.px) : null; }, chart: ptChart(), instant: !!opt.instant, rng: opt.rng,
-                catchU: u === undefined ? undefined : function () { return u; },
-                bonus: function () { return (pf.lureUntil || 0) > Date.now() ? PKC.LURE_BONUS : 0; },
-                balls: { tier: function () { return gbBallTier(pf); }, n: function () { return gbBallCount(pf); }, use: function (t) { for (var i = 0; i < pf.items.length; i++) if (pf.items[i].id === 'gorball-' + t) { pf.items[i].n--; if (pf.items[i].n <= 0) pf.items.splice(i, 1); break; } invFill(); } },
-                onEnd: function (r, core) {
-                    BT.on = false; BT.ctrl = null; cmdOpen = false; keys = Object.create(null); mdx = mdy = 0;
-                    if (e) e.held = false;
-                    if (r === 'caught') { wild.hp = Math.max(1, core.foe.hp); aPlay('tame'); gbCatch(pf, wild, e, g); }
-                    else {
-                        if (g) { try { ps.calmCreature(g.id, r === 'win' ? 12 : 3); } catch (e2) { /* ignore */ } }
-                        if (e && r === 'win') { e.hp = 0; }
-                        if (r === 'win') { ptGainXp(PKP.xpForKill(wild.level, wild.sp.tier)); addRow('', '', 'WON · ' + wild.sp.name.toUpperCase() + ' fainted', 'is-sys'); }
-                        else addRow('', '', r === 'lose' ? 'you blacked out · nothing lost' : r === 'fled' ? wild.sp.name.toUpperCase() + ' fled' : 'got away', 'is-sys');
-                    }
-                    writeSave(); invFill(); try { var pl = document.body.requestPointerLock(); if (pl && pl.catch) pl.catch(function () { /* keyboard only */ }); } catch (e3) { /* ignore */ }
-                }
-            });
-            return BT.ctrl;
-        }).catch(function (err) { BT.loading = false; BT.on = false; cmdOpen = false; console.info('[ship] battle module unavailable', err); addRow('', '', 'battle failed to load', 'is-err'); return null; });
+
+    // ═══ WILD ENCOUNTER (real time; the pixel battle screen is gone). The blaster (footFireTick -> wildBlast) hurts a wild POKEMANS, it AGGROs (ps.setCreatureMode chase), fights back
+    // (melee lunge / ranged spit by species, damage scaled by level) and flees under 10 % HP. A GOR BALL then catches it: chance = ball floor + (1 - hp%)^1.5 curve (pokemans-wild.js liveCatchChance), resolved per shake.
+    // Rules are pure in js/pokemans-wild.js; this block is the world glue + HUD (chip, lock reticle, MISSED / BREAK OUT / CAUGHT text).
+    var WL = { m: Object.create(null), n: 0, cw: new THREE.Vector3(), pw: new THREE.Vector3(), pend: [], msgT: 0, sig: '', foc: '' };
+    var elWC = document.createElement('div'), elWLk = document.createElement('div'), elWM = document.createElement('div');
+    elWC.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:6;min-width:96px;padding:3px 7px 5px;text-align:center;white-space:nowrap;font:600 10px/1.25 ui-monospace,monospace;letter-spacing:0.05em;color:#e8dcff;background:rgba(13,2,33,0.72);border-bottom:2px solid #a855f7';
+    elWLk.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:6;width:46px;height:46px;margin:-23px 0 0 -23px;border:2px solid #C8A0FF;border-radius:50%;box-shadow:0 0 12px rgba(200,160,255,0.7), inset 0 0 8px rgba(200,160,255,0.4)';
+    elWM.style.cssText = 'position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);opacity:0;pointer-events:none;z-index:7;font:700 24px/1 ui-monospace,monospace;letter-spacing:0.12em;color:#fff;text-shadow:0 0 14px #a855f7,0 2px 0 #1B1033;transition:opacity 0.25s';
+    hud.appendChild(elWC); hud.appendChild(elWLk); hud.appendChild(elWM);
+    function wlMsg(text, col) { elWM.textContent = text; elWM.style.color = col || '#fff'; elWM.style.opacity = '1'; WL.msgT = 1.7; addRow('', '', text, 'is-sys'); }
+    function wlKey(c) { return land.node ? land.node.id + '|' + c.id : ''; }
+    function wlGet(c) {      // the live wild record of a creature (species / level / HP / aggro), made on first contact
+        var k = wlKey(c); if (!k) return null;
+        var e = WL.m[k];
+        if (!e) {
+            var mon = gbMon(null, c), ks = Object.keys(WL.m), i;
+            if (ks.length > 40) for (i = 0; i < 20; i++) delete WL.m[ks[i]];
+            e = WL.m[k] = { id: c.id, node: land.node.id, mon: mon, w: PKW.newWild(mon), style: PKW.wildStyle(c.beh, crKind(c)), mode: -1, modeAt: 0 };
+        }
+        return e;
+    }
+    function wlById(id) { var k = land.node ? land.node.id + '|' + id : ''; return k ? WL.m[k] || null : null; }
+    function wlLure(pf) { return (pf.lureUntil || 0) > Date.now() ? PKC.LURE_BONUS : 0; }
+    function wlChance(e, tier) { var pf = curProfile(); return PKW.liveCatchChance(tier, PKW.hpFrac(e.w), e.mon.sp.tier, pf ? wlLure(pf) : 0); }
+    function wildBlast(c, dmg) {      // the player's blaster hit creature c
+        var e = wlGet(c); if (!e) return;
+        var d = PKW.wildHit(e.w, dmg, false); e.mode = -1;
+        if (d <= 0 && e.w.hp > 1) return;
+        var m = ptMon(); if (m && !R27.follow.pet && PT.poof <= 0 && !m.dead) { try { ptSummon(m); } catch (e0) { warnOnce('wild.summon', e0); } }      // your active POKEMANS hops out to help
+        if (e.w.flee && !e.lowSaid) { e.lowSaid = true; wlMsg('LOW HP · THROW A GOR BALL (B)', '#ffd36a'); }
+    }
+    function wildAttack(e, r, dist) {
+        var dmg = PKW.wildPlayerDamage(e.mon.level, e.mon.sp.tier, e.style), H = hOf(L);
+        if (e.style === 'ranged') {      // spit: a violet bolt, lands ~0.35 s later
+            r27D.copy(hum.w).sub(WL.cw).normalize(); fx.spawnBolt(WL.cw, r27D, 0xC8A0FF, 90 * L, 0.5); aPlay('fire', { vel: 0.35, pitch: 0.7 });
+            WL.pend.push({ t: 0.35, dmg: dmg });
+        } else {
+            fx.impact(hum.w, 0xff8a5c, 1.4, 'hit'); hurtPlayer(dmg, null, 1, false);
+        }
+    }
+    function wildTick(dt) {
+        var H = hOf(L), k, e, st, r, dist, i, foc = null, pf, bd, c;
+        WL.msgT -= dt; if (WL.msgT <= 0 && elWM.style.opacity !== '0') elWM.style.opacity = '0';
+        for (i = WL.pend.length - 1; i >= 0; i--) { WL.pend[i].t -= dt; if (WL.pend[i].t <= 0) { if (!dead) hurtPlayer(WL.pend[i].dmg, null, 1, false); WL.pend.splice(i, 1); } }
+        if (!land.node || gmode !== 'foot' || !hum.obj || !ps || !ps.creatBody || ps.active !== land.node) { elWC.style.display = 'none'; elWLk.style.display = 'none'; WL.pend.length = 0; return; }
+        for (k in WL.m) {
+            e = WL.m[k]; if (e.node !== land.node.id || (!e.w.aggro && !e.w.flee && e.mode <= 0)) continue;
+            r = ps.creatBody(e.id, WL.cw); if (r < 0) { delete WL.m[k]; continue; }
+            dist = WL.cw.distanceTo(hum.w) / H; st = PKW.wildStep(e.w, dt, dist, e.style, r / H);
+            if (st.mode !== e.mode || (st.mode && performance.now() - e.modeAt > 1500)) { e.mode = st.mode; e.modeAt = performance.now(); try { ps.setCreatureMode(e.id, st.mode, st.mode === 2 ? PKW.WILD.fleeSecs : PKW.WILD.chaseSecs, PKW.wildStopH(e.style, r / H)); } catch (e0) { warnOnce('wild.mode', e0); } }
+            if (st.attack && !dead && !BATSKIP()) wildAttack(e, r, dist);
+        }
+        // focus: the aimed lock, else the nearest wild within 25 H
+        if (GB.aim && GB.tgtId) { for (i = 0, c = creatList(); i < c.length; i++) if (c[i].id === GB.tgtId) { foc = c[i]; break; } }
+        if (!foc) { bd = PKW.WILD.nameRangeH * H; for (i = 0, c = creatList(); i < c.length; i++) { dist = c[i].lp.distanceTo(hum.pos); if (dist < bd) { bd = dist; foc = c[i]; } } }
+        if (!foc || dead || cmdOpen) { elWC.style.display = 'none'; elWLk.style.display = 'none'; return; }
+        r = ps.creatBody(foc.id, WL.cw); if (r < 0) { elWC.style.display = 'none'; elWLk.style.display = 'none'; return; }
+        e = wlGet(foc); if (!e) return;
+        WL.pw.copy(WL.cw); r27D.copy(WL.cw).sub(land.node.anchor.position).normalize(); WL.pw.addScaledVector(r27D, r * 1.15 + 0.25 * H);
+        var locked = GB.aim && GB.tgtId === foc.id, tier = 0, line3 = '';
+        if (locked) { pf = curProfile(); tier = pf ? gbOwned(pf, GB.best) : 0; line3 = tier ? 'CATCH ' + Math.round(wlChance(e, tier) * 100) + '%' : 'NO GOR BALLS'; }
+        else if (e.w.aggro) line3 = 'HOSTILE'; else if (e.w.flee) line3 = 'RUNNING';
+        var frac = PKW.hpFrac(e.w), sig = e.mon.sp.name + e.mon.level + Math.round(frac * 50) + line3;
+        if (sig !== WL.sig) { WL.sig = sig; elWC.innerHTML = '<div>' + qEsc(e.mon.sp.name.toUpperCase()) + ' · L' + e.mon.level + '</div><div style="height:4px;margin:3px 0 2px;background:#2a1a4a"><div style="height:4px;width:' + Math.round(frac * 100) + '%;background:' + (frac < 0.2 ? '#ff5c7a' : frac < 0.5 ? '#ffd25c' : '#7CE0A0') + '"></div></div><div style="color:' + (locked ? '#ffd25c' : '#b9a6dd') + '">' + (line3 || '&nbsp;') + '</div>'; }
+        WL.pw.project(camera);
+        if (WL.pw.z > 1 || WL.pw.z < -1) { elWC.style.display = 'none'; } else { elWC.style.display = 'block'; elWC.style.transform = 'translate(' + Math.round((WL.pw.x * 0.5 + 0.5) * window.innerWidth) + 'px,' + Math.round((-WL.pw.y * 0.5 + 0.5) * window.innerHeight) + 'px) translate(-50%,-100%)'; }
+        if (locked) { WL.pw.copy(WL.cw).project(camera); if (WL.pw.z > 1 || WL.pw.z < -1) elWLk.style.display = 'none'; else { elWLk.style.display = 'block'; elWLk.style.transform = 'translate(' + Math.round((WL.pw.x * 0.5 + 0.5) * window.innerWidth) + 'px,' + Math.round((-WL.pw.y * 0.5 + 0.5) * window.innerHeight) + 'px) scale(' + (1 + 0.08 * Math.sin(gt * 9)).toFixed(3) + ')'; } } else elWLk.style.display = 'none';
+    }
+    function BATSKIP() { return FG.on; }      // a trainer brawl owns the screen: wilds hold their fire
+    // ball hit a creature / guardian: roll the per-shake outcome and start the wobble on the ground where it stood
+    function wlCatchBegin(e, g, tier) {
+        var pf = ensureProfile(userName()), mon, frac, we = null, chance, roll, k;
+        if (g) { we = wlGet(g); if (!we) return false; mon = we.mon; frac = PKW.hpFrac(we.w); }
+        else { mon = gbMon(e, null); frac = e.hpMax > 0 ? Math.max(0, e.hp / e.hpMax) : 1; }
+        chance = PKW.liveCatchChance(tier, frac, mon.sp.tier, wlLure(pf)); roll = PKW.shakeRoll(chance, [Math.random(), Math.random(), Math.random()]);
+        GB.cx = { e: e, g: g, we: we, mon: mon, frac: frac, chance: chance, roll: roll, t: 0, n: 0 };
+        if (g) { try { ps.calmCreature(g.id, 12); ps.shrinkCreature(g.id, 0.001); } catch (e0) { /* ignore */ } } if (e) e.held = true;
+        gbToLocal(GB.cw, GB.cl); GB.lo.copy(GB.cl).normalize().multiplyScalar(gbFloor(GB.cl) + PKC.BALL.radius * hOf(L)); GB.phase = 'cshake'; GB.pt = 0; GB.spin = 0;
+        return true;
+    }
+    function wlCatchTick(dt) {      // wobble: 0.5 s settle, then one shake every 0.8 s; the roll decides which shake breaks (1-3) or that all three hold
+        var cx = GB.cx, mon = cx.mon, pf = ensureProfile(userName());
+        cx.t += dt; var ph = cx.t - 0.5;
+        GB.m.rotation.z = ph > 0 ? Math.sin((ph % 0.8) / 0.8 * Math.PI * 2) * 0.7 * Math.max(0, 1 - (ph % 0.8) / 0.8) : 0;
+        if (ph < 0) return;
+        var n = Math.floor(ph / 0.8) + 1; if (n <= cx.n || n > 3) return;
+        cx.n = n; aPlay('hit', { vel: 0.3, pitch: 0.9 + 0.12 * n });
+        if (n < cx.roll.shakes) return;
+        if (cx.roll.caught) {
+            mon.hp = Math.max(1, Math.round(PKP.maxHp(mon) * cx.frac)); aPlay('tame'); gbCatch(pf, mon, cx.e, cx.g); if (cx.g) delete WL.m[wlKey(cx.g)];
+            wlMsg('CAUGHT · ' + mon.sp.name.toUpperCase(), '#7CE0A0'); GB.cx = null; gbEnd(); return;
+        }
+        wlMsg('BREAK OUT', '#ff8a5c'); aPlay('explosion', { vel: 0.3, pitch: 1.4 });
+        if (cx.g) { try { ps.calmCreature(cx.g.id, 0.01); } catch (e1) { /* ignore */ } }
+        if (cx.we) { cx.we.w.aggro = true; cx.we.w.since = 0; cx.we.mode = -1; }      // it is angry now
+        if (cx.e) { cx.e.held = false; }
+        GB.cx = null; gbEnd();
     }
     function gbFloor(v) { return ps.meshFloorLocal ? ps.meshFloorLocal(v.x, v.y, v.z) : ps.floorLocal(v.x, v.y, v.z); }
-    function gbHint(dt) {      // 'B · THROW GOR BALL xn' / 'NO GOR BALLS · 7/11' while a catchable is within 25 H (read by the prompt line in the frame loop)
+    function gbHint(dt) {      // 'B · THROW GOR BALL xn' only while a lock is possible (a catchable in the 12 deg cone within 40 H); 'NO GOR BALLS' when out
         GB.hintT -= dt; if (GB.hintT > 0) return; GB.hintT = 0.2; gbHintText = '';
         if (!gbOk() || GB.on || GB.aim) return;
-        var H = hOf(L), cl = creatList(), i, e, near = false, n = 0, pf, r;
-        for (i = 0; i < cl.length && !near; i++) near = PKC.encounterOk(cl[i].lp.distanceTo(hum.pos) / H, gbKindOf(cl[i]), null, PKC.HINT_RANGE);
-        for (i = 0; i < R27.gnd.length && !near; i++) { e = R27.gnd[i]; if (e.alive && !e.mob && !e.held && e.mode === 'planet' && e.node === land.node) near = PKC.encounterOk(e.w.distanceTo(hum.w) / H, 'predator', null, PKC.HINT_RANGE); }
-        if (!near) return;
-        pf = curProfile(); if (pf) for (i = 0; i < pf.items.length; i++) { r = pf.items[i]; if (/^gorball-[123]$/.test(r.id) && r.n > 0) n += r.n; }
+        gbAim(); gbPickAim(); if (!GB.tgtId && !GB.tgtE) return;
+        var pf = curProfile(), n = pf ? gbBallCount(pf) : 0;
         gbHintText = n > 0 ? 'B · THROW GOR BALL ×' + n : 'NO GOR BALLS · 7/11';
     }
     function gbTick(dt) {
         var H = hOf(L), pf, pop = 1, rb = PKC.BALL.radius * H, u, k, vr;
-        gbHint(dt);
+        gbHint(dt); wildTick(dt);
         if (!GB.on) { gbPreview(dt); return; }
         pf = ensureProfile(userName());
         if (!gbOk()) { if (GB.e) GB.e.held = false; gbEnd(); return; }
@@ -9774,18 +9554,19 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             gbToLocal(GB.p, GB.lp);
             if (GB.tgtId) { k = ps.creatBody(GB.tgtId, GB.cw); if (k >= 0) GB.missD = Math.min(GB.missD, GB.p.distanceTo(GB.cw) / H - k / H); }
             else if (GB.tgtE && GB.tgtE.alive) { k = gndSphere(GB.tgtE, GB.cw); GB.missD = Math.min(GB.missD, GB.p.distanceTo(GB.cw) / H - k / H); }
-            if (gbHitTest(H)) {      // a hit STARTS A BATTLE (no direct catch); the throw is refunded, balls are spent inside the battle
+            if (gbHitTest(H)) {      // a hit starts the shake roll (wlCatchBegin); the ball was spent at the throw
                 var hE = GB.e, hG = GB.gr, hT = GB.tier;
                 fx.impact(GB.p, 0xFFFFFF, 2, 'hit'); aPlay('hit', { dist: aDist(GB.p), vel: 0.5 });
-                try { giveItem(ITM.GORBALL_TIERS[hT - 1], 1); } catch (eR) { warnOnce('battle.refund', eR); }
-                gbEnd(); battleBegin(hE, hG, null); return;
+                if (wlCatchBegin(hE, hG, hT)) { GB.pp.copy(GB.lp); return; }
+                gbEnd(); return;
             } else if (GB.t >= GB.tEnd || GB.lp.length() < gbFloor(GB.lp) + rb) {      // flew out of reach or into the ground: it lands, rolls a moment and is lost
                 GB.miss = true; GB.lv.copy(GB.lp).sub(GB.pp).multiplyScalar(1 / Math.max(dt, 1e-3)); GB.lo.copy(GB.lp); GB.phase = 'drop'; GB.pt = 0; GB.shakeN = 0;
-                addRow('', '', GB.missD < 1e8 ? 'MISSED · ' + Math.max(0, GB.missD).toFixed(1) + ' H' : 'MISSED', 'is-sys');
+                wlMsg('MISSED', '#ffd36a');
             }
             GB.pp.copy(GB.lp);
             return;
         }
+        if (GB.phase === 'cshake') { gbProject(); GB.m.visible = true; GB.m.position.copy(GB.o); GB.m.scale.setScalar(0.25 * H); wlCatchTick(dt); return; }
         GB.pt += dt;
         if (GB.phase === 'drop' || GB.phase === 'roll') {
             GB.nn.copy(GB.lo).normalize();
@@ -9811,12 +9592,13 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (e.code !== 'KeyB' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || state !== 'piloting' || cmdOpen) return;
         if (invOpen || storeOpen) { addRow('', '', 'CLOSE INVENTORY', 'is-sys'); return; }
         if (gmode !== 'foot') { addRow('', '', 'ON FOOT ONLY', 'is-sys'); return; }
+        var pfB = curProfile(); if (!pfB || !gbBallCount(pfB)) { wlMsg('NO GOR BALLS', '#ff8a5c'); return; }      // say it on keydown, not after the throw
         GB.aim = true; GB.best = !!e.shiftKey;
     }, true);
     window.addEventListener('keyup', function (e) { if (e.code !== 'KeyB' || !GB.aim) return; GB.aim = false; if (state === 'piloting') gbThrow(); }, true);
     function footFireTick(dt) {
         if (R27.ffCd > 0) R27.ffCd -= dt;
-        if (!R27.fire || curStyleId === 'STEEV' || R27.ffCd > 0 || cmdOpen || storeOpen || invOpen || !hum.obj || dead) return;
+        if (!R27.fire || R27.ffCd > 0 || cmdOpen || storeOpen || invOpen || !hum.obj || dead) return;
         var wp = curWeapon(), st = wp.stats || STARTER.stats, H = hOf(L);
         R27.ffCd = 1 / clamp((st.rate || 4) * 0.7, 1, 5);
         r27A.set(0, 0, -1).applyQuaternion(camera.quaternion);                           // aim ray: camera centre
@@ -9829,12 +9611,27 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             t = b - Math.sqrt(disc); if (t < 0) t = 0;
             if (t < bt) { bt = t; best = e; }
         }
+        var bc = null, btc = bt;      // wild POKEMANS (planet creatures): the ray vs each body sphere; closer than any guardian = the shot hits it
+        if (ps && ps.creatBody && land.node && ps.active === land.node) {
+            var cl0 = creatList();
+            for (i = 0; i < cl0.length; i++) {
+                r = ps.creatBody(cl0[i].id, r27B); if (r < 0) continue;
+                ocx = r27B.x - camera.position.x; ocy = r27B.y - camera.position.y; ocz = r27B.z - camera.position.z;
+                b = ocx * r27A.x + ocy * r27A.y + ocz * r27A.z; if (b < 0) continue;
+                c = ocx * ocx + ocy * ocy + ocz * ocz - r * r; if (b * b - c < 0) continue;
+                t = b - Math.sqrt(b * b - c); if (t < 0) t = 0;
+                if (t < btc) { btc = t; bc = cl0[i]; }
+            }
+            if (bc) best = null;
+        }
         r27R.set(1, 0, 0).applyQuaternion(hum.obj.group.quaternion); r27F.set(0, 0, -1).applyQuaternion(hum.obj.group.quaternion); r27U.set(0, 1, 0).applyQuaternion(hum.obj.group.quaternion);
         r27G.copy(hum.w).addScaledVector(r27U, 0.52 * H).addScaledVector(r27R, 0.14 * H).addScaledVector(r27F, 0.32 * H);      // the hand
         if (best) { gndSphere(best, r27B); if (!hasLineOfSight(r27G, r27B)) { best = null; bt = 40 * L; } }      // a wall between you and the target: the bolt flies, nothing is hit
-        r27T.copy(camera.position).addScaledVector(r27A, best ? bt : 40 * L);
+        if (bc) { ps.creatBody(bc.id, r27B); if (!hasLineOfSight(r27G, r27B)) { bc = null; btc = 40 * L; } }
+        r27T.copy(camera.position).addScaledVector(r27A, bc ? btc : best ? bt : 40 * L);
         r27D.subVectors(r27T, r27G).normalize();
         fx.spawnBolt(r27G, r27D, effColor(), 170 * L, 0.28); fx.muzzle(r27G, r27D, effColor(), 'bolt'); aPlay('fire', { vel: 0.5, pitch: 1.35 });
+        if (bc) { fx.impact(r27T, 0xC8A0FF, 1.4, 'hit'); aPlay('hit', { dist: aDist(r27T), vel: 0.5, pitch: 1.1 }); wildBlast(bc, (st.dmg || 8) * (st.count || 1) * 0.8); return; }
         if (best) {
             var dmg = (st.dmg || 8) * (st.count || 1) * 0.8;
             if (best.mob || best.hub) { fx.impact(r27T, 0xff8a5c, 1.4, 'hit'); aPlay('hit', { dist: aDist(r27T), vel: 0.5 }); mobHurt(best, dmg, 'me'); return; }
@@ -9877,16 +9674,15 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         for (var i = R27.gnd.length - 1; i >= 0; i--) {
             var e = R27.gnd[i];
             if (e.mode === 'planet' && (gmode !== 'foot' || !land.node || e.node !== land.node)) { gndFree(e); continue; }
-            if (e.mode === 'derelict' && !(R27.dsite && R27.dsite === e.site)) { e.g.visible = false; continue; }
-            if (e.styHeld) { e.g.visible = true; styCarry(e); gndPlace(e); continue; }      // Q41: HAULER carries it
             if (e.held) { e.g.visible = false; continue; }      // Q12: inside a GOR BALL while it shakes
             e.g.visible = true; gndPlace(e); if (e.mob) { if (!(e.sleepT > gt)) mobStep(e, dt, hw); } else gndStep(e, dt, hw); if (!e.alive) continue; gndPlace(e); e.cr.update(gt + R27.t, dt);
         }
     }
-    function r27Foot(dt) {          // on foot on a planet, or on foot inside a derelict
+    function r27Foot(dt) {          // on foot on a planet
         mobTick(dt);
-        var onP = gmode === 'foot' && hum.obj, onD = !!R27.dsite && gmode === 'sfoot' && hum.obj;
-        if (!onP && !onD) { R27.fire = false; return; }
+        var onP = gmode === 'foot' && hum.obj;
+        if (!onP) { elWC.style.display = 'none'; elWLk.style.display = 'none'; }
+        if (!onP) { R27.fire = false; return; }
         sinceHit += dt; if (sinceHit > 5 && hp < HP_MAX) hp = Math.min(HP_MAX, hp + 5 * dt);
         footFireTick(dt);
         if (onP) gbTick(dt); else { gbHintText = ''; if (GB.on) { if (GB.e) GB.e.held = false; gbEnd(); } else if (GB.m) GB.m.visible = false; }
@@ -9895,7 +9691,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     document.addEventListener('mousedown', function (e) {
         if (state !== 'piloting' || e.button !== 0 || cmdOpen || !locked()) return;
-        if (gmode === 'foot' || (gmode === 'sfoot' && R27.dsite && sk.mode === 'deck')) R27.fire = true;
+        if (gmode === 'foot') R27.fire = true;
     }, true);
     document.addEventListener('mouseup', function (e) { if (e.button === 0) R27.fire = false; }, true);
 
@@ -9907,10 +9703,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (gmode !== 'foot' || !hum.obj || !ps || !ps.active) { addRow('', '', 'call ' + p.name + ' out on foot, on a planet', 'is-sys'); return true; }
         if (!humanMod || typeof humanMod.createPet !== 'function') return false;
         petStow();
-        var pet; try { pet = humanMod.createPet(THREE, { seed: p.seed, plan: p.plan }); } catch (e0) { return false; }
+        var pet; try { var pal0 = p.rec ? palOf() : null; pet = humanMod.createPet(THREE, { seed: p.seed, plan: p.plan, rec: p.rec, size: p.hs ? p.hs / 0.4 : 1, ramp: pal0 ? pal0.ramp : null, accent: pal0 ? pal0.accent : null }); } catch (e0) { return false; }
         pet.group.traverse(function (o) { o.frustumCulled = false; });
         var hd = new THREE.Group(); hd.add(pet.group); scene.add(hd);
-        f.key = it.id; f.pet = pet; f.holder = hd; f.init = false; f.name = p.name; f.chk = 0;
+        f.key = it.id; f.pet = pet; f.holder = hd; f.init = false; f.name = p.name; f.chk = 0; f.hs = p.hs || 0.4;
         addRow('', '', p.name + ' follows you · right-click again to stow', 'is-sys'); aPlay('tame', { vel: 0.5 });
         return true;
     }
@@ -9923,11 +9719,12 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         r27R.set(1, 0, 0).applyQuaternion(hq); r27U.set(0, 1, 0).applyQuaternion(hq); r27F.set(0, 0, -1).applyQuaternion(hq);
         if (f.init) f.pp.copy(f.lpp).applyQuaternion(ps.active.mesh.quaternion).add(ps.active.anchor.position);      // the planet moves: the pet lives in its LOCAL frame between frames
         if (!f.init || f.pp.distanceToSquared(hum.w) > (10 * H) * (10 * H)) { f.pp.copy(hum.w).addScaledVector(r27R, 1.1 * H).addScaledVector(r27F, -0.9 * H); f.init = true; }
-        r27G.copy(hum.w).addScaledVector(r27R, -0.9 * H).addScaledVector(r27F, -0.8 * H);
+        var hx = Math.max(0, (f.hs || 0.4) - 0.4);      // a big POKEMANS trails further back
+        r27G.copy(hum.w).addScaledVector(r27R, -(0.9 + 0.8 * hx) * H).addScaledVector(r27F, -(0.8 + 0.8 * hx) * H);
         f.holder.position.copy(f.pp); f.holder.quaternion.copy(hq); f.holder.scale.setScalar(H);
         r27T.subVectors(r27G, f.pp).applyQuaternion(r27Qi.copy(hq).invert()).divideScalar(H); r27T.y = 0;
         f.pet.group.position.set(0, 0, 0);
-        f.pet.follow(r27T, dt, { dist: 0.45, rate: 3 });
+        f.pet.follow(r27T, dt, { dist: 0.45 + 0.5 * Math.max(0, (f.hs || 0.4) - 0.4), rate: 3 });
         r27D.copy(f.pet.group.position).multiplyScalar(H).applyQuaternion(hq); f.pp.add(r27D); f.pet.group.position.set(0, 0, 0);
         try {
             var fo = ps.floorAt(f.pp, r27Fo);
@@ -9943,6 +9740,12 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     var PT = { dirty: false, svAt: 0, cds: [0, 0, 0, 0, 0], learn: null, learnT: 0, bondAcc: 0, poof: 0, bat: 0, calm: 0, hit: 0, tgt: null, chart: null, sig: '', foe: { def: 30, types: [] }, keys: false, forced: -1, fAge: 0, rad: { on: false, t: 0, dx: 0, dy: 0, sel: -1 }, pm: false };
     function ptMon() { var pf = curProfile(); return pf ? PKP.active(pf) : null; }
     function ptChart() { if (!PT.chart) PT.chart = PKG.typeChart(7); return PT.chart; }
+    var PT_LEGACY = { skimmer: 'bird', crawler: 'quadruped', floater: 'floater', strider: 'biped', burrower: 'serpent', swarmer: 'blob' };
+    function ptBodyRec(mon) {      // the species body recipe in the six-plan vocabulary (older saves carry the old plan names / no shape data)
+        var b = PKF.bodyOf(mon), plan = PKG.PLANS.indexOf(b.plan) >= 0 ? b.plan : (PT_LEGACY[b.plan] || 'quadruped');
+        return (b.prop && b.plan === plan) ? b : Object.assign({}, b, PKG.bodyShape(plan, b.seed >>> 0), { plan: plan });
+    }
+    function ptHeightH(mon, rec) { return clamp((rec.h || 1) * ((mon.ind && mon.ind.size) || 1), 0.4, 3.8); }
     function ptSummon(mon) {
         var f = R27.follow, h = PKP.canSummon(mon); if (!h.ok) { addRow('', '', h.why === 'dead' ? 'DEAD · revive it at a POKEMANS' : 'no one there', 'is-sys'); return false; }
         if (gmode !== 'foot' || !hum.obj || !ps || !ps.active) return false;
@@ -9950,31 +9753,16 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (f.key === mon.id) return true;
         if (f.pet && f.holder) fx.impact(f.pp, 0xC8A0FF, 1, 'hit');
         petStow(); PT.poof = PKP.SWAP_POOF; PT.cds[0] = PT.cds[1] = PT.cds[2] = PT.cds[3] = PT.cds[4] = PKP.SWAP_POOF;
-        var ok = petFollowToggle({ id: mon.id, pet: { seed: (mon.sp.bodyRecipe.seed | 0) || 1, plan: Math.abs(hash25(String(mon.sp.bodyRecipe.plan || mon.sp.id))) % 3, name: mon.sp.name } });
+        var rec = ptBodyRec(mon), ok = petFollowToggle({ id: mon.id, pet: { seed: (mon.sp.bodyRecipe.seed | 0) || 1, plan: rec.plan, rec: rec, hs: ptHeightH(mon, rec), name: mon.sp.name } });
         if (ok && f.pp) { fx.impact(f.pp, 0xC8A0FF, 2, 'explode'); aPlay('tame', { vel: 0.5, pitch: 1.3 }); }
         return ok;
     }
-    function ptSwap(i) {
-        var pf = curProfile(); if (!pf || PT.poof > 0) return;
-        var m = pf.party[i] ? PKP.monById(pf, pf.party[i]) : null; if (!m) { addRow('', '', 'party slot ' + (i + 1) + ' is empty', 'is-sys'); return; }
-        if (m.dead) { addRow('', '', m.sp.name.toUpperCase() + ' is DEAD · revive it at a POKEMANS', 'is-sys'); return; }
-        PKP.pickActive(pf, i); ptSummon(m); writeSave(); ptHud(true);
-    }
-    window.addEventListener('keydown', function (e) {      // Alt+1..6 = party slot (plain 1-9 stays the weapon hotbar)
-        if (!e.altKey || e.repeat || e.ctrlKey || e.metaKey || !/^Digit[1-6]$/.test(e.code) || state !== 'piloting' || invOpen || cmdOpen || menuOpen || storeOpen || gmode !== 'foot') return;
-        e.preventDefault(); ptSwap(+e.code.slice(5) - 1);
-    }, true);
     var elParty = document.createElement('div'); elParty.className = 'sh-party'; hud.appendChild(elParty);
-    function ptHud(force) {
-        var pf = curProfile(), sig = '', i, m, h = '';
-        if (pf && pf.party.length) for (i = 0; i < pf.party.length; i++) { m = PKP.monById(pf, pf.party[i]); if (m) sig += m.id + (m.dead ? 'x' : Math.ceil(10 * m.hp / PKP.maxHp(m))) + m.level + (pf.activeMon === m.id ? '*' : ''); }
+    function ptHud(force) {      // ONE chip: the active POKEMANS (name, level, hp) + how many the POKEDEX holds
+        var pf = curProfile(), m = pf ? PKP.active(pf) : null, sig = m ? m.id + (m.dead ? 'x' : Math.ceil(10 * m.hp / PKP.maxHp(m))) + m.level + ':' + pf.party.length : '';
         if (!force && sig === PT.sig) return; PT.sig = sig;
         elParty.style.display = sig ? '' : 'none'; if (!sig) return;
-        for (i = 0; i < pf.party.length; i++) {
-            m = PKP.monById(pf, pf.party[i]); if (!m) continue;
-            h += '<span class="' + (m.dead ? 'is-dead ' : '') + (PKP.active(pf) === m ? 'is-act' : '') + '"><b>' + (i + 1) + '</b>' + m.sp.name.slice(0, 7).toUpperCase() + ' L' + m.level + '<i style="width:' + (m.dead ? 0 : Math.round(100 * m.hp / PKP.maxHp(m))) + '%"></i></span>';
-        }
-        elParty.innerHTML = h;
+        elParty.innerHTML = '<span class="is-act"><b>' + pf.party.length + '</b>' + qEsc(m.sp.name.slice(0, 9).toUpperCase()) + ' L' + m.level + '<i style="width:' + Math.round(100 * m.hp / PKP.maxHp(m)) + '%"></i></span>';
     }
     // Q14 POKEMANS CVS: REVIVE counter = first DEAD mon for 10 + 4·level gorCoin (PKP.reviveAtCvs); HEAL counter is free and only plays the vibe
     var CVS_VIBE = ['all better. you were never hurt. enjoy the lobby music', 'the pharmacist nods slowly. nothing happened. it felt good', 'thank you for visiting. please take a mint', 'you are exactly as healthy as before. the staff are proud of you'];
@@ -10042,6 +9830,23 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (g > 0) { addRow('', '', m.sp.name.toUpperCase() + ' → L' + m.level, 'is-sys'); aPlay('levelUp'); }
         ptHud(true);
     }
+    function ptWildAssist(m, f, H) {      // the active partner attacks the nearest wild the player is fighting, with its own moves; pokemans-wild.js clamps it at 5 % HP so the catch stays yours
+        var k, bd = 1e18, best = null, r, d, we, nm, mv, dmg, i;
+        if (!land.node || !ps || !ps.creatBody) return;
+        for (k in WL.m) {
+            we = WL.m[k]; if (we.node !== land.node.id || !we.w.hits || we.w.since > PKW.WILD.calmAfter + 5 || we.w.hp <= Math.ceil(we.w.max * 0.05)) continue;
+            r = ps.creatBody(we.id, WL.cw); if (r < 0) continue; d = WL.cw.distanceTo(f.pp);
+            if (d < 18 * H + r && d < bd) { bd = d; best = we; WL.pw.copy(WL.cw); }
+        }
+        if (!best) return;
+        PT.bat = 1; PT.calm = 0; PT.foe.def = 25 + 8 * best.mon.sp.tier; PT.foe.types = best.mon.sp.types; if (PT.forced >= 0) PT.fAge += 0.016;
+        nm = PKP.nextMove(m, PT.foe, ptChart(), PT.cds, Math.random(), PT.forced, PT.fAge); k = nm.k; if (!nm.keep && k >= 0) PT.forced = -1;
+        if (k < 0) return;
+        mv = PKP.moveAt(m, k); dmg = PKP.moveDamage(m, mv, PT.foe, ptChart()); if (Math.random() < PKF.critChance(m)) dmg = Math.round(dmg * 1.5);
+        PT.cds[k] = PKP.moveCooldown(m) * 1.6; for (i = 0; i < 5; i++) if (i !== k && PT.cds[i] < 0.25) PT.cds[i] = 0.25;
+        d = PKW.wildHit(best.w, dmg, true); fx.impact(WL.pw, 0xC8A0FF, 1, 'hit'); aPlay('hit', { dist: aDist(WL.pw), vel: 0.4, pitch: 1.2 });
+        if (d > 0) { ptBond(m, PKF.BOND_PER_WIN * 0.15); PT.dirty = true; }
+    }
     function ptTick(dt) {
         var f = R27.follow, pf = curProfile(), m, i, e, bd, d, H = hOf(L), mv, k, dmg, live = 0, nm;
         if (!pf || !pf.party.length) { ptHud(false); return; }
@@ -10069,6 +9874,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
                 PT.hit = 1; PT.dirty = true; if (PKP.damage(m, Math.max(1, Math.round((2 + 3 * (e.cr.tier || 1)) * (1 - Math.min(0.6, m.level / 90))))) ) { ptFaint(m); ptHud(true); return; }
             }
         }
+        if (!e && PT.poof <= 0 && gmode === 'foot') ptWildAssist(m, f, H);      // no mob to fight: help the player against a wild POKEMANS
         if (PT.bat && !live && PT.calm > 3) { PT.bat = 0; if (PKP.healParty(pf) && PKP.active(pf)) { addRow('', '', 'party healed', 'is-sys'); writeSave(); } }      // survive a battle = full heal; no potions anywhere
         if (PT.dirty && Date.now() - PT.svAt > 1000) { PT.dirty = false; PT.svAt = Date.now(); writeSave(); }      // Q26: follower hp persists on every change (bites are 1/s, so 1 write/s)
         ptHud(false);
@@ -10108,8 +9914,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (PT.pm) { e.preventDefault(); e.stopPropagation(); if (e.code === 'Escape') e.__shipHandled = true; if (e.code === 'Escape' || e.code === 'KeyU' || e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Backspace') ptMgr(false); return; }
         if (e.code === 'KeyU') { if (gmode === 'foot') { e.preventDefault(); ptMgr(true); } else addRow('', '', 'U · POKEMANS MANAGER · ON FOOT ONLY', 'is-sys'); return; }      // manager is a foot-mode overlay: in flight it released the pointer and left the ship uncontrolled
         if (gmode !== 'foot') return;
-        if (e.code === 'Digit0') { PT.keys = !PT.keys; elParty.classList.toggle('is-keys', PT.keys); addRow('', '', PT.keys ? 'PARTY KEYS · 1-6 swap · 0 = weapons' : 'WEAPON KEYS · 1-9 hotbar', 'is-sys'); aPlay('ui', { vel: 0.4 }); return; }
-        if (PT.keys && /^Digit[1-6]$/.test(e.code)) { e.preventDefault(); ptSwap(+e.code.slice(5) - 1); }
     }, true);
     var elPM = document.createElement('div'); elPM.className = 'sh-pm'; hud.appendChild(elPM);
     function ptMgr(on) {
@@ -10124,26 +9928,23 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             try { var p = document.body.requestPointerLock(); if (p && p.catch) p.catch(function () { /* keyboard only */ }); } catch (e1) { /* ignore */ }
         }
     }
-    function ptMgrRow(pf, id, inParty) {
+    function ptMgrRow(pf, id) {
         var m = PKP.monById(pf, id); if (!m) return '';
-        var r = PDX.partyRow(pf, m, PKP.maxHp(m)), act = inParty && PKP.active(pf) === m, rec = PKF.bodyOf(m);
+        var r = PDX.partyRow(pf, m, PKP.maxHp(m)), act = PKP.active(pf) === m, rec = PKF.bodyOf(m);
         return '<div class="pm-r' + (r.dead ? ' is-dead' : '') + (act ? ' is-act' : '') + '"><img class="pm-i" src="' + monIconUrl(rec, r.dead) + '"><span class="pm-n">' + qEsc(r.name.toUpperCase()) + ' L' + r.level + '</span>'
-            + '<span class="pm-t">' + r.types.join('/') + ' · ' + (r.dead ? 'FAINTED' : r.hp + '/' + r.max) + ' · BOND ' + r.bond + (r.bondTier ? ' T' + r.bondTier : '') + (r.grafts ? ' · ' + r.grafts + ' GRAFT' + (r.grafts > 1 ? 'S' : '') : '') + '<s class="pm-hp"><b style="width:' + Math.round(r.frac * 100) + '%"></b></s></span>'
-            + (inParty && !m.dead && !act ? '<button data-pm="act" data-id="' + id + '">ACTIVE</button>' : act ? '<em>ACTIVE</em>' : '') + '<button data-pm="mv" data-id="' + id + '">' + (inParty ? 'TO PEN' : 'TO PARTY') + '</button></div>';
+            + '<span class="pm-t">' + r.types.join('/') + ' · ' + (m.sp.bodyRecipe.plan || '') + ' · ' + (m.sp.bodyRecipe.h || 1) + ' H · ' + (r.dead ? 'FAINTED' : r.hp + '/' + r.max) + ' · BOND ' + r.bond + (r.bondTier ? ' T' + r.bondTier : '') + (r.grafts ? ' · ' + r.grafts + ' GRAFT' + (r.grafts > 1 ? 'S' : '') : '') + '<s class="pm-hp"><b style="width:' + Math.round(r.frac * 100) + '%"></b></s></span>'
+            + (!m.dead && !act ? '<button data-pm="act" data-id="' + id + '">ACTIVE</button>' : act ? '<em>ACTIVE</em>' : '') + '</div>';
     }
     function ptMgrFill() {
-        var pf = curProfile(), i, h = '<div class="pm-h">PARTY ' + (pf ? pf.party.length : 0) + '/' + PKC.PARTY_MAX + ' · U / Esc closes</div>';
+        var pf = curProfile(), i, h = '<div class="pm-h">POKEDEX · ' + (pf ? pf.party.length : 0) + ' POKEMANS · pick one to walk with you · U / Esc closes</div>';
         if (!pf) return;
-        for (i = 0; i < pf.party.length; i++) h += ptMgrRow(pf, pf.party[i], true);
-        h += '<div class="pm-h">PEN ' + pf.pen.length + '</div>';
-        for (i = Math.max(0, pf.pen.length - 30); i < pf.pen.length; i++) h += ptMgrRow(pf, pf.pen[i], false);
+        for (i = 0; i < pf.party.length; i++) h += ptMgrRow(pf, pf.party[i]);
         elPM.innerHTML = h;
     }
     elPM.addEventListener('click', function (e) {
         var b = e.target.closest ? e.target.closest('button') : null, pf = curProfile(); if (!b || !pf) return;
         var id = b.getAttribute('data-id'), a = b.getAttribute('data-pm'), r;
-        if (a === 'act') { var m = PKP.setActiveId(pf, id); if (m) { PT.poof = 0; ptSummon(m); addRow('', '', m.sp.name.toUpperCase() + ' is active', 'is-sys'); } }
-        else if (a === 'mv') { r = PKP.moveToggle(pf, id, PKC.PARTY_MAX); if (!r.ok) addRow('', '', r.why === 'full' ? 'party is full' : r.why === 'last' ? 'keep one living POKEMANS in the party' : 'not found', 'is-sys'); else if (r.to === 'pen' && R27.follow.key === id) petStow(); }
+        if (a === 'act') { var m = PKP.setActiveId(pf, id); if (m) { PT.poof = 0; if (gmode === 'foot') ptSummon(m); addRow('', '', m.sp.name.toUpperCase() + ' is active', 'is-sys'); if (ix.on) r25Refresh(); } }
         writeSave(); ptHud(true); ptMgrFill(); aPlay('ui', { vel: 0.4 });
     });
     function petRideTick() {       // follower rides along while you fly (shown on the dash, scaled to the hull); landing re-places it beside you
@@ -10242,7 +10043,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function planetNodes() { var d = engine.drawOrder || [], out = [], i; for (i = 0; i < d.length; i++) { var n = d[i]; if (n && n.anchor && n.mesh && !n.isSun && n.mesh.scale && n.mesh.scale.x > 0) out.push(n); } return out; }
     function planetOfId(pid) { var a = planetNodes(); return a.length ? a[((pid | 0) % a.length + a.length) % a.length] : null; }
-    var EVT_TXT = { titan: 'A TITAN IS HUNTING NEAR ', meteor: 'METEOR SHOWER OVER ', friesSale: 'BURGER HOUSE FRIES ARE FREE', blockade: 'PIRATE BLOCKADE AT THE STATION' };
+    var EVT_TXT = { titan: 'A TITAN IS HUNTING NEAR ', meteor: 'METEOR SHOWER OVER ', friesSale: 'BURGER HOUSE FRIES ARE FREE' };
     function r27Event(ev) {
         if (!EVT_TXT[ev.kind]) return;
         var key = ev.kind + ':' + Math.round((Date.now() + ev.left * 1000) / 20000);
@@ -10264,15 +10065,6 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             R27.titan = { title: title, pos: new THREE.Vector3().copy(pl.anchor.position).addScaledVector(out, pl.mesh.scale.x * 1.5 + 0.7 * len + 300 * L) };
             qPush(gt + 0.5, BOSS_ROLES[(wave >> 2) % 5], BOSS_TIERS.titan, (Math.random() * 1e9) | 0, 3, title, 0, false, false);
             ev.applied = true; addRow('', '', 'TITAN SIGHTED · ' + planetLabel(pl).toUpperCase(), 'is-sys');
-        } else if (ev.kind === 'blockade') {
-            var cs = space.convoys, anchor = station && station.group.visible ? station.pos : shipRoot.position, i, j;
-            for (i = 0; i < cs.length && i < 2; i++) {
-                var c = cs[i];
-                try { if (space.debugNear) space.debugNear('convoy', i, anchor, 90 + i * 25, null); } catch (e0) { /* ignore */ }
-                c.state = 'attacked'; c.faction = i ? 'dealers' : 'corp';
-                for (j = 0; j < c.ships.length; j++) if (c.ships[j].kind === 'fighter') { c.ships[j].alive = true; c.ships[j].hp = 60; }
-            }
-            ev.applied = true; addRow('', '', 'BLOCKADE · 2 convoys are hostile near the station', 'is-sys');
         } else ev.applied = true;
     }
     var meteorFx = [];
@@ -10314,7 +10106,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!am || typeof am.set !== 'function') return;
         R27.ambT -= dt; if (R27.ambT > 0) return; R27.ambT = 0.1;
         var o = ambO, node = ps && ps.active, depth = (node && ps.depth > 0.02) ? ps.depth : 0, place = 'space';
-        if (gmode === 'ifoot' || R27.dsite || HB.in) place = 'interior';      // hub.ambience = 'hub' has no bed of its own yet: the interior bed
+        if (gmode === 'ifoot' || HB.in) place = 'interior';      // hub.ambience = 'hub' has no bed of its own yet: the interior bed
         else if (gmode === 'docking' || gmode === 'launching' || gmode === 'sfoot') place = storeOpen ? 'store' : 'station';
         else if (storeOpen) place = 'store';
         else if (depth > 0) place = (gmode === 'foot' || gmode === 'landed' || gmode === 'landing') ? 'surface' : 'atmo';
@@ -10331,7 +10123,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function wxTick() {
         var node = ps && ps.active, tx = '';
         if (node && ps.depth > 0.02 && ps.weather && WX_G[ps.weather.state]) tx = WX_G[ps.weather.state];
-        if (tx !== R27.wxTxt) { R27.wxTxt = tx; elWx.textContent = tx; elWx.classList.toggle('is-on', !!tx); elWx.setAttribute('data-wx', tx ? ps.weather.state : ''); }
+        if (tx !== R27.wxTxt) { R27.wxTxt = tx; idleWake(); elWx.textContent = tx; elWx.classList.toggle('is-on', !!tx); elWx.setAttribute('data-wx', tx ? ps.weather.state : ''); }
     }
     function r27Tick(dt) {
         R27.t += dt;
@@ -10419,21 +10211,21 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             stationToWorld: function (v, q) { if (!station) return false; station.toWorld(v, v); q.premultiply(station.quat); return true; },
             planetToWorld: planetToWorld, planetKnown: function (pid) { var n = plNodes[pid]; if (!n) { var dl = engine.drawOrder; for (var i = 0; i < dl.length; i++) if (String(dl[i].id) === pid) { n = dl[i]; break; } plNodes[pid] = n || null; } return !!(n && n.mesh && n.anchor); },
             onPl: mobNetMsg, onProf: r27Prof, onDisc: r27Disc, onEvent: r27Event, onOpen: r27NetOpen,
-            hOf: hOf, buildHuman: function (color, sid) { return makeHuman(color, sid || ''); }, skinHuman: function (h, id) { skinRig(h, id); },
+            hOf: hOf, buildHuman: function (color, sid) { return makeHuman(color, sid || ''); },
             getPose: function () {
-                if (gmode === 'sfoot' && !R27.dsite) {        // rev 22: station frame. x/y/z are STATION-LOCAL (L units); v = -1 flags it (the relay passes v through untouched)
+                if (gmode === 'sfoot') {        // rev 22: station frame. x/y/z are STATION-LOCAL (L units); v = -1 flags it (the relay passes v through untouched)
                     var onDeck = sk.nl <= 0, qq = skQ2.setFromAxisAngle(Y, sk.yaw);
                     if (onDeck) return { x: sk.hp.x, y: sk.hp.y, z: sk.hp.z, qx: qq.x, qy: qq.y, qz: qq.z, qw: qq.w, v: -1, st: (sk.moving ? 1 : 0) | (sk.running ? 2 : 0) | (sk.air ? 4 : 0) | (glowOn ? 8 : 0), hp: hp / HP_MAX * 100 };
                     return { x: sk.shipL.x, y: sk.shipL.y, z: sk.shipL.z, qx: 0, qy: 0, qz: 0, qw: 1, v: -1, st: 0, hp: hp / HP_MAX * 100 };
                 }
                 if (gmode === 'foot' && hum.obj) {
                     var hp0 = hum.obj.group.position, hq = hum.obj.group.quaternion;
-                    return poseLocal({ x: hp0.x, y: hp0.y, z: hp0.z, qx: hq.x, qy: hq.y, qz: hq.z, qw: hq.w, v: 0, st: (hum.moving ? 1 : 0) | (hum.running ? 2 : 0) | (hum.air ? 4 : 0) | (glowOn ? 8 : 0) | (curStyleId ? 16 : 0), hp: hp / HP_MAX * 100 });
+                    return poseLocal({ x: hp0.x, y: hp0.y, z: hp0.z, qx: hq.x, qy: hq.y, qz: hq.z, qw: hq.w, v: 0, st: (hum.moving ? 1 : 0) | (hum.running ? 2 : 0) | (hum.air ? 4 : 0) | (glowOn ? 8 : 0), hp: hp / HP_MAX * 100 });
                 }
                 var p = shipRoot.position, q = shipRoot.quaternion, po = { x: p.x, y: p.y, z: p.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, v: speed, st: (boostNow ? 1 : 0) | (pulse > 0.5 ? 2 : 0) | (dead ? 4 : 0) | (glowOn ? 8 : 0), hp: hp / HP_MAX * 100 };
                 return (gmode === 'landed' || gmode === 'landing') ? poseLocal(po) : po;
             },
-            getPrefs: function (id) { return { name: userName(id), color: effColor(), hs: hullSigNow, style: curStyleId }; },
+            getPrefs: function (id) { return { name: userName(id), color: effColor(), hs: hullSigNow }; },
             buildGhost: function (sig) {         // rev 12: docked ghosts show the low-LOD hull; the full hull swaps in while they fly (ghostFx)
                 var g = null;
                 try {
@@ -10786,7 +10578,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     // ── 6. station board + greeting ──
     var R28_QK = { kill: 'bounty', harvest: 'mine', deliver: 'trade', scan: 'scout', retrieve: 'mine', escort: 'trade' };
     function r28Dock() {
-        var site = STN(); if (!site || !site.interior || R27.dsite) return;
+        var site = STN(); if (!site || !site.interior) return;
         try {
             var qb = site.interior.questBoard;
             if (qb && qb.setQuests) { var offers = QST.offerSet('board|' + qDay(), questCtx('board'), 3); qb.setQuests(offers.map(function (q) { return { title: q.title, reward: (q.reward && q.reward.gor) | 0, kind: R28_QK[q.kind] || 'bounty' }; })); }
@@ -10823,20 +10615,19 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     var api = {
         rev27: {          // test hooks
             get R() { return R27; }, get sk() { return sk; }, get space() { return space; }, get hum() { return hum; }, get gnd() { return R27.gnd; }, get L() { return L; }, get gmode() { return gmode; }, get hp() { return hp; },
-            hail: cvHail, get cvNear() { return cvNear; }, openTrade: openTrade, tradeFill: tradeFill, discClaim: discClaim, event: r27Event, suitOf: suitOf, suitSync: suitSync, petToggle: petFollowToggle, creatList: creatList, flushCreat: function () { crCache.t = -1e9; }, tameFind: tameFind,
-            beginDock: beginDock, dkSite: dkSite, gndMove: gndMove, gndPlace: gndPlace, gndStep: gndStep, spawnGround: function (kind, tier) {
+            openTrade: openTrade, tradeFill: tradeFill, discClaim: discClaim, event: r27Event, suitOf: suitOf, suitSync: suitSync, petToggle: petFollowToggle, creatList: creatList, flushCreat: function () { crCache.t = -1e9; }, tameFind: tameFind,
+            beginDock: beginDock, gndMove: gndMove, gndPlace: gndPlace, gndStep: gndStep, spawnGround: function (kind, tier) {
                 var e = gndMake((Math.random() * 1e9) | 0, tier || 1, kind || undefined); if (!e) return null;
-                if (R27.dsite) { e.mode = 'derelict'; e.site = R27.dsite; e.lp.copy(sk.hp); e.lp.z -= 4; e.lp.y = 0; }
-                else { e.mode = 'planet'; e.node = land.node; e.dir.copy(hum.pos).normalize(); r27C.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5); r27C.addScaledVector(e.dir, -r27C.dot(e.dir)).normalize(); e.dir.addScaledVector(r27C, 8 * hOf(L) / (ps.radius || 1)).normalize(); e.hr = mFloor(e.dir.x, e.dir.y, e.dir.z); }
+                { e.mode = 'planet'; e.node = land.node; e.dir.copy(hum.pos).normalize(); r27C.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5); r27C.addScaledVector(e.dir, -r27C.dot(e.dir)).normalize(); e.dir.addScaledVector(r27C, 8 * hOf(L) / (ps.radius || 1)).normalize(); e.hr = mFloor(e.dir.x, e.dir.y, e.dir.z); }
                 e.aggro = 40; gndPlace(e); return e;
             },
             footFire: function (on) { R27.fire = !!on; }, windOff: function (b) { R27.windOn = !b; }, wind: function () { return ps && ps.wind ? ps.wind.clone() : null; }
         },
         mashup: {
-            get MB() { return MB; }, get BK() { return BK; }, get styStats() { return styStats; }, get style() { return curStyle; }, get ctx() { return styCtx; }, get tgt() { return styTgt; }, get fov() { return styFov; },
-            blkFloor: blkFloor, footFloor: function (dir, H, ref) { return footFloor(dir, H, ref); }, saved: function () { var pf = curProfile(), d = pf && pf.blk && pf.blk[BK.nid]; return d ? d.c.length : 0; }, mobs: mobList, spawn: function (kind, distH, ang) { return mobSpawnAt(kind, distH == null ? 12 : distH, ang || 0); }, night: function (v) { MB.nightForce = (v == null || v < 0) ? -1 : +v; }, peaceful: function (b) { MB.peaceful = !!b; },
-            place: function (i, j, k, mat) { return bkPlace(i, j, k, mat || 'stone'); }, cellAhead: function () { var T = bkTarget(); return { px: T.px, py: T.py, pz: T.pz, dist: T.dist, mat: T.mat }; }, brk: bkBreak, explodeBlocks: bkExplode, punch: punch, tongue: tongueGrab,
-            hurt: mobHurt, snapNow: function () { MB.snapT = 0; }, applySnap: mobApplySnap, netMsg: mobNetMsg, setStyle: function (id) { styleSet(id, true); }, hostId: function (h) { MB.hostId = h; }
+            get MB() { return MB; }, get fov() { return styFov; },
+            footFloor: function (dir, H, ref) { return footFloor(dir, H, ref); }, mobs: mobList, spawn: function (kind, distH, ang) { return mobSpawnAt(kind, distH == null ? 12 : distH, ang || 0); }, night: function (v) { MB.nightForce = (v == null || v < 0) ? -1 : +v; }, peaceful: function (b) { MB.peaceful = !!b; },
+            punch: punch,
+            hurt: mobHurt, snapNow: function () { MB.snapT = 0; }, applySnap: mobApplySnap, netMsg: mobNetMsg, hostId: function (h) { MB.hostId = h; }
         },
         village: {
             get raw() { return VG; }, get v() { return VG.v; },
@@ -10864,12 +10655,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         rev25: {
             set noInterior(b) { R25.noInt = !!b; },
             get snap() { return resumeSnap; }, get lfState() { return { on: lf.on, alt: lf.alt, hover: lf.hover }; },
-            get ix() { return ix.on; }, get int() { return R25.int; }, get craftOn() { return R25.craftOn; }, get grid() { return craftGrid; },
-            enterInterior: enterInterior, leaveInterior: leaveInterior, interiorF: interiorF, ixTarget: ixTarget, forceCraft: function (b) { R25.force = !!b; r25CraftAvail(); if (invOpen) invFill(); },
+            get ix() { return ix.on; }, get int() { return R25.int; }, get modReady() { return !!R25.mod; }, get craftOn() { return R25.craftOn; }, get grid() { return craftGrid; },
+            enterInterior: enterInterior, leaveInterior: leaveInterior, enterInteriorFlight: enterInteriorFlight, leaveInteriorFlight: leaveInteriorFlight, get ixf() { return IXF; }, interiorF: interiorF, ixTarget: ixTarget, forceCraft: function (b) { R25.force = !!b; r25CraftAvail(); if (invOpen) invFill(); },
             give: function (it, n) { giveItem(it, n || 1); writeSave(); return ensureProfile(userName()).items.length; }, openInv: openInv,
-            fastForward: function () { var pf = curProfile(); pf.board.list.forEach(function (m) { if (m.end > 0) m.end = Date.now() - 1; }); missionTick(); return pf.gor; },
-            assign: function (i) { var pf = curProfile(), b = r25Board(), m = b.list[i | 0], c = pf.crew.filter(function (x) { return !x.busy; })[0]; if (!m || !c) return false; m.crewId = c.id; m.start = Date.now(); m.end = m.start + m.minutes * 60000; c.busy = m.id; boardSync(); writeSave(); return true; },
-            petItem: petItem, hire: function (c) { R25.cand = c; r25Hire(); }, tameFind: tameFind, tameStart: tameStart, get tame() { return tame; }, scrap: r25Scrap, ik: ik,
+            petItem: petItem, tameFind: tameFind, tameStart: tameStart, get tame() { return tame; }, scrap: r25Scrap, ik: ik,
         },
         rev28: {
             get R() { return R28; }, get dlg() { return { open: DLG.open, id: DLG.id, name: DLG.name, text: DLG.res ? DLG.res.text : '', choices: DLG.ch.map(function (c) { return c.label; }), done: !!(DLG.res && DLG.res.done), mood: DLG.mood }; },
@@ -10934,7 +10723,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         shopBuy: function (id) { for (var i = 0; i < shopRows.length; i++) if (shopRows[i].item && shopRows[i].item.id === id) { var n0 = ownedN(id); shopPick(i); return ownedN(id) > n0; } return false; },
         npcs: function () { return npcAudit().map(function (a) { return { id: a.id, kind: a.kind, pos: a.pos, reachable: a.reachable, floorDy: a.floorDy, distToPad: a.distToPad }; }); }, gotoNpc: npcGoto, talkNearest: function () { onKeyTalk(); return DLG.open; }, resetWorld: function () {       // Q39 harness hook: clear what one g-test leaves for the next (enemies, ground mobs, mob bolts, fight, held fire/freeze); re-seeds nothing
             var i; try { if (FG.on) fightEnd(); } catch (e0) { warnOnce('reset.fight', e0); }
-            clearFight(); styDrop();
+            clearFight();
             for (i = R27.gnd.length - 1; i >= 0; i--) if (R27.gnd[i].mob) gndFree(R27.gnd[i]);
             MB.bolts.length = 0; MB.hitQ.length = 0; MB.evQ.length = 0; MB.freeze = false; MB.nightForce = -1;
             firing = false; mdx = mdy = 0; cmdOpen = false; FG.ask = null; return true;
@@ -10981,12 +10770,14 @@ setLocal: function (lx, ly, lz, qx, qy, qz, qw) {         // rev 18 test hook: p
         get save() { try { return localStorage.getItem(SAVE_KEY); } catch (e) { return null; } },
         get state() { return state; },
         get gmode() { return gmode; },
-        get ground() { return { gmode: gmode, landOk: landOk, entryHeat: entryHeat, legDrop: legDrop, human: hum.obj ? hum.obj.group.position.toArray() : null, hr: hum.hr, gr: hum.gr, air: hum.air, ship: shipRoot.position.toArray(), prompt: cLandTxt }; },
+        get ground() { return { gmode: gmode, landOk: landOk, entryHeat: entryHeat, sheathOn: !!(sheath && sheath.visible), hullMax: hullMaxState(), legDrop: legDrop, human: hum.obj ? hum.obj.group.position.toArray() : null, hr: hum.hr, gr: hum.gr, air: hum.air, ship: shipRoot.position.toArray(), prompt: cLandTxt }; },
         land: function () { return startLanding(); }, onKeyF: onKeyF, onKeyZ: onKeyZ, onKeyE: onKeyF,
         get humanObj() { return hum.obj ? hum.obj.group : null; },
+        _str: STR,
+        _gd: function () { return gdPool.filter(function (m) { return m.on; }).map(function (m) { return m.key + (m.edge ? '*' : '') + ':' + m.dist; }); },      // E2 harness: the live HUD markers (kind[*edge]:distance)
         _gb: { GB: GB, get fightSess() { return FG.sess; }, get party() { return ptMon ? ptMon() : null; }, wildNear: function (k) { var l = creatList(); return l.slice(0, 40).map(function (c) { return { id: c.id, kind: c.kind, d: c.lp.distanceTo(hum.pos) / hOf(L) }; }).sort(function (x, y) { return x.d - y.d; }).slice(0, k || 3); },
-            warpToCreature: function (id, back) { var l = creatList(), c = l.filter(function (q) { return q.id === id; })[0]; if (!c || gmode !== 'foot' || !hum.obj) return false; var H = hOf(L), tmp = c.lp.clone().normalize(); hum.pos.copy(c.lp).multiplyScalar(1 + (back || 2) * H / c.lp.length()); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = true; hum.vv = 0; camRelInit = false; return true; }, throwBall: gbThrow, battle: function (opt) { opt = opt || {}; var nm, pf = ensureProfile(userName()); if (!opt.dbg && !opt.target) { var cl = creatList(); opt.target = cl[0]; } opt.dbg = !opt.target; if (opt.dbg) { var sp = PKG.species('dbg' + (opt.sp || ''), opt.kind || 'grazer', { biome: opt.biome || 'lush', tier: opt.tier || 1 }), ind = PKG.individual(sp, 'dbg' + (opt.seed || 1)); opt.mon = PKC.makeMon(sp, ind, opt.wildLevel || 4, PKG.xpForLevel(opt.wildLevel || 4), String(land.node ? land.node.id : 'dbg')); } return battleBegin(null, opt.target || null, opt); }, get battleCtrl() { return BT.ctrl; }, get battleOn() { return BT.on; }, get hint() { return gbHintText; }, calm: function () { return ps; } },
-        _g: { G_WALK: G_WALK, G_RUN: G_RUN, hOf: hOf, hum: hum, land: land, fl: fl, world: function () { return world; }, objBegin: function () { return objBegin(); }, objPush: function (p, H) { return objPush(p, H); } },
+            warpToCreature: function (id, back) { var l = creatList(), c = l.filter(function (q) { return q.id === id; })[0]; if (!c || gmode !== 'foot' || !hum.obj) return false; var H = hOf(L), tmp = c.lp.clone().normalize(); hum.pos.copy(c.lp).multiplyScalar(1 + (back || 2) * H / c.lp.length()); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = true; hum.vv = 0; camRelInit = false; return true; }, throwBall: gbThrow, battle: function () { return null; }, battleCtrl: null, battleOn: false, wild: WL.m, wildBlast: wildBlast, catchNow: function (id) { var c = creatList().filter(function (q) { return q.id === id; })[0], e = c && wlGet(c); if (!e) return false; e.mon.hp = Math.max(1, Math.round(PKP.maxHp(e.mon) * PKW.hpFrac(e.w))); gbCatch(ensureProfile(userName()), e.mon, null, c); delete WL.m[wlKey(c)]; return true; }, wildHp: function (id) { var e = wlById(id); return e ? PKW.hpFrac(e.w) : -1; }, creatSize: function (id) { return ps.creatSize ? ps.creatSize(id) : null; }, catchChance: function (id, tier) { var e = wlById(id); return e ? wlChance(e, tier || 1) : -1; }, get hint() { return gbHintText; }, calm: function () { return ps; } },
+        _g: { obWon: function () { obWon(); }, G_WALK: G_WALK, G_RUN: G_RUN, hOf: hOf, hum: hum, land: land, fl: fl, world: function () { return world; }, objBegin: function () { return objBegin(); }, objPush: function (p, H) { return objPush(p, H); } },
         get stats() { return { hp: hp, wave: shownWave(), bossPhase: (api.boss || { bphase: 0 }).bphase, boss: (api.boss || { hp: 0 }).hp, bossMax: (api.boss || { maxHp: 0 }).maxHp, allies: allies.filter(function (a) { return a.alive; }).length, kills: kills, enemies: aliveCount(), L: L, dead: dead, gt: gt }; }
     };
     window.EMGOR_SHIP = api;   // debug / test hook

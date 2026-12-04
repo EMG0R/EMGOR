@@ -6,6 +6,9 @@
 //   group.userData.jetNozzles = Vector3[] (human-local nozzle exits, for the flame fx) ; group.userData.jetBone = the bone those are relative to (world = jetBone's parent chain, use group-local)
 //   Q10 rig: setRig(recipe|null) (recipe per ship-styles.js normRig: headShape headScale torso limbLen limbShape feet tail quills cap eyeStyle palette gait) re-bones the human; also via setSuit({rig}). group.userData.rig = normalised rig (gait, hitbox, top).
 //   createPet(THREE, {seed, plan:'walker'|'jelly'|'strider'|0..2}) -> { group, update(dt), follow(target, dt), setMood(0..1), dispose }  (0.4 human height, <=600 tris)
+//   POSE: rig.pose = 'sit' | 'lie' | '' (getter/setter on the returned object; also rig.setPose(p) or st.pose in update()). Blends in/out over 0.3 s (smoothstep) on top of the normal animation, idle breathing kept.
+//     'sit' = hips ~0.4 H down to a seat (group origin = the seat top, feet dangle), thighs horizontal, shins vertical, forearms resting, 8 deg forward lean.
+//     'lie' = supine on the group origin plane (face up, head toward +Z of the rig, feet toward -Z), legs straight, arms at the sides. Set it every frame or once; '' stands.
 // Suit attachments live in their own skinned mesh pair on the same skeleton, so setSuit rebuilds only those.
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PARTS, mulberry as pmul } from './ship-parts.js';
@@ -68,6 +71,22 @@ const JOINTS = {
 };
 const BONES = Object.keys(JOINTS);
 
+// A10: planet palette -> characters. ramp = 5 hex dark->light, accent = planet accent. Villagers read it (and re-tint live on change); the player gets setPal() from ship.js.
+let WORLD = null, WSIG = '';
+const LIVE = new Set();
+const hx = v => typeof v === 'string' ? parseInt(v.replace('#', ''), 16) : (v >>> 0);
+export function setWorldPalette(p) {
+  const ok = p && Array.isArray(p.ramp) && p.ramp.length >= 5;
+  const w = ok ? { ramp: p.ramp.slice(0, 5).map(hx), accent: p.accent != null ? hx(p.accent) : null } : null;
+  const sig = w ? w.ramp.join(',') + '|' + w.accent : '';
+  if (sig === WSIG) return false;
+  WORLD = w; WSIG = sig; LIVE.forEach(f => f()); return true;
+}
+export function charPalette(ramp, accent) {     // the suit set for a ramp: base = mid stop, trim = light stop, deep = dark stop, ONE accent
+  if (!Array.isArray(ramp) || ramp.length < 5) return null;
+  const r = ramp.map(hx); return { suit: r[2], trim: r[3], deep: r[0], accent: hx(accent) };
+}
+
 export function createHuman(THREE, opts = {}) {
   const VIL = opts.lod === 'villager';      // Q52 villager LOD: <= VILLAGER_TRI_BUDGET tris, no pack / belly / ears / blinking face, hats only; geometry shared per colour+role via VILLAGER_GEO
   const theme = new THREE.Color(opts.color != null ? opts.color : 0xB86CFF);
@@ -77,14 +96,15 @@ export function createHuman(THREE, opts = {}) {
   const PAL = { base: 0x3A3446, panel: DARK, accent: MARK, glow: 0xF4F8FF, dark: DARK, metal: GREY };
   // palette channels: 'T' theme (torso, arms), 'B' base (head, mitts), 'A' accent (boots, belly, trim), 'D' deep (legs, pelvis). Parts tagged with a channel repaint on setColor / setRig.
   const CH = { T: 1, B: 2, A: 3, D: 4 }, cols = [null, new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()];
-  let palette = null, rimMat = null, rimHex = null;      // rimHex: planet accent (setAccent) tints the rim light
+  let lastPal = null, live = null, palette = null, rimMat = null, rimHex = null, own = null;      // rimHex: planet accent (setAccent) tints the rim light
   // palette: muted violet-grey suit (theme pulled toward a grey-violet), pale lilac base, deep shade, ONE soft accent
   function derive() {
-    const p = palette || {};
-    cols[1].copy(theme).lerp(_W.set(0x8E87A3), 0.5);
-    if (p.base != null) cols[2].set(p.base); else cols[2].copy(theme).lerp(_W.set(0xE8E2F2), 0.78);
-    if (p.accent != null) cols[3].set(p.accent); else cols[3].set(0xE0A45C);
-    if (p.deep != null) cols[4].set(p.deep); else cols[4].copy(theme).lerp(_W.set(0x2A2438), 0.72);
+    const p = palette || {}, o = !palette ? (own || (VIL && WORLD ? charPalette(WORLD.ramp, WORLD.accent != null ? WORLD.accent : theme.getHex()) : null)) : null;
+    if (o) cols[1].set(o.suit); else cols[1].copy(theme).lerp(_W.set(0x8E87A3), 0.5);
+    if (p.base != null) cols[2].set(p.base); else if (o) cols[2].set(o.trim); else cols[2].copy(theme).lerp(_W.set(0xE8E2F2), 0.78);
+    if (p.accent != null) cols[3].set(p.accent); else if (o) cols[3].set(o.accent); else cols[3].set(theme).lerp(_W.set(0xFFFFFF), 0.25);
+    if (p.deep != null) cols[4].set(p.deep); else if (o) cols[4].set(o.deep); else cols[4].copy(theme).lerp(_W.set(0x2A2438), 0.72);
+    lastPal = { suit: cols[1].getHex(), trim: cols[2].getHex(), accent: cols[3].getHex(), deep: cols[4].getHex() };
     if (rimMat) { if (rimHex != null) rimMat.uniforms.uRim.value.set(rimHex); else rimMat.uniforms.uRim.value.copy(cols[3]).lerp(_W.set(0xFFFFFF), 0.25); }
   }
   const _W = new THREE.Color();
@@ -208,7 +228,7 @@ export function createHuman(THREE, opts = {}) {
     return finish();
   }
   const freeSet = S => { S.geoLit.dispose(); S.geoEmi.dispose(); if (S.geoGlass) S.geoGlass.dispose(); };
-  let hiKey = VIL ? 'b|' + theme.getHex() : null, attKey = null;
+  let hiKey = VIL ? 'b|' + theme.getHex() + '|' + WSIG : null, attKey = null;
   let hi = VIL ? VILLAGER_GEO.acquire(hiKey, () => genGeo('vil')) : genGeo('hi');
   const { geoLit, geoEmi } = hi;
 
@@ -229,6 +249,7 @@ export function createHuman(THREE, opts = {}) {
   const group = new THREE.Group();
   group.add(lit, emi);
   group.userData.eyeHeight = 0.93;
+  Object.defineProperty(group.userData, 'pal', { get: () => lastPal });
   group.userData.headPos = new THREE.Vector3(0, 0.93, 0);
 
   const loSets = [];     // low-LOD geometry sets (built lazily) that setColor must repaint too
@@ -337,8 +358,8 @@ export function createHuman(THREE, opts = {}) {
       else { ell(0.02, 0.02, 0.02, -0.105, hy, hz - 0.01, 0xBFFFE0, 'hips', { emis: true, sm: true }); }
     }
 
-    // ── per-style silhouettes (ship-styles.js rigs): each is its own shape built from capsules / ellipsoids ──
-    if (cubeH) { rbox(0.3, 0.27, 0.29, 0.07, 0, 0.93, 0, 'B', 'head'); rbox(0.31, 0.04, 0.3, 0.015, 0, 1.03, 0, 'A', 'head'); }                      // STEEV / HAULER: chamfered head block (+ hair slab)
+    // ── per-rig silhouettes (ship-styles.js normRig): each is its own shape built from capsules / ellipsoids ──
+    if (cubeH) { rbox(0.3, 0.27, 0.29, 0.07, 0, 0.93, 0, 'B', 'head'); rbox(0.31, 0.04, 0.3, 0.015, 0, 1.03, 0, 'A', 'head'); }                      // HAULER: chamfered head block (+ hair slab)
     if (EX.has('snout')) { ell(0.065, 0.048, 0.075, 0, 0.9, -0.14, 'B', 'head'); ell(0.012, 0.01, 0.01, -0.02, 0.915, -0.208, EYE, 'head', { sm: true }); ell(0.012, 0.01, 0.01, 0.02, 0.915, -0.208, EYE, 'head', { sm: true }); }
     if (EX.has('nose')) ell(0.052, 0.048, 0.05, 0, 0.91, -0.15, 'B', 'head');
     if (EX.has('moustache')) { cap([-0.045, 0.875, -0.14], [0.045, 0.875, -0.14], 0.014, EYE, 'head'); ell(0.02, 0.016, 0.02, -0.052, 0.872, -0.133, EYE, 'head', { sm: true }); ell(0.02, 0.016, 0.02, 0.052, 0.872, -0.133, EYE, 'head', { sm: true }); }
@@ -397,7 +418,7 @@ export function createHuman(THREE, opts = {}) {
   const attGlass = new THREE.SkinnedMesh(new THREE.BufferGeometry(), glassMat);
   attGlass.frustumCulled = false; attGlass.renderOrder = 10; attGlass.visible = false; attGlass.bind(skeleton, lit.bindMatrix);
   group.add(attLit, attEmi, attGlass);
-  // ── jet fx: per nozzle an outer (orange) + inner (pale) cone flame hanging off the pack, plus a pooled ring of puffs. Real meshes (not skinned) so the look is identical in every style.
+  // ── jet fx: per nozzle an outer (orange) + inner (pale) cone flame hanging off the pack, plus a pooled ring of puffs. Real meshes (not skinned) so the look is identical for every rig.
   const JETFX = { flames: [], puffs: [], t: 0, ph: 0 };
   const jetFx = new THREE.Group(); jetFx.name = 'jetFx'; bones.pack.add(jetFx); jetFx.position.set(0, 0.44 - 0.66, 0.205 - 0.125);      // = the 'jet' bone origin; the pack bone vibrates, the flames ride it
   const flameGeo = new THREE.ConeGeometry(1, 1, 7, 1, true); flameGeo.rotateX(Math.PI); flameGeo.translate(0, -0.5, 0);      // apex down, base at y=0, length 1
@@ -449,7 +470,7 @@ export function createHuman(THREE, opts = {}) {
     applySuit(o);
     let S;
     if (VIL) {
-      const k = 'a|' + theme.getHex() + '|' + cur.vill + '|' + JSON.stringify([cur.suit, cur.role, cur.rig]);
+      const k = 'a|' + theme.getHex() + '|' + (VIL ? WSIG : '') + '|' + cur.vill + '|' + JSON.stringify([cur.suit, cur.role, cur.rig]);
       if (attKey && attKey !== k) VILLAGER_GEO.release(attKey, freeSet), attKey = null;
       if (attKey !== k) { S = VILLAGER_GEO.acquire(k, genAtt); if (!S) return; attKey = k; } else S = attSet.cur;
     } else { S = genAtt(); if (!S) return; for (const g of [attLit.geometry, attEmi.geometry, attGlass.geometry]) if (g !== EMPTY_GEO) g.dispose(); }
@@ -509,6 +530,8 @@ export function createHuman(THREE, opts = {}) {
   // st: moving running airborne speed(0..1) facing jet scan | vH (ground speed, human heights / s) dist (heights moved this frame) turn (yaw rate rad/s, + = left)
   //     look {x,z,d} (target in model-local H: x right, z back) | groundAt(lx, lz) -> ground height under a foot relative to the standing plane (H; on group.userData)
   let t = 0, wingPh = 0, psi = 0, vs = 0, vsPrev = 0, accS = 0, run = 0, air = 0, crouch = 0, pit = 0, wasAir = false, sqz = 0, sqzT = 0, takeT = 0, yaw = 0;
+  let poseName = '', sitK = 0, lieK = 0;
+  const lerpA = (a, b, k) => a + (b - a) * k;
   let rollS = 0, lookY = 0, lookG = 0, shiftX = 0, shiftTo = 0, shiftT = 3 + Math.random() * 2, gestT = 4 + Math.random() * 5, gestK = 0, gestSide = 1, dhL = 0, dhR = 0;
   const lerp = (a, b, k) => a + (b - a) * k;
   const damp = (cur, tgt, rate, dt) => cur + (tgt - cur) * (1 - Math.exp(-rate * dt));
@@ -542,7 +565,7 @@ export function createHuman(THREE, opts = {}) {
     wasAir = !!st.airborne;
     sqzT = Math.max(0, sqzT - dt); takeT = Math.max(0, takeT - dt);
     if (sqzT <= 0) sqz = damp(sqz, 0, 11, dt);
-    crouch = damp(crouch, st.crouch > 0.5 ? 1 : 0, st.crouch > 0.5 ? 30 : 9, dt);      // MARO styles drive crouch (long-jump / backflip wind-up, slide)
+    crouch = damp(crouch, st.crouch > 0.5 ? 1 : 0, st.crouch > 0.5 ? 30 : 9, dt);      // crouch input (st.crouch)
     pit = damp(pit, st.pitch > 0.5 ? 1 : 0, 14, dt);                              // dive / belly slide: body face-down
     if (st.facing != null) group.rotation.y = st.facing;
 
@@ -648,21 +671,51 @@ export function createHuman(THREE, opts = {}) {
     const fl = jet > 0.02 ? (0.25 + 1.5 * jet) * (0.88 + 0.12 * Math.sin(t * 43)) : 0.0001;
     B.jet.scale.setScalar(0.0001);      // the baked flame boxes stay hidden; updateJetFx drives the visible jet
     updateJetFx(dt, jet, t);
+    // pose blend (sit / lie): overrides the walk-cycle bone values by sitK / lieK (0.3 s smoothstep), breathing terms already in B.torso stay
+    if (typeof st.pose === 'string') poseName = st.pose;
+    const sT = poseName === 'sit' ? 1 : 0, lT = poseName === 'lie' ? 1 : 0, stp = dt / 0.3;
+    sitK = sitK < sT ? Math.min(sT, sitK + stp) : Math.max(sT, sitK - stp); lieK = lieK < lT ? Math.min(lT, lieK + stp) : Math.max(lT, lieK - stp);
+    const ps = sstep(0, 1, sitK), pl = sstep(0, 1, lieK), pk = Math.max(ps, pl);
+    if (pk > 0) {
+      const mix = (cur, a, b) => { const tot = ps + pl; return tot > 1 ? lerpA(a, b, pl / tot) : lerpA(lerpA(cur, a, ps), b, pl); };
+      B.hips.position.y = mix(B.hips.position.y, 0.12, 0.13); B.hips.position.x = lerpA(B.hips.position.x, 0, pk);
+      B.hips.rotation.x = mix(B.hips.rotation.x, 0, Math.PI / 2); B.hips.rotation.y = lerpA(B.hips.rotation.y, 0, pk); B.hips.rotation.z = lerpA(B.hips.rotation.z, 0, pk);
+      for (const sd of ['L', 'R']) {
+        B['hp' + sd].rotation.x = mix(B['hp' + sd].rotation.x, Math.PI / 2, 0); B['hp' + sd].rotation.z = lerpA(B['hp' + sd].rotation.z, sd === 'L' ? 0.04 : -0.04, pk);
+        B['kn' + sd].rotation.x = mix(B['kn' + sd].rotation.x, -Math.PI / 2, 0);
+        B['ft' + sd].rotation.x = mix(B['ft' + sd].rotation.x, 0, 0.1); B['ft' + sd].rotation.z = lerpA(B['ft' + sd].rotation.z, 0, pk);
+        B['sh' + sd].rotation.x = mix(B['sh' + sd].rotation.x, -0.5, 0.05); B['el' + sd].rotation.x = mix(B['el' + sd].rotation.x, 1.1, 0.15);
+      }
+      B.torso.rotation.x = mix(B.torso.rotation.x, -0.14 + br * 0.012, br * 0.012); B.torso.rotation.y = lerpA(B.torso.rotation.y, 0, pk); B.torso.rotation.z = lerpA(B.torso.rotation.z, 0, pk);
+      B.head.rotation.x = mix(B.head.rotation.x, 0.12, 0); B.head.rotation.z = lerpA(B.head.rotation.z, 0, pk);
+    }
     emiMat.color.setScalar(emiBase * (1 + scan * 0.55 * (0.5 + 0.5 * Math.sin(t * 9))));
   }
 
   function dispose() {
+    if (live) LIVE.delete(live);
     if (hiKey) VILLAGER_GEO.release(hiKey, freeSet); else freeSet(hi); if (loGroup) loGroup.userData.geoms.forEach(g => g.dispose()); if (attKey) VILLAGER_GEO.release(attKey, freeSet); else { attLit.geometry.dispose(); attEmi.geometry.dispose(); if (attGlass.geometry !== EMPTY_GEO) attGlass.geometry.dispose(); } if (pet) pet.dispose(); flameGeo.dispose(); puffGeo.dispose(); glassMat.dispose(); EMPTY_GEO.dispose(); flameMatO.dispose(); flameMatI.dispose(); for (const p of JETFX.puffs) p.m.material.dispose(); litMat.dispose(); emiMat.dispose(); skeleton.dispose();
     if (group.parent) group.parent.remove(group);
   }
-  return { group, update, setColor, setSuit, setRig, pet, dispose, setAccent(hex) { rimHex = hex; derive(); } };
+  function setPal(o) { const n = o && o.suit != null ? o : null; if (JSON.stringify(n) === JSON.stringify(own)) return; own = n; repaint(); }
+  if (VIL) { const f = () => { unshare(); repaint(); }; LIVE.add(f); live = f; }
+  return { group, update, setColor, setSuit, setRig, setPal, pet, dispose, get pose() { return poseName; }, set pose(v) { poseName = v === 'sit' || v === 'lie' ? v : ''; }, setPose(v) { this.pose = v; }, setAccent(hex) { rimHex = hex; derive(); } };
 }
 
 // ── companion critter: 3 silhouettes, ~0.4 human height (feet at y=0, forward -Z), <= 600 tris, no skeleton ──
+import { PLANS as PK_PLANS, bodyShape } from './pokemans-gen.js';
 export function createPet(THREE, o = {}) {
   const seed = o.seed != null ? (o.seed | 0) : 1, rng = pmul(seed * 131 + 7), PLANS = ['walker', 'jelly', 'strider'];
-  let plan = o.plan; if (typeof plan === 'number') plan = PLANS[((plan % 3) + 3) % 3]; if (!PLANS.includes(plan)) plan = PLANS[Math.abs(seed) % 3];
+  let plan = o.plan; if (typeof plan === 'number') plan = PLANS[((plan % 3) + 3) % 3];
+  // POKEMANS body plans (pokemans-gen.js PLAN_SPEC): biped / quadruped / serpent / floater / bird / blob. o.rec = the species bodyRecipe (shape data), else it is derived from the seed.
+  const shape = PK_PLANS.includes(plan) ? ((o.rec && o.rec.plan === plan && o.rec.prop) ? o.rec : bodyShape(plan, seed >>> 0)) : null;
+  if (!shape && !PLANS.includes(plan)) plan = PLANS[Math.abs(seed) % 3];
   const hue = rng(), body = new THREE.Color().setHSL(hue, 0.5, 0.52), belly = new THREE.Color().setHSL(hue, 0.4, 0.72), dark = new THREE.Color().setHSL(hue, 0.35, 0.26), glowC = new THREE.Color().setHSL((hue + 0.45) % 1, 0.9, 0.65);
+  // palette: the species' 3 ramp slots (shape.pal) resolved against the planet's violet-anchored ramp (o.ramp[5 stops] + o.accent), never a second palette
+  if (shape && Array.isArray(o.ramp) && o.ramp.length >= 5) {
+    const at = (i) => (i === 5 ? (o.accent != null ? o.accent : o.ramp[4]) : o.ramp[Math.max(0, Math.min(4, i))]);
+    body.set(at(shape.pal[0])); belly.set(at(shape.pal[1])); dark.set(o.ramp[1]); glowC.set(at(shape.pal[2]));
+  }
   const litMat = mkToon(THREE), emiMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const geoms = [], root = new THREE.Group(), bodyG = new THREE.Group();
   root.add(bodyG);
@@ -675,11 +728,61 @@ export function createPet(THREE, o = {}) {
   const sph = (r, w, h, sx, sy, sz, x, y, z, c) => { const g = new THREE.SphereGeometry(r, w, h); g.scale(sx, sy, sz); g.translate(x, y, z); return paint(g, c); };
   const cyl = (r0, r1, h, seg, x, y, z, c) => { const g = new THREE.CylinderGeometry(r0, r1, h, seg, 1); g.translate(x, y, z); return paint(g, c); };
   const mesh = (list, mat, parent) => { const g = mergeGeometries(list); geoms.push(g); const m = new THREE.Mesh(g, mat); m.frustumCulled = false; parent.add(m); return m; };
-  const legs = [], hang = [];   // pivots animated in update
+  const legs = [], hang = [], wings = [], wave = [];   // pivots animated in update
   const pivot = (x, y, z, geo) => { const p = new THREE.Group(); p.position.set(x, y, z); const g = geo; geoms.push(g); const m = new THREE.Mesh(g, litMat); m.frustumCulled = false; p.add(m); bodyG.add(p); return p; };
   const lit = [], emi = [];
   let lift = 0, bobAmp = 0.008;
-  if (plan === 'walker') {        // squat 4-legged critter, tail, ear nubs
+  if (shape) {                    // ── one of the six POKEMANS plans: nominal ~0.4 H tall, o.size (H) scales the whole root ──
+    const P = shape.prop, bs = P.body, hs = P.head || 1, ls = P.limb, W = new THREE.Color(1, 1, 1);
+    const limb = (x, y, z, len, r0, r1, c, store) => store.push(pivot(x, y, z, paint(new THREE.CylinderGeometry(r0, r1, len, 4).translate(0, -len / 2, 0), c)));
+    const eyes = (y, z, sx, r) => emi.push(sph(0.5, 4, 3, r, r, r * 0.6, -sx, y, z, W), sph(0.5, 4, 3, r, r, r * 0.6, sx, y, z, W));
+    if (plan === 'biped') {
+      const ll = 0.13 * ls, ty = ll + 0.09 * bs;
+      lit.push(sph(0.5, 7, 5, 0.15, 0.17 * bs, 0.11, 0, ty, 0, body), sph(0.5, 6, 4, 0.1, 0.12 * bs, 0.05, 0, ty, -0.05, belly));
+      lit.push(sph(0.5, 7, 5, 0.12 * hs, 0.11 * hs, 0.11 * hs, 0, ty + 0.13 * bs + 0.05 * hs, -0.01, body));
+      lit.push(cyl(0.01, 0.025, 0.05, 4, -0.04, ty + 0.13 * bs + 0.13 * hs, 0, dark), cyl(0.01, 0.025, 0.05, 4, 0.04, ty + 0.13 * bs + 0.13 * hs, 0, dark));
+      eyes(ty + 0.13 * bs + 0.06 * hs, -0.095, 0.04, 0.035); emi.push(sph(0.5, 4, 3, 0.05, 0.03, 0.03, 0, ty + 0.02, 0.1, glowC));
+      limb(-0.045, ll, 0, ll, 0.022, 0.017, dark, legs); limb(0.045, ll, 0, ll, 0.022, 0.017, dark, legs);
+      for (let i = 0; i < shape.arms; i++) limb(i ? 0.14 : -0.14, ty + 0.1 * bs, 0, 0.11 * ls, 0.016, 0.012, body, hang);
+      if (shape.tail) lit.push(cyl(0.004, 0.02, 0.13, 4, 0, ty - 0.02, 0.14, dark));
+    } else if (plan === 'quadruped') {
+      const ll = 0.1 * ls, ty = ll + 0.07 * bs;
+      lit.push(sph(0.5, 7, 5, 0.12 * bs, 0.085 * bs, 0.2 * bs, 0, ty, 0.02, body), sph(0.5, 6, 4, 0.09 * bs, 0.05, 0.14 * bs, 0, ty - 0.03, 0.02, belly));
+      lit.push(sph(0.5, 6, 5, 0.12 * hs, 0.11 * hs, 0.12 * hs, 0, ty + 0.05, -0.2 * bs, body), cyl(0.01, 0.03, 0.06, 4, -0.045, ty + 0.15, -0.2 * bs, dark), cyl(0.01, 0.03, 0.06, 4, 0.045, ty + 0.15, -0.2 * bs, dark));
+      eyes(ty + 0.07, -0.31 * bs, 0.04, 0.03); emi.push(sph(0.5, 4, 3, 0.05, 0.03, 0.05, 0, ty + 0.05, 0.24 * bs, glowC));
+      lit.push(cyl(0.004, 0.025, 0.14, 4, 0, ty + 0.05, 0.27 * bs, dark));
+      [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => limb(sx * 0.07 * bs, ll, sz * 0.1 * bs, ll, 0.02, 0.015, dark, legs));
+    } else if (plan === 'serpent') {
+      const n = Math.max(5, Math.min(9, shape.legs === 0 && o.rec && o.rec.segs ? o.rec.segs : 6)), r0 = 0.07;
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1), rr = r0 * (1.15 - 0.7 * t) * (0.9 + 0.2 * bs), z = (i - 1) * 0.1 * bs;
+        const pv = pivot(0, rr, z, paint(new THREE.SphereGeometry(1, 6, 4).scale(rr, rr * 0.95, rr * 1.35), i % 2 ? belly : body)); wave.push(pv);
+      }
+      lit.push(sph(0.5, 7, 5, 0.17 * hs, 0.14 * hs, 0.19 * hs, 0, 0.1, -0.16 * bs, body)); lit.push(cyl(0.005, 0.02, 0.07, 4, 0, 0.19, -0.16 * bs, dark));
+      eyes(0.115, -0.3 * bs, 0.045, 0.03); emi.push(sph(0.5, 4, 3, 0.04, 0.03, 0.05, 0, 0.12, (n - 2) * 0.1 * bs, glowC));
+      lift = 0.0; bobAmp = 0.004;
+    } else if (plan === 'floater') {
+      lift = 0.11; bobAmp = 0.035; const n = Math.max(2, Math.min(6, shape.arms || 3));
+      { const g = new THREE.SphereGeometry(0.5, 8, 5); g.scale(0.26 * bs, 0.2 * hs, 0.26 * bs); g.translate(0, 0.2, 0); lit.push(paint(g, body)); }
+      lit.push(sph(0.5, 6, 3, 0.2 * bs, 0.04, 0.2 * bs, 0, 0.12, 0, belly));
+      emi.push(sph(0.5, 5, 4, 0.1, 0.1, 0.1, 0, 0.24, 0, glowC)); eyes(0.2, -0.12 * bs, 0.05, 0.035);
+      for (let i = 0; i < n; i++) { const a = i / n * 6.283; hang.push(pivot(Math.cos(a) * 0.09 * bs, 0.14, Math.sin(a) * 0.09 * bs, paint(new THREE.CylinderGeometry(0.014, 0.004, 0.2 * ls, 3).translate(0, -0.1 * ls, 0), i % 2 ? belly : dark))); }
+    } else if (plan === 'bird') {
+      const ll = 0.12 * ls, ty = ll + 0.07 * bs;
+      lit.push(sph(0.5, 7, 5, 0.1 * bs, 0.095 * bs, 0.16 * bs, 0, ty, 0.01, body), sph(0.5, 6, 4, 0.07, 0.06, 0.1, 0, ty - 0.03, -0.02, belly));
+      lit.push(sph(0.5, 6, 5, 0.09 * hs, 0.09 * hs, 0.09 * hs, 0, ty + 0.1, -0.12 * bs, body));
+      { const g = new THREE.ConeGeometry(0.03, 0.09, 4); g.rotateX(-Math.PI / 2); g.translate(0, ty + 0.095, -0.22 * bs); lit.push(paint(g, glowC)); }
+      eyes(ty + 0.12, -0.17 * bs, 0.035, 0.025);
+      lit.push(cyl(0.004, 0.05, 0.13, 4, 0, ty + 0.01, 0.17 * bs, dark));
+      limb(-0.04, ll, 0, ll, 0.01, 0.008, glowC, legs); limb(0.04, ll, 0, ll, 0.01, 0.008, glowC, legs);
+      for (const sx of [-1, 1]) { const pv = new THREE.Group(); pv.position.set(sx * 0.09 * bs, ty + 0.03, 0); const g = paint(new THREE.SphereGeometry(1, 6, 3).scale(0.2 * ls, 0.015, 0.1).translate(sx * 0.2 * ls, 0, 0), dark); geoms.push(g); const m = new THREE.Mesh(g, litMat); m.frustumCulled = false; pv.add(m); bodyG.add(pv); wings.push(pv); }
+    } else {                      // blob
+      lit.push(sph(0.5, 8, 5, 0.3 * bs, 0.22 * bs, 0.3 * bs, 0, 0.14 * bs, 0, body), sph(0.5, 6, 3, 0.22 * bs, 0.05, 0.22 * bs, 0, 0.05, 0, belly));
+      eyes(0.2 * bs, -0.2 * bs, 0.07, 0.05); emi.push(sph(0.5, 5, 4, 0.08, 0.08, 0.05, 0, 0.1 * bs, -0.29 * bs, glowC));
+      for (let i = 0; i < Math.min(4, shape.arms); i++) { const a = i / 4 * 6.283 + 0.5; lit.push(sph(0.5, 5, 3, 0.07 * ls, 0.05 * ls, 0.07 * ls, Math.cos(a) * 0.27 * bs, 0.05, Math.sin(a) * 0.27 * bs, dark)); }
+      bobAmp = 0.02;
+    }
+  } else if (plan === 'walker') {        // squat 4-legged critter, tail, ear nubs
     lit.push(sph(0.5, 7, 5, 0.13, 0.085, 0.17, 0, 0.19, 0.02, body), sph(0.5, 6, 4, 0.1, 0.05, 0.12, 0, 0.17, 0.02, belly));
     lit.push(sph(0.5, 6, 4, 0.15, 0.13, 0.13, 0, 0.275, -0.15, body));
     lit.push(cyl(0.012, 0.03, 0.06, 4, -0.045, 0.37, -0.15, dark), cyl(0.012, 0.03, 0.06, 4, 0.045, 0.37, -0.15, dark));
@@ -700,7 +803,8 @@ export function createPet(THREE, o = {}) {
   }
   mesh(lit, litMat, bodyG); const emiMesh = mesh(emi, emiMat, bodyG);
   let tris = 0; geoms.forEach(g => { tris += g.attributes.position.count / 3; });
-  root.userData.tris = tris; root.userData.plan = plan; root.userData.height = 0.4;
+  const size = o.size > 0 ? Math.max(0.3, Math.min(10, +o.size)) : 1; if (size !== 1) root.scale.setScalar(size);      // o.size = height in H (nominal kit height ~0.4 H, so size 1 = a 0.4 H critter; ship.js passes sp.h / 0.4)
+  root.userData.tris = tris; root.userData.plan = shape ? plan : plan; root.userData.height = 0.4 * size;
   let t = rng() * 20, mood = 0.5, spd = 0, hop = 0, yawT = 0, followed = false;
   const lerp = (a, b, k) => a + (b - a) * k;
   function setMood(m) { mood = Math.max(0, Math.min(1, +m || 0)); emiMat.color.setScalar(0.35 + 1.25 * mood); }
@@ -713,6 +817,8 @@ export function createPet(THREE, o = {}) {
     bodyG.position.y = lift + Math.sin(t * 2.1 * tm) * bobAmp * (1 - mv * 0.6) + air;
     bodyG.rotation.z = Math.sin(t * 1.3 * tm) * 0.03; bodyG.rotation.x = -0.12 * mv;
     legs.forEach((l, i) => { l.rotation.x = Math.sin(hop * 1 + (i % 2 ? Math.PI : 0) + (i > 1 ? 0.8 : 0)) * 0.7 * mv; });
+    wave.forEach((l, i) => { l.position.x = Math.sin(t * (2.5 + 3 * mv) - i * 0.8) * (0.012 + 0.03 * mv); });
+    wings.forEach((w, i) => { w.rotation.z = (i ? 1 : -1) * (0.15 + Math.sin(t * (3 + 9 * mv)) * (0.25 + 0.5 * mv)); });
     hang.forEach((l, i) => { l.rotation.x = Math.sin(t * 2.6 * tm + i * 1.3) * (0.18 + 0.2 * mv); l.rotation.z = Math.cos(t * 2.2 * tm + i * 0.9) * 0.18; });
     root.rotation.y += (yawT - root.rotation.y) * Math.min(1, dt * 8);
   }

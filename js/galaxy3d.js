@@ -61,27 +61,27 @@ import * as GL from './galaxy-layout.js';
         return a;
     }
 
-    // ─── LOCKED color scheme: curated NMS-style duotone/tritone palettes ─
-    // Ten hand-picked palettes, each a small world-recipe: two terrain
-    // tones (hi/lo), a contrasting sea/band color, an atmosphere glow
-    // (often deliberately CONTRASTING with the terrain — red world, cyan
-    // halo) and a bright accent for speckle/rings. Saturated but SOFT —
-    // pastel-leaning, never pure RGB primaries, never muddy dark. A node
-    // picks its palette deterministically from its id; children inherit
-    // the parent's palette FAMILY but re-roll hue/detail variation from
-    // their own id, so each subsystem reads coherent yet every body is
-    // distinct. This is the permanent look going forward.
+    // ─── LOCKED color scheme: the ten NMS-style families (restored 2026-11-27) ─
+    // Each family is ONE 5-stop ramp [deep shadow, low, mid, high, sky] plus
+    // a sea, an atmosphere glow and ONE accent. lo = ramp[1], hi = ramp[3] are
+    // the original hand-picked terrain tones (pre cdcc583); deep = lo with
+    // lightness x0.45, mid = lerp(lo, hi, 0.5), sky = hi + 0.25 lightness
+    // (clamped 0.95). Landed terrain, flora, rocks, water and sky horizon all
+    // sample the ramp (ps.palette exposes it). Sea / atmo / acc are the old
+    // table values verbatim. The accent is reserved for bioluminescence,
+    // signs, creature markings. A node rolls its family from its id (uniform
+    // over ten, same roll as before cdcc583); children inherit the family.
     var PALETTES = [
-        { name: 'coral-sea',   hi: 0xF4A28C, lo: 0xD96D5A, sea: 0x2E8C8C, atmo: 0x7DE8F0, acc: 0xFFE3C8 },
-        { name: 'gilded',      hi: 0xE8B84B, lo: 0xB7852F, sea: 0x6D4FA3, atmo: 0xF26BD8, acc: 0xFFE9A8 },
-        { name: 'mint-rose',   hi: 0x9FE6C5, lo: 0x5FBF9A, sea: 0xB5496B, atmo: 0xFFA7C4, acc: 0xEAFFF2 },
-        { name: 'tide-fire',   hi: 0xE08B4F, lo: 0xB25A33, sea: 0x2FB3A8, atmo: 0x63F2DC, acc: 0xFFC894 },
-        { name: 'lav-heath',   hi: 0xB9A5E3, lo: 0x8B6FC2, sea: 0x7FA893, atmo: 0xD9B8FF, acc: 0xF2E8FF },
-        { name: 'ember-ice',   hi: 0xD6455C, lo: 0xA32B44, sea: 0x3E6C99, atmo: 0xA8D8FF, acc: 0xFF9AA8 },
-        { name: 'absinthe',    hi: 0xC4E060, lo: 0x8FB03A, sea: 0x7A4A8C, atmo: 0xE0A8F2, acc: 0xF4FFB8 },
-        { name: 'orchard',     hi: 0xF2B98F, lo: 0xDB8E63, sea: 0x2F8C66, atmo: 0x8FF2C2, acc: 0xFFE0C2 },
-        { name: 'dune-sky',    hi: 0xE3C08F, lo: 0xC29455, sea: 0x3573B5, atmo: 0x7FB8FF, acc: 0xFFEFC4 },
-        { name: 'rose-quartz', hi: 0xE8A8B8, lo: 0xC97A94, sea: 0x5C6FA8, atmo: 0x93A8F2, acc: 0xFFD8E8 }
+        { name: 'coral-sea',   ramp: [0x70271A, 0xD96D5A, 0xE78873, 0xF4A28C, 0xFDECE8], sea: 0x2E8C8C, atmo: 0x7DE8F0, acc: 0xFFE3C8 },
+        { name: 'gilded',      ramp: [0x523C15, 0xB7852F, 0xD09F3D, 0xE8B84B, 0xF6E5BC], sea: 0x6D4FA3, atmo: 0xF26BD8, acc: 0xFFE9A8 },
+        { name: 'mint-rose',   ramp: [0x255C47, 0x5FBF9A, 0x7FD3B0, 0x9FE6C5, 0xEBFAF3], sea: 0xB5496B, atmo: 0xFFA7C4, acc: 0xEAFFF2 },
+        { name: 'tide-fire',   ramp: [0x502917, 0xB25A33, 0xC97241, 0xE08B4F, 0xF3D2BB], sea: 0x2FB3A8, atmo: 0x63F2DC, acc: 0xFFC894 },
+        { name: 'lav-heath',   ramp: [0x3C2960, 0x8B6FC2, 0xA28AD3, 0xB9A5E3, 0xF0ECF9], sea: 0x7FA893, atmo: 0xD9B8FF, acc: 0xF2E8FF },
+        { name: 'ember-ice',   ramp: [0x49131F, 0xA32B44, 0xBD3850, 0xD6455C, 0xEDADB8], sea: 0x3E6C99, atmo: 0xA8D8FF, acc: 0xFF9AA8 },
+        { name: 'absinthe',    ramp: [0x404F1A, 0x8FB03A, 0xAAC84D, 0xC4E060, 0xECF5CB], sea: 0x7A4A8C, atmo: 0xE0A8F2, acc: 0xF4FFB8 },
+        { name: 'orchard',     ramp: [0x743B1B, 0xDB8E63, 0xE6A379, 0xF2B98F, 0xFCF1E8], sea: 0x2F8C66, atmo: 0x8FF2C2, acc: 0xFFE0C2 },
+        { name: 'dune-sky',    ramp: [0x5C4321, 0xC29455, 0xD3AA72, 0xE3C08F, 0xFAF4EB], sea: 0x3573B5, atmo: 0x7FB8FF, acc: 0xFFEFC4 },
+        { name: 'rose-quartz', ramp: [0x672A3E, 0xC97A94, 0xD991A6, 0xE8A8B8, 0xFAEBEF], sea: 0x5C6FA8, atmo: 0x93A8F2, acc: 0xFFD8E8 }
     ];
 
     // one consistent, fixed world-space light direction for every planet
@@ -91,7 +91,7 @@ import * as GL from './galaxy-layout.js';
     // ─── three.js state ────────────────────────────────────────
     var renderer, scene, camera;
     var composer = null, bloomPass = null;  // post chain (null until addons load)
-    var lookDepth = null, lookFocus = 100, lookPass = null, lookAmt = 0, lookTm = false, lookStamp = 0;   // look rev 28: landed-view post (soft DoF, vignette, grain) + AgX while landed
+    var lookDepth = null, lookFocus = 100, lookPass = null, lookAmt = 0, lookNight = 0, lookTm = false, lookStamp = 0;   // look rev 28: landed-view post (soft DoF, vignette, grain) + AgX while landed
     var visionPass = null;                  // rev 23 vision effects pass (after bloom, before OutputPass)
     var vis = { blur: 0, chroma: 0, hue: 0, wobble: 0, double: 0, contrast: 0, invert: 0, tint: [0, 0, 0], tintAmt: 0, fov: 0, timeScale: 1 };
     var visFovApplied = 0;
@@ -100,6 +100,7 @@ import * as GL from './galaxy-layout.js';
     var W = 0, H = 0, DPR = 1;
     // perf rev 17 (ship-perf.js quality manager hooks)
     var dprCap = 2;                      // renderer pixel-ratio cap, set via engine.setPixelRatioCap
+    var dynRes = 1, gpuExt = null, gpuPend = [], gpuRing = [], gpuFrames = 0, gpuUp = 0, lastLookOn = false;   // F7 governor state
     var bloomOn = true, bloomScale = 1;  // engine.setBloom
     var starN = 0, dustN = 0, starDust = null;
     var frameCbs = [], wallMs = 0;
@@ -190,13 +191,17 @@ import * as GL from './galaxy-layout.js';
     function seedIdentity(node, rng) {
         var famIdx = familyIndexFor(node);
         var fam = PALETTES[famIdx];
-        node.famIdx = famIdx;
+        node.famIdx = famIdx; node.famName = fam.name;
         // per-node tint stream (own id) — inherits the FAMILY, re-rolls
         // the exact hues, per the coherent-but-distinct subsystem rule.
         var crng = mulberry32(hash32(node.id + '::tint'));
+        var dh = (crng() - 0.5) * 0.05, dl = (crng() - 0.5) * 0.08, ramp = [], ri, ro = { h: 0, s: 0, l: 0 };
+        for (ri = 0; ri < 5; ri++) {      // one shared hue / lightness wobble so the ramp stays one ramp
+            var rc = new THREE.Color(fam.ramp[ri]); rc.getHSL(ro);
+            rc.setHSL(((ro.h + dh) % 1 + 1) % 1, ro.s, clamp(ro.l + dl, 0.05, 0.95)); ramp.push(rc);
+        }
         node.pal = {
-            hi: jitterColor(fam.hi, crng, 0.05, 0.10),
-            lo: jitterColor(fam.lo, crng, 0.05, 0.08),
+            ramp: ramp, deep: ramp[0], lo: ramp[1], mid: ramp[2], hi: ramp[3], sky: ramp[4],
             sea: jitterColor(fam.sea, crng, 0.05, 0.08),
             atmo: jitterColor(fam.atmo, crng, 0.03, 0.06),
             acc: jitterColor(fam.acc, crng, 0.04, 0.06)
@@ -2030,9 +2035,32 @@ import * as GL from './galaxy-layout.js';
     }
 
     // bloom runs at bloomScale x the framebuffer size (UnrealBloomPass composites its mip chain back at full res)
+
+    // F7 frame governor (landed look only): GPU time of composer.render() via EXT_disjoint_timer_query_webgl2; every 90 frames, p95 > 7 ms drops the
+    // resolution one 0.125 step (floor: DPR 1), p95 comfortably low raises it again. Cost scales ~ with pixels, so the up-step is predicted from the measurement.
+    function govRender() {
+        if (gpuExt === null) { var _g = renderer.getContext(); gpuExt = (_g.getExtension && _g.getExtension('EXT_disjoint_timer_query_webgl2')) || false; }
+        if (!gpuExt) { composer.render(); return; }
+        var gl = renderer.getContext(), q = gl.createQuery();
+        gl.beginQuery(gpuExt.TIME_ELAPSED_EXT, q); composer.render(); gl.endQuery(gpuExt.TIME_ELAPSED_EXT); gpuPend.push(q);
+        while (gpuPend.length) {
+            var qq = gpuPend[0];
+            if (gl.getParameter(gpuExt.GPU_DISJOINT_EXT)) { gpuPend.forEach(function (x) { gl.deleteQuery(x); }); gpuPend.length = 0; break; }
+            if (!gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE)) break;
+            gpuRing.push(gl.getQueryParameter(qq, gl.QUERY_RESULT) / 1e6); gl.deleteQuery(qq); gpuPend.shift();
+        }
+        if (gpuPend.length > 8) { gl.deleteQuery(gpuPend.shift()); }
+        if (gpuRing.length >= 90) {
+            var a = gpuRing.slice().sort(function (x, y) { return x - y; }), p95 = a[Math.floor(a.length * 0.95)]; gpuRing.length = 0;
+            var base = Math.max(1, Math.min(window.devicePixelRatio || 1, 2, dprCap)), dmin = 1 / base, nd = dynRes;
+            if (p95 > 7 && dynRes > dmin + 1e-3) { nd = Math.max(dmin, dynRes - 0.125); gpuUp = 0; }
+            else if (dynRes < 1 && p95 * Math.pow((dynRes + 0.125) / dynRes, 2) < 6) { if (++gpuUp >= 3) { nd = Math.min(1, dynRes + 0.125); gpuUp = 0; } } else gpuUp = 0;
+            if (nd !== dynRes) { dynRes = nd; resize(); }
+        }
+    }
     function applyBloomSize() {
         if (!bloomPass) return;
-        var f = Math.max(0.2, Math.min(1, bloomScale));
+        var f = Math.max(0.2, Math.min(1, bloomScale)); if (lookAmt > 0.02) f = Math.min(f, 0.5);   // F7: landed, the bloom chain runs at half the framebuffer (it is a soft glow; the mip chain starts at 1/2 again)
         bloomPass.setSize(Math.max(64, Math.floor(W * DPR * f)), Math.max(64, Math.floor(H * DPR * f)));
     }
 
@@ -2040,7 +2068,7 @@ import * as GL from './galaxy-layout.js';
     function resize() {
         W = window.innerWidth;
         H = window.innerHeight;
-        DPR = Math.min(window.devicePixelRatio || 1, 2, dprCap);
+        DPR = Math.max(1, Math.min(window.devicePixelRatio || 1, 2, dprCap) * dynRes);   // F7: dynRes (1..0.5) is the landed-look frame governor's resolution scale
         _bdYaw = 1e9;   // canvas buffers were just cleared: force a backdrop redraw
 
         availX = Math.max(120, W / 2 - MARGIN_X);
@@ -2261,7 +2289,11 @@ import * as GL from './galaxy-layout.js';
         }
         var _tm = lookAmt > (lookTm ? 0.3 : 0.6);   // hysteresis; orbit / galaxy keep the site's ACES
         if (_tm !== lookTm) { lookTm = _tm; renderer.toneMapping = _tm ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = _tm ? 1.0 : 1.15; }
-        if (composer && bloomOn) composer.render();
+        if (lookTm) renderer.toneMappingExposure = 1.0 - 0.4 * lookNight * lookAmt;   // A14: night reads as night
+        var _lon = lookAmt > 0.02; if (_lon !== lastLookOn) { lastLookOn = _lon; applyBloomSize(); if (!_lon && dynRes !== 1) { dynRes = 1; gpuRing.length = 0; resize(); } }
+        if (composer && bloomOn) {
+            if (_lon) govRender(); else composer.render();
+        }
         else renderer.render(scene, camera);
         if (_fo) {
             scene.position.set(0, 0, 0);
@@ -2622,7 +2654,8 @@ import * as GL from './galaxy-layout.js';
                 applyBloomSize();
             },
             get bloom() { return { on: bloomOn, scale: bloomScale }; },
-            setLook: function (a, focus) { lookAmt = Math.max(0, Math.min(1, +a || 0)); lookStamp = performance.now(); if (focus > 0) lookFocus = focus; },
+            get dynRes() { return dynRes; }, set dynRes(v) { dynRes = Math.max(0.5, Math.min(1, +v || 1)); resize(); },
+            setLook: function (a, focus, night) { lookAmt = Math.max(0, Math.min(1, +a || 0)); lookStamp = performance.now(); if (focus > 0) lookFocus = focus; lookNight = Math.max(0, Math.min(1, +night || 0)); },
             get look() { return lookAmt; },
             // fraction (0..1) of the star sky + dust band that is drawn (draw range on the Points; stars are in random order)
             setStarFraction: function (f) {
@@ -2857,7 +2890,7 @@ import * as GL from './galaxy-layout.js';
         pass.render = function (r, writeBuffer, readBuffer) {
             var u = this.material.uniforms;
             u.tDiffuse.value = readBuffer.texture;
-            u.tDepth.value = lookDepth; u.uFar1.value = camera.far + 1; u.uFocus.value = lookFocus; u.uBlur.value = window.EMGOR_DOF ? 1 : 0;   // far blur is OFF by default (set window.EMGOR_DOF = 1 to try it); vignette + grain + black lift stay
+            u.tDepth.value = lookDepth; u.uFar1.value = camera.far + 1; u.uFocus.value = lookFocus; u.uBlur.value = window.EMGOR_DOF === 0 ? 1e-4 : 1;   // Q63: far blur ON by default (window.EMGOR_DOF = 0 disables); depth-aware, far + sky only
             u.uRes.value.set(readBuffer.width, readBuffer.height);
             if (window.__dbgDepth) {      // debug: window.__dbgDepth = [fx, fy] -> window.__dbgDepthRes = { w (world dist), d (raw depth) } at that screen fraction
                 var rt = new THREE.WebGLRenderTarget(readBuffer.width, readBuffer.height, { type: THREE.FloatType }), px = new Float32Array(4);
