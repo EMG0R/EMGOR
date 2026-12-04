@@ -6,7 +6,6 @@ parent: emgor.papers.neptr-performance-system
 source: ______2026NEW/neuralGrid/
 tags: [grid, neural, raspberry-pi, esp32, nime, research]
 updated: 2026-07-17
-launch: "#/papers/neuralgrid"
 draft: false
 ---
 
@@ -102,3 +101,54 @@ audio program to consume latent-to-latent. Purely additive: nothing breaks if RA
 
 There is also a [dimensional architecture map](neuralgrid.html) — a diagram of the dimension
 spaces the instrument moves through, not of the hardware.
+
+## Paper draft
+
+### NeuralGrid: Using a Tala-Based Gestural Vocabulary to Interact with Local AI Models
+
+### Abstract
+
+We present the NeuralGrid: a pi-based controller focused on interaction with raw spatial dimensions through a variety of sensors. While it is fully reprogrammable, we focus on the establishment of a gestural vocabulary to interact with local AI models. This gestural vocabulary is based on the Indian rhythmic and verbal system of Tala, intentionally linking each gesture to a bank of English words. The central AI model is trained on the English language as a basis of prediction, creating a platform for intentional, multi-lingual expression.
+
+**Hardware**
+
+Raspberry Pi 5 16gig ram
+
+Exposed ports for power, ethernet, and usb
+
+ESP32 connected for sensor management of the following dimensions of input:
+
+(1D) (x4) softpot sliders on each edge
+
+(1D) Aggregated force sensing under the 2d grid
+
+(2D)(8x8 resolution) grid of buttons with fully assignable lights
+
+(3D) 4 Lidar sensors on each edge gives interpolation of 3D space
+
+**Gesture Vocabulary**
+
+TBD
+
+**AI architecture**
+
+3 layers:
+
+0. Dimensional encoder (pre AI)
+1. Gesture recognition from dimensional input
+2. Gesture analysis, prediction, interaction
+3. Mapping from gestural output to 7axis DSP graph system
+
+**Dimension DSP perception graph**
+
+Format for conveying audio parameters based on how humans perceive sound. NeuralGrid can define and modulate digital “instruments” in standardized system where audio renderer can be swapped circumstantially. Multi-dimensional DSP space graph based on these axis:
+
+- pitch — low to high
+- loudness — quiet to loud
+- tone vs noise — hiss to clear note
+- wobble speed — how fast it pulses, still to buzzing
+- texture — smooth to hollow/rippled
+- space — where it is around you (currently flat and front-only; see above)
+- time — where you are in the gesture, not a sound
+
+**other stuff, conclusion etc**

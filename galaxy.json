@@ -1,5 +1,5 @@
 {
-  "generated": "2026-10-26",
+  "generated": "2026-12-04",
   "nodes": [
     {
       "id": "emgor",
@@ -768,7 +768,7 @@
       "path": "universe/papers/_index.md",
       "route": "/papers",
       "depth": 1,
-      "children": 6,
+      "children": 5,
       "downloads": [],
       "links": [],
       "tags": [
@@ -988,8 +988,7 @@
         "nime",
         "research"
       ],
-      "updated": "2026-07-17",
-      "launch": "#/papers/neuralgrid"
+      "updated": "2026-07-17"
     },
     {
       "id": "emgor.papers.neptr-performance-system.ofoots",
@@ -1086,23 +1085,6 @@
       "updated": "2026-05-19"
     },
     {
-      "id": "emgor.papers.neuralgrid",
-      "title": "NeuralGrid",
-      "blurb": "A grid, ribbon, and lidar controller that speaks a symbolic vocabulary before it speaks sound.",
-      "parent": "emgor.papers",
-      "path": "universe/papers/neuralgrid.md",
-      "route": "/papers/neuralgrid",
-      "depth": 2,
-      "children": 0,
-      "downloads": [],
-      "links": [],
-      "tags": [],
-      "updated": "2026-09-21",
-      "read": "papers/edit.html?id=neuralgrid",
-      "zip": "papers/zips/neuralgrid.zip",
-      "order": 3
-    },
-    {
       "id": "emgor.papers.demiurgeos",
       "title": "DemiurgeOS",
       "blurb": "Flashable audio-first OS for Raspberry Pi 5 — successor to CCRMA Satellite, and the paper about it",
@@ -1134,8 +1116,8 @@
     },
     {
       "id": "emgor.papers.thesis",
-      "title": "Thesis",
-      "blurb": "A 2027 Retrospective and Prospectus. The binding argument — the OS, the instrument, and the methodology as one practice.",
+      "title": "Reckless Lutherie",
+      "blurb": "Critical Studies in Reckless Digital Lutherie. Thoughtfully designed prototypes built at reckless speed, and what that means for the modern digital luthier. Absorbs the 2027 thesis draft.",
       "parent": "emgor.papers",
       "path": "universe/papers/thesis.md",
       "route": "/papers/thesis",
@@ -1144,8 +1126,8 @@
       "downloads": [],
       "links": [],
       "tags": [],
-      "updated": "2026-09-25",
-      "read": "papers/edit.html?id=thesis",
+      "updated": "2026-12-04",
+      "read": "papers/edit.html?id=reckless-lutherie",
       "order": 5
     },
     {

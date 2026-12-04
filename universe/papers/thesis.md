@@ -1,10 +1,10 @@
 ---
 id: emgor.papers.thesis
-title: Thesis
+title: Reckless Lutherie
 order: 5
-blurb: A 2027 Retrospective and Prospectus. The binding argument — the OS, the instrument, and the methodology as one practice.
+blurb: Critical Studies in Reckless Digital Lutherie. Thoughtfully designed prototypes built at reckless speed, and what that means for the modern digital luthier. Absorbs the 2027 thesis draft.
 parent: emgor.papers
-updated: 2026-09-25
-read: papers/edit.html?id=thesis
+updated: 2026-12-04
+read: papers/edit.html?id=reckless-lutherie
 draft: false
 ---

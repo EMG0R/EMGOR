@@ -3,9 +3,8 @@
   var IDS = {
     'digital-luthier': 'Workflow of a Modern Digital Luthier',
     'neptr-performance-system': 'Performance System of a Modern Digital Luthier',
-    'neuralgrid': 'NeuralGrid: A Physical Interface for Live Sequencing and Improvisation',
     'demiurgeos': 'DemiurgeOS: A Thoughtfully Designed System for DSP on the Raspberry Pi',
-    'thesis': 'Digital Lutherie and Expression for the Electronic Artist: A 2027 Retrospective and Prospectus',
+    'reckless-lutherie': 'Critical Studies in Reckless Digital Lutherie',
     'nam-csound': 'Integrating Neural Amp Modeling into Csound',
     'bouba': 'BOUBA: An Intuitive System for Accessing the Benefits of Music Therapy',
     'omniplex': 'OMNIPLEX: A Unified System for Streaming Realtime Data',
