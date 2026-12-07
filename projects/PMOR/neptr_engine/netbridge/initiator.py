@@ -126,7 +126,12 @@ class Initiator:
             self._cycle = list(self.peers)
             if self.probe and len(self._cycle) > 1:                  # wired-first: a higher-priority peer is only tried when the probe saw it answer
                 self._cycle = [p for i, p in enumerate(self._cycle) if i == len(self._cycle) - 1 or self.reach.get(p[0], (False, 0))[0]]
-        self.peer = self._cycle.pop(0)
+        self.peer_cfg = self._cycle.pop(0)
+        try:                                                # names (neuralgrid.local = mDNS) resolve per attempt, so the list works on any LAN
+            ip = socket.getaddrinfo(self.peer_cfg[0], None, socket.AF_INET, socket.SOCK_DGRAM)[0][4][0]
+        except OSError:
+            self.peer = self.peer_cfg; self._fail(f"{self.peer_cfg[0]}: does not resolve"); return
+        self.peer = (ip, self.peer_cfg[1])
         self._token = random.getrandbits(32); self._set(CTRL)
         self.attempts += 1
         self._tx(self._ctl, nm.build_exchange("IN", self._token, self.ssrc, self.name), self.peer)
@@ -174,7 +179,8 @@ class Initiator:
             self._stop.wait(self.probe_s)
 
     def _maybe_switch(self, now: float) -> bool:
-        cur = self.peers.index(self.peer) if self.peer in self.peers else len(self.peers)
+        pc = getattr(self, 'peer_cfg', None)
+        cur = self.peers.index(pc) if pc in self.peers else len(self.peers)
         for p in self.peers[:cur]:
             ok, at = self.reach.get(p[0], (False, 0.0))
             if ok and now - at < 3 * self.probe_s and now >= self._holdoff.get(p[0], 0.0):
