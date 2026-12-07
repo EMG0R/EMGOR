@@ -23,14 +23,18 @@ def die(msg):
 def find_port(wait=0.0):
     t = time.time()
     while True:
-        p = sorted(glob.glob("/dev/cu.usbmodem*"))
+        p = sorted(glob.glob("/dev/cu.usbmodem*")) or sorted(glob.glob("/dev/ttyACM*"))   # Mac, else Linux (neuralgrid)
         if p: return p[0]
         if time.time() - t > wait: return None
         time.sleep(0.3)
 
 
 def holder(port):
-    r = subprocess.run(["lsof", port], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["lsof", port], capture_output=True, text=True)
+    except FileNotFoundError:          # no lsof on the Pi: fuser lists holders instead
+        r = subprocess.run(["fuser", port], capture_output=True, text=True)
+        return r.stdout.split()
     return r.stdout.strip().splitlines()[1:] if r.stdout else []
 
 
@@ -64,7 +68,8 @@ def restore(s, c):
     cmds += [f"s {k} {c[k]}" for k in ("wake", "wakeS") if k in c]
     cmds.append(f"s run {c.get('run', 1)}")
     for cm in cmds:
-        s.write((cm + "\n").encode()); time.sleep(0.12)
+        s.write((cm + "\n").encode()); time.sleep(0.25)
+        s.reset_input_buffer()   # drain the board's cfg echo, or its writes stall and the watchdog reboots it
 
 
 def restore_only():

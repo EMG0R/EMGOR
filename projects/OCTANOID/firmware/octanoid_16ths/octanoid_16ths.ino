@@ -25,6 +25,15 @@
 #include <Adafruit_NeoPixel.h>
 #include <Adafruit_SleepyDog.h>
 #include <FlashStorage_SAMD.h>
+#include <Adafruit_TinyUSB.h>
+
+// USB-MIDI in (neuralgrid, EMGOR 2026-12-02): ch 12 notes 36-43 = arms 1-8. Velocity is IGNORED:
+// every strike uses that arm's own strength from the settings (EMGOR: not paired to intensity). Hits go through the same lookahead queue + fire() limits as
+// the sequencer. While MIDI notes arrive (2 s window) the internal sequencer is silent; cfg.run untouched.
+Adafruit_USBD_MIDI usbMidi;
+const uint8_t MIDI_CH = 11, MIDI_NOTE0 = 36;
+const uint32_t MIDI_HOLD_MS = 2000;
+uint32_t midiAt = 0; bool midiSeen = false;
 
 const uint32_t PULSE_MIN_US = 5000, PULSE_MAX_US = 100000, MIN_OFF_US = 30000;
 const float    DUTY_MAX = 0.25, BURST_MS = 3000.0;
@@ -55,8 +64,8 @@ void newDefaults() {   // fields added in v0105
 void defaults() {
   cfg.magic = MAGIC; cfg.bpm = 120; cfg.pulse_us = 30000;
   cfg.div = 4; cfg.mode = 0; cfg.dens = 100; cfg.swing = 0; cfg.human = 0; cfg.vel = 0;
-  cfg.mut = 0; cfg.rat = 0; cfg.poly = 1; cfg.len = 16; cfg.en = 0xFF; cfg.run = 1;
-  const uint16_t demo[NARM] = {0x1111, 0x0404, 0x2020, 0x0808, 0x4141, 0x0202, 0x8080, 0x1010};
+  cfg.mut = 0; cfg.rat = 0; cfg.poly = 3; cfg.len = 16; cfg.en = 0xFF; cfg.run = 0;   // boots silent: blank control mode (EMGOR 2026-12-02)
+  const uint16_t demo[NARM] = {0, 0, 0, 0, 0, 0, 0, 0};   // blank pattern (no random/demo on a fresh board)
   const uint8_t k[NARM] = {3, 5, 2, 7, 3, 4, 5, 2}, n[NARM] = {8, 16, 5, 12, 7, 9, 13, 6};
   for (int a = 0; a < NARM; a++) { cfg.seq[a] = demo[a]; cfg.ek[a] = k[a]; cfg.eN[a] = n[a]; cfg.er[a] = 0; cfg.apul[a] = 30; }
   cfg.bias = 0; for (int a = 0; a < NARM; a++) cfg.sit[a] = 0;
@@ -72,10 +81,12 @@ uint32_t lastOff[NARM], lastLeak = 0;
 uint8_t lastArm = 0; int8_t dir = 1;
 bool dirty = false; uint32_t dirtyAt = 0;
 
-struct Pend { uint32_t t; uint8_t m; bool used; } q[64];
+struct Pend { uint32_t t; uint8_t m; bool used; uint8_t v; } q[64];
 
 inline uint8_t R100() { return random(100); }
-bool ser() { return (bool)Serial; }
+// Only print when the host is actually draining the port: a CDC write blocks while the host's buffer is full,
+// and a port held open but unread (a restore script) blocked loop() past the 1 s watchdog -> reboot, settings lost.
+bool ser() { return (bool)Serial && Serial.availableForWrite() >= 64; }
 
 // ---------- hardware ----------
 extern uint8_t onMask;
@@ -95,6 +106,13 @@ uint32_t armPulse(uint8_t a) {
   if (p < mn) p = mn;                                                             // velocity never goes below the arm's minimum
   return constrain(p, (int32_t)PULSE_MIN_US, (int32_t)PULSE_MAX_US);
 }
+// Launch lead for arm a: align (travel) + wake (a rested plunger starts slow on static friction, so it leaves
+// early by the same `wake` ms it gets as extra pulse). Capped at the lookahead so a hit is never launched late.
+uint32_t leadUs(int a) {
+  uint32_t l = (uint32_t)cfg.lat[a] * 1000;
+  if (cfg.wake && (micros() - lastOff[a]) > (uint32_t)cfg.wakeS * 1000000UL) l += (uint32_t)cfg.wake * 1000;
+  return min(l, LOOKAHEAD_US);
+}
 uint8_t limitPoly(uint8_t m) {
   uint8_t cap = constrain(cfg.poly, 1, HARD_MAX_ON);
   while (__builtin_popcount(m) > cap) { uint8_t b; do b = random(NARM); while (!(m & (1 << b))); m &= ~(1 << b); }
@@ -103,8 +121,25 @@ uint8_t limitPoly(uint8_t m) {
 // Non-blocking pulses: fire() switches coils on and records each arm's off-time; service() (called every loop)
 // switches them off on time. Nothing ever waits on a pulse, so no hit is delayed by another arm's pulse length.
 uint8_t onMask = 0; uint32_t offAt[NARM];
-void writeOut() { mcp.writeGPIOA(onMask); }
+// Write and read back: a dropped I2C write (5 V sag) used to leave a coil latched on with nothing retrying it.
+void writeOut() { for (int i = 0; i < 3; i++) { mcp.writeGPIOA(onMask); if (mcp.readGPIOA() == onMask) return; } }
+// Stuck-on guard (2026-12-02): every 20 ms read the driver; any output on that the firmware didn't switch on
+// is forced off and reported {"stuck":mask}. Also caps any coil at PULSE_MAX_US + 20 ms whatever offAt says.
+uint32_t lastGuard = 0;
+void guard() {
+  uint32_t now = micros();
+  if (now - lastGuard < 20000) return;
+  lastGuard = now;
+  uint8_t rb = mcp.readGPIOA(), extra = rb & ~onMask;
+  if (extra) {
+    for (int i = 0; i < 3; i++) { mcp.writeGPIOA(onMask); if ((mcp.readGPIOA() & ~onMask) == 0) break; }
+    if (ser()) { Serial.print("{\"stuck\":"); Serial.print(extra); Serial.println("}"); }
+  }
+  for (int a = 0; a < NARM; a++)
+    if ((onMask & (1 << a)) && (int32_t)(now - offAt[a]) > (int32_t)(PULSE_MAX_US + 20000)) offAt[a] = now;  // service() drops it next
+}
 void service() {
+  guard();
   if (!onMask) return;
   uint32_t now = micros(); uint8_t off = 0;
   for (int a = 0; a < NARM; a++) if ((onMask & (1 << a)) && (int32_t)(now - offAt[a]) >= 0) off |= 1 << a;
@@ -125,7 +160,7 @@ void fire(uint8_t m, bool manual = false, uint32_t ovr = 0) {
     if (onMask & (1 << a)) { bad |= 1 << a; why = "busy"; continue; }            // still mid-pulse
     if ((now - lastOff[a]) < MIN_OFF_US) { bad |= 1 << a; why = "rate"; continue; }
     if (heat[a] + p[a] / 1000.0 * (1 - DUTY_MAX) > BURST_MS) { bad |= 1 << a; why = "thermal"; continue; }
-    if (__builtin_popcount(onMask | ok | (1 << a)) > HARD_MAX_ON) { bad |= 1 << a; why = "poly"; continue; }  // supply cap across overlapping pulses
+    if (__builtin_popcount(onMask | ok | (1 << a)) > (manual ? HARD_MAX_ON : constrain(cfg.poly, 1, HARD_MAX_ON))) { bad |= 1 << a; why = "poly"; continue; }  // coils on at once, all modes + MIDI (EMGOR 2026-12-02: max 3)
     ok |= 1 << a;
   }
   if (bad) { skipped += __builtin_popcount(bad);
@@ -191,7 +226,7 @@ void arr8(const char* k, const uint8_t* v, bool sgn = false) {
   Serial.print(']');
 }
 void report() {
-  if (!ser()) return;
+  if (!ser() || Serial.availableForWrite() < 192) return;
   Serial.print("{\"cfg\":1,\"bpm\":"); Serial.print(cfg.bpm, 1);
   Serial.print(",\"pulse\":"); Serial.print(cfg.pulse_us); Serial.print(",\"bias\":"); Serial.print(cfg.bias);
   const char* k[] = {"div","mode","dens","swing","human","vel","mut","rat","poly","len","en","run"};
@@ -345,6 +380,8 @@ void handle(char* s) {
 uint32_t stepUs() { return (uint32_t)(60000000.0 / (cfg.bpm * cfg.div)); }
 
 void setup() {
+  usbMidi.begin();     // before Serial: composite CDC (flash.py updater) + MIDI
+  if (TinyUSBDevice.mounted()) { TinyUSBDevice.detach(); delay(10); TinyUSBDevice.attach(); }   // re-enumerate so the host sees the MIDI interface
   Serial.begin(115200);
   px.begin(); px.setBrightness(20);
   Cfg st; EEPROM.get(0, st);
@@ -352,6 +389,7 @@ void setup() {
   else if (st.magic == MAGIC_PREV) { cfg = st; cfg.magic = MAGIC; newDefaults(); markDirty(); }   // keep tuning, add new fields
   else defaults();
   for (int i = 0; i < NARM; i++) cfg.lat[i] = constrain(cfg.lat[i], 0, LOOKAHEAD_US / 1000);
+  cfg.run = 0;   // ALWAYS boot with the internal sequencer stopped: only hits from MIDI/serial (EMGOR 2026-12-02)
   if (cfg.wake > 30) cfg.wake = 8; cfg.wakeS = constrain(cfg.wakeS, 1, 60);
   cfg.pulse_us = constrain(cfg.pulse_us, PULSE_MIN_US, PULSE_MAX_US);
   for (int i = 0; i < NARM; i++) cfg.apul[i] = constrain(cfg.apul[i], PULSE_MIN_US / 1000, PULSE_MAX_US / 1000);
@@ -374,6 +412,12 @@ void loop() {
   static uint32_t next = micros(), lastSt = 0;
   Watchdog.reset();
   service();
+  // USB recovery (2026-12-02): on replug the host often fails SET_CONFIGURATION (error -62, 5 V sag) and gives up, leaving
+  // no serial/MIDI port. Unconfigured for 6 s -> drop off the bus and re-attach, so the host enumerates again. Never mid-pulse.
+  { static uint32_t lost = 0;
+    if (TinyUSBDevice.mounted()) lost = 0;
+    else if (!lost) lost = millis() | 1;
+    else if (millis() - lost > 6000 && !onMask) { TinyUSBDevice.detach(); delay(50); TinyUSBDevice.attach(); lost = millis() | 1; } }
   while (Serial.available()) {
     char ch = Serial.read();
     if (ch == '\n' || ch == '\r') { if (ll) { line[ll] = 0; handle(line); ll = 0; } }
@@ -390,11 +434,26 @@ void loop() {
   }
 
   uint32_t now = micros();
-  { uint8_t due = 0; for (auto& p : q) if (p.used && (int32_t)(now - p.t) >= 0) { p.used = false; due |= p.m; }
+  { uint8_t pk[4];
+    while (usbMidi.readPacket(pk)) {
+      uint8_t st = pk[1], n = pk[2], v = pk[3];
+      if ((st & 0xF0) == 0x90 && (st & 0x0F) == MIDI_CH && v && n >= MIDI_NOTE0 && n < MIDI_NOTE0 + NARM) {
+        uint8_t a = n - MIDI_NOTE0; midiAt = millis(); midiSeen = true;
+        // notes arriving within 3 ms are one chord: they share the first one's strike time (USB/host jitter removed)
+        static uint32_t chordT = 0; uint32_t nu = micros();
+        if (nu - chordT > 3000) chordT = nu;
+        uint32_t ta = chordT + LOOKAHEAD_US - leadUs(a);
+        for (auto& p : q) if (!p.used) { p = {ta, (uint8_t)(1 << a), true, v}; break; }
+      }
+    }
+    now = micros(); }
+  { uint8_t due = 0; for (auto& p : q) if (p.used && (int32_t)(now - p.t) >= 0) {
+      p.used = false; due |= p.m; }
     if (due) fire(due); }
+  const bool midiLive = midiSeen && millis() - midiAt < MIDI_HOLD_MS;
 
   static uint32_t frac = 0;                      // step length in 1/256 us, so the tempo never drifts from rounding
-  if (!cfg.run) { next = micros(); frac = 0; return; }
+  if (!cfg.run || midiLive) { next = micros(); frac = 0; return; }
   if ((int32_t)(now - next) < 0) return;
   uint32_t su = stepUs();
   uint32_t s = stepIdx++;
@@ -410,8 +469,8 @@ void loop() {
   uint32_t t = stepT + LOOKAHEAD_US + ((s & 1) ? (uint32_t)(su * cfg.swing / 200.0) : 0) + (cfg.human ? random(cfg.human * 1000UL) : 0);
   bool rat = cfg.rat && R100() < cfg.rat;
   for (int a = 0; a < NARM; a++) if (m & (1 << a)) {
-    uint32_t ta = t - (uint32_t)cfg.lat[a] * 1000;                // strike time minus this arm's travel = launch time
-    for (auto& p : q) if (!p.used) { p = {ta, (uint8_t)(1 << a), true}; break; }
-    if (rat) for (auto& p : q) if (!p.used) { p = {ta + su / 2, (uint8_t)(1 << a), true}; break; }
+    uint32_t ta = t - leadUs(a);                                  // strike time minus this arm's travel (+ wake lead) = launch time
+    for (auto& p : q) if (!p.used) { p = {ta, (uint8_t)(1 << a), true, 0}; break; }
+    if (rat) for (auto& p : q) if (!p.used) { p = {ta + su / 2, (uint8_t)(1 << a), true, 0}; break; }
   }
 }

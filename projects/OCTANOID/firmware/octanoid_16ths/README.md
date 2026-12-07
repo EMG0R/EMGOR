@@ -62,3 +62,11 @@ Board emits `{"h":mask}` hits, `{"p":step}`, `{"st":1,"heat":[..]}` every 300 ms
 - **Wake boost**: an arm idle longer than `wakeS` s gets `wake` ms extra on its next hit (static friction on rested plungers). Defaults 8 ms / 3 s.
 - Settings from v0104 migrate on boot (tuning kept, new fields defaulted).
 - Commands: `l <arm> <ms>` align · `s wake <0..30>` · `s wakeS <1..60>`.
+
+## neuralgrid build (2026-12-02/07, -D- NEURALGRID, EMGOR's pick over the 946856e rebuild)
+- USB-MIDI (TinyUSB composite CDC+MIDI): ch 12, notes 36-43 = arms 1-8. Velocity is NOT paired to the hit: every strike uses the arm's own strength from the page.
+- Notes arriving within 3 ms share one strike time (chord snap). A rested arm (> `wakeS`) launches `wake` ms early as well as getting `wake` ms extra pulse.
+- `poly` caps coils on at once in every mode incl. MIDI (default 3). Boots silent (run 0).
+- Stuck-on guard: every coil-off is read back + retried; every 20 ms the driver is read and any output the firmware didn't switch on is forced off and reported `{"stuck":mask}`; no coil stays on past 120 ms.
+- USB: re-enumerates if the host leaves it unconfigured 6 s (5 V sag on plug-in). Serial prints are skipped when the host isn't draining the port (a held-but-unread port used to block loop() past the 1 s watchdog -> reboot -> unsaved settings lost).
+- flash.py: finds /dev/ttyACM* on Linux, fuser fallback for lsof, restore drains the board's cfg echo after each command.
