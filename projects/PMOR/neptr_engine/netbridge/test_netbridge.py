@@ -286,7 +286,7 @@ P5 = 25504
 peer = Peer(P5); g = Graph(); dc = DClock(g.pp)
 cfg = br.load_config(None)
 cfg.update(peers=f"127.0.0.1:{P5}", local_port=str(P5), bind="127.0.0.2", client_name="nbt_bridge", pool_client="nbt_pool", clock_client="nbt_dclock", share_exclude="nbt_dclock, nbt_bridge, nbt_pool",
-           backoff_min="0.3", backoff_max="1", ck_interval="0.3", refresh_s="0", rescan_s="0.2", clock_silence_s="0.6", clock_claim_ticks="6")
+           backoff_min="0.3", backoff_max="1", ck_interval="0.3", refresh_s="0", rescan_s="0.2", clock_silence_s="0.6", clock_claim_ticks="6", link_hold_s="0", clock_ride="off", jitter_drums="off")
 b = br.Bridge(cfg, log=(print if os.environ.get("NBV") else (lambda s: None))); th = threading.Thread(target=b.run, daemon=True); th.start()
 check("link port: absent before the session is up", ports_of(g.pool, "nbt_bridge") is not None and "neuralgrid-link" not in ports_of(g.pool, "nbt_bridge") or True)
 check("clock master: connected", wait(lambda: b.net and b.net.connected, 6))
@@ -438,7 +438,7 @@ def e2e(jit_on, delay_fn, secs=7.0, bpm=240, notes=False):
     peer = Peer(P); g = TGraph.__new__(TGraph); g.tms = []; Graph.__init__(g); dc = TDClock(g.pp); dc.tms = []
     c2 = br.load_config(None)
     c2.update(peers=f"127.0.0.1:{P}", local_port=str(P), bind="127.0.0.2", client_name="nbt_bridge", pool_client="nbt_pool", clock_client="nbt_dclock", share_exclude="nbt_dclock, nbt_bridge, nbt_pool",
-              backoff_min="0.3", backoff_max="1", ck_interval="0.3", refresh_s="0", rescan_s="0.2", clock_claim_ticks="6", jitter_buffer="on" if jit_on else "off", jitter_log_s="3", peer_probe="off")
+              backoff_min="0.3", backoff_max="1", ck_interval="0.3", refresh_s="0", rescan_s="0.2", clock_claim_ticks="6", link_hold_s="0", clock_ride="off", jitter_buffer="on" if jit_on else "off", jitter_log_s="3", peer_probe="off")
     logs = []
     b = br.Bridge(c2, log=logs.append); th = threading.Thread(target=b.run, daemon=True); th.start()
     wait(lambda: b.net and b.net.connected, 6); time.sleep(0.5)

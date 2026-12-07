@@ -50,7 +50,7 @@ class ClockJitter:
         self.lat: Deque[Tuple[float, float]] = deque()                         # (arrival, lateness) over late_win
         self.lat_sorted: List[float] = []; self._lat_dirty = 0
         self.playout = self.fixed / 1e3 if self.fixed is not None else self.start_s
-        self.last_release = 0.0; self.last_arrival: Optional[float] = None
+        self.last_release = 0.0; self.last_arrival: Optional[float] = None; self.last_ts_s = 0.0; self.last_nominal = 0.0
         self._bad_run = 0; self._nonmono = 0; self._cnt = 0
         self._chk_t: Optional[float] = None; self._chk_ext = 0; self._good_checks = 0
         if log: self.resets += 1; self.reset_count_log.append(why)
@@ -69,9 +69,13 @@ class ClockJitter:
                 if delta < 0: self._nonmono += 1
                 self.ext += delta
         self.last_ts = ts32; self._cnt += 1
-        ts_s = self.ext / TS_HZ
+        ts_s = self.ext / TS_HZ; self.last_ts_s = ts_s
         d = arrival - ts_s
-        # window minimum
+        # window minimum. Time stands still while the link is dead: a gap > 0.5 s shifts the stored arrivals forward, so the pre-gap minimum survives it (otherwise the window empties
+        # and the backlog that follows -- late by the gap length -- becomes the "true" offset)
+        if self.last_arrival is not None and arrival - self.last_arrival > 0.5:
+            g = arrival - self.last_arrival
+            self.minq = deque((a_ + g, d_) for a_, d_ in self.minq); self._gap_until = arrival + 0.5
         while self.minq and self.minq[-1][1] >= d: self.minq.pop()
         self.minq.append((arrival, d))
         while self.minq[0][0] < arrival - self.offset_win: self.minq.popleft()
@@ -83,18 +87,21 @@ class ClockJitter:
             else: self.applied += max(-self.slew, min(self.slew, diff))
         late = max(0.0, d - self.applied)
         # discontinuity: far later than the offset for many packets in a row = new sender epoch (arrival is moving, ts is not)
-        self._bad_run = self._bad_run + 1 if late > 2.0 else 0
-        if self._bad_run >= 8: self._disc("lateness > 2 s for 8 packets", arrival, True); self.last_release = max(self.last_release, arrival); return arrival, "raw"
+        self._bad_run = self._bad_run + 1 if late > 10.0 else 0              # (a WiFi gap's backlog is late by the gap length, 1-5 s: not a discontinuity)
+        if self._bad_run >= 8: self._disc("lateness > 10 s for 8 packets", arrival, True); self.last_release = max(self.last_release, arrival); return arrival, "raw"
         self.last_arrival = arrival
-        self._check(arrival)
+        if late > self.max_s or arrival < self._gap_until: self._chk_t = None      # backlog after a gap: the stamps are old by design, not a rate error; the rate check restarts on the first on-time packet
+        else: self._check(arrival)
         # lateness window
-        self.lat.append((arrival, late)); self._lat_dirty += 1
-        while self.lat[0][0] < arrival - self.late_win: self.lat.popleft(); self._lat_dirty += 1
+        if self._gap_until and arrival < self._gap_until: pass                           # the backlog burst right after a gap is not path jitter
+        elif late <= self.max_s: self.lat.append((arrival, late)); self._lat_dirty += 1    # beyond the cap = gap backlog / hopeless: counted late+capped, kept out of the p99 (it would pin the playout at the cap)
+        while self.lat and self.lat[0][0] < arrival - self.late_win: self.lat.popleft(); self._lat_dirty += 1
         self._ilat.append(late)
         self._adapt()
         self.n += 1; self._in += 1
         if not self.usable: self.last_release = max(self.last_release, arrival); return arrival, "raw"
-        rel = max(ts_s + self.applied + self.playout, self.last_release)
+        self.last_nominal = ts_s + self.applied + self.playout                  # this tick's slot on the release timeline (before the late clamp)
+        rel = max(self.last_nominal, self.last_release)
         state = "ok"
         if rel < arrival:
             self.late += 1; self._ilate += 1; state = "late"
@@ -152,6 +159,7 @@ class ClockJitter:
         self._chk_t, self._chk_ext, self._nonmono, self._cnt = arrival, self.ext, 0, 0
 
     fb_reason = ""
+    _gap_until = 0.0
 
     # -- reporting -------------------------------------------------------------------------------
     def report(self, now: float) -> str:
@@ -161,3 +169,22 @@ class ClockJitter:
              f"mode={'on' if self.usable else 'FALLBACK(' + self.fb_reason + ')'}")
         self._ilate = self._icapped = self._in = 0
         return s
+
+
+class TempoFit:
+    """Period of the grid's F8 stream on the SENDER's timeline (stamps), median of the last `n` consecutive differences: robust to a lost packet (a 2x gap) and to
+    jitter (stamps are scheduled times). Used to free-run the clock through a short WiFi gap. Valid range 20-300 BPM."""
+    def __init__(self, n: int = 48):
+        self.n = n; self.d: Deque[float] = deque(maxlen=n); self.last: Optional[float] = None
+    def add(self, ts_s: float) -> None:
+        if self.last is not None:
+            dt = ts_s - self.last
+            if 0.5 * 60.0 / 300 / 24 <= dt <= 2.5 * 60.0 / 20 / 24: self.d.append(dt)
+            else: self.d.clear()                                  # discontinuity: forget
+        self.last = ts_s
+    def period(self) -> Optional[float]:
+        if len(self.d) < 12: return None
+        v = sorted(self.d); m = v[len(v) // 2]
+        return m if 60.0 / 300 / 24 <= m <= 60.0 / 20 / 24 else None
+    def bpm(self) -> Optional[float]:
+        p = self.period(); return None if p is None else 60.0 / 24 / p

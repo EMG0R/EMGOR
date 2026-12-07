@@ -17,7 +17,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 import alsa_midi as am
 from alsa_midi import PortCaps, PortType, Address
 from initiator import Initiator
-from jitter import ClockJitter
+from jitter import ClockJitter, TempoFit
 
 ALLOWED_CH = (8, 10, 14)                       # ch9, ch11, ch15 (0-based)
 RT_OUT = (0xF8, 0xFA, 0xFB, 0xFC, 0xF2)
@@ -38,6 +38,9 @@ DEFAULTS = {
     "jitter_log_s": "10",
     "peer_probe": "on",                          # several peers = priority list: a higher one is used only while it answers a ping; exactly one session at a time
     "peer_probe_s": "5",
+    "jitter_drums": "on",                        # ch9 (drums) rides the same stamped timeline as the clock; ch11/ch15 stay on arrival
+    "clock_ride": "on",                          # hold the clock master through a short gap: free-run the last fitted tempo, no release/FC/FA; session loss alone does not release
+    "link_hold_s": "8",                          # keep the `neuralgrid-link` port this long after the session drops (a WiFi blip must not put the engine OFF)
 }
 
 
@@ -84,7 +87,8 @@ class ClockGate:
     echo guard: a claim that dies by SILENCE within 5 s is what a reflection of our own clock looks like (the stream stops the moment we stop sending ours, which the
     master state does), so claims are locked out for `lockout_s`. FC and link loss are not strikes."""
     SHORT_CLAIM_S = 5.0
-    def __init__(self, claim_ticks: int = 12, silence_s: float = 1.0, lockout_s: float = 10.0):
+    def __init__(self, claim_ticks: int = 12, silence_s: float = 1.0, lockout_s: float = 10.0, ride: bool = False):
+        self.ride = ride                                  # True: a lost session alone does not release the claim (the bridge free-runs; silence_s still does)
         self.claim_ticks, self.silence_s, self.lockout_s = claim_ticks, silence_s, lockout_s
         self.master = False; self.since = 0.0; self.last_f8: Optional[float] = None; self.streak = 0
         self.lockout_until = 0.0; self.last_role = 0.0; self.claims = 0; self.strikes = 0; self.refused = 0
@@ -122,6 +126,7 @@ class ClockGate:
         return []
 
     def link_down(self, now: float) -> list:
+        if self.ride: return []
         self.streak = 0; self.last_f8 = None
         return self._release(now, False) if self.master else []
 
@@ -182,7 +187,7 @@ class Bridge:
         self.net: Optional[Initiator] = None
         self._stop = threading.Event()
         self.inq: queue.Queue = queue.Queue()
-        self.gate = ClockGate(int(cfg["clock_claim_ticks"]), float(cfg["clock_silence_s"]), float(cfg["clock_lockout_s"]))
+        self.gate = ClockGate(int(cfg["clock_claim_ticks"]), float(cfg["clock_silence_s"]), float(cfg["clock_lockout_s"]), ride=on(cfg["clock_ride"]) and on(cfg["jitter_buffer"]))
         self.clock_master = on(cfg["clock_master"])
         self.up = False                                      # session UP (net thread writes, main thread reads)
         self.clock_port = None; self.link_port = None; self.clk_dst: Set[Tuple[int, int]] = set()
@@ -191,7 +196,11 @@ class Bridge:
         if on(cfg["jitter_buffer"]):
             po = cfg["playout_ms"].strip().lower()
             self.jit = ClockJitter(playout_ms=None if po in ("auto", "") else float(po), max_ms=float(cfg["playout_max_ms"]))
-        self.queue = None; self._jit_log_at = 0.0; self._last_rel = 0.0
+        self.queue = None; self._jit_log_at = 0.0; self._last_rel = 0.0; self._burst = 0; self._burst_log_at = 0.0
+        self.drums = on(cfg["jitter_drums"]); self.ride = on(cfg["clock_ride"]) and self.jit is not None
+        self.link_hold = float(cfg["link_hold_s"])
+        self.fit = TempoFit(); self.free: Optional[dict] = None; self._f8_rel = 0.0; self._down_since: Optional[float] = None; self.drop_until = 0.0
+        self.stats.update({"clk_free": 0, "clk_dup": 0, "drum_sched": 0})
 
     # -- seq graph helpers
     def _clients(self):
@@ -277,19 +286,72 @@ class Bridge:
                 self.stats["clk_out"] += 1
             now = time.monotonic(); rel = now
             if self.jit is not None and self.queue is not None:
-                if a == "role": rel = max(now, self.jit.last_release)
-                elif ts is not None and arrival is not None: rel = self.jit.feed(ts, arrival)[0]
-                rel = max(rel, self._last_rel + 0.00005 if self._last_rel > now else rel)     # strictly ordered in the kernel queue (relative stamps differ by a few us)
-            try:
-                if rel - now > 0.0002 or self._last_rel > now:   # future: the kernel queue releases it, no Python wakeup involved
+                if a == "role": rel = max(now, self.jit.last_release, self._last_rel)
+                elif ts is not None and arrival is not None:
+                    rel = self.jit.feed(ts, arrival)[0]
+                    if v == 0xF8:
+                        self.fit.add(self.jit.last_ts_s)
+                        nom = self.jit.last_nominal; per = self.fit.period() or 0.0139
+                        if self.free is not None and nom >= now - 0.5 * per:      # a LIVE tick (not backlog): stop generating; ticks up to what was already generated are still dups
+                            self.drop_until = self.free["last"]; self.free = None
+                            self.log(f"netbridge: clock: grid back after free-run ({self.stats['clk_free']} ticks generated)")
+                        cov = self.free["last"] if self.free is not None else self.drop_until
+                        if cov and nom <= cov + 0.5 * per: self.stats["clk_dup"] += 1; self.stats["clk_out"] -= 1; self._f8_rel = max(self._f8_rel, cov); continue
+                        self.drop_until = 0.0
+                        self._f8_rel = self.jit.last_nominal                  # the grid slot (not the possibly late-clamped release): free-run continues ON this grid
+            self._out(ev, self.clock_port, rel, now)
+
+    def _out(self, ev, port, rel: float, now: float, ordered: bool = True) -> None:
+        """Send now, or through the seq queue at monotonic time `rel` (kernel releases it; absolute stamp from a bracketed queue-clock reading). Strictly ordered.
+        A subscriber that vanishes mid-fanout makes the write fail with ENODEV AFTER the kernel already delivered the event to every other subscriber (deliver_to_subscribers
+        saves the first error and carries on). alsa-lib then KEEPS the event in its output buffer, so every later drain re-sent it (duplicates to the good subscribers) and
+        failed again, and everything queued behind it never left: 373 errors / 5 s of dropped drums and clock when DUODECIMUS re-enumerated. Fix: on error drop_output() (the
+        failed event is not retried, the rest of the stream is untouched) and log the destinations once per burst."""
+        try:
+            if self.queue is not None and ordered:
+                if self._last_rel > now: rel = max(rel, self._last_rel + 0.00005)         # strictly ordered in the kernel queue (relative stamps differ by a few us)
+                if rel - now > 0.0002 or self._last_rel > now:
                     self._last_rel = rel
-                    m0 = time.monotonic(); st = self.queue.get_status(); m1 = time.monotonic()      # queue clock <-> CLOCK_MONOTONIC, bracketed (a few us)
+                    m0 = time.monotonic(); st = self.queue.get_status(); m1 = time.monotonic()
                     qt = st.real_time.seconds + st.real_time.nanoseconds * 1e-9
                     ev.relative = False; ev.time = am.RealTime(max(qt, rel + qt - (m0 + m1) / 2))
-                    self.client.event_output(ev, queue=self.queue, port=self.clock_port); self.stats["clk_sched"] += 1
-                else: self.client.event_output(ev, port=self.clock_port)
-                self.client.drain_output()
-            except am.ALSAError as e: self.log(f"netbridge: clock output: {e}")
+                    self.client.event_output(ev, queue=self.queue, port=port); self.client.drain_output(); self.stats["clk_sched"] += 1; return
+            self.client.event_output(ev, port=port); self.client.drain_output()
+        except am.ALSAError as e:
+            try: self.client.drop_output()
+            except Exception: pass
+            self.stats["out_err"] = self.stats.get("out_err", 0) + 1; self._burst += 1
+            t = time.monotonic()
+            if t - self._burst_log_at > 2.0:
+                self._burst_log_at = t
+                try:
+                    me = self.client.client_id; subs = []
+                    for pn, pt in (('out', self.out_port), ('clock', self.clock_port)):
+                        for sb in self.client.list_port_subscribers(Address(me, pt.port_id), am.SubscriptionQueryType.READ): subs.append(f"{pn}->{sb.addr.client_id}:{sb.addr.port_id}")
+                    names = {c.client_id: c.name for c in self._clients()}
+                    subs = [f"{x.split('->')[0]}->{names.get(int(x.split('->')[1].split(':')[0]), '?')}({x.split('->')[1]})" for x in subs]
+                except Exception as e2: subs = [f"(subscriber query failed: {e2})"]
+                self.log(f"netbridge: output ENODEV-type error on port {port.port_id}: {e}; failed event dropped (the others already got it), stream continues; destinations now: {', '.join(subs)}; errors so far {self.stats['out_err']}")
+
+    def _is_drum(self, m: bytes) -> bool: return self.drums and self.jit is not None and self.queue is not None and (m[0] & 15) == 8
+
+    def _free_run(self, now: float) -> None:
+        """Master, and the release timeline has run dry (the next tick is due and no real F8 covered it: a WiFi gap longer than the playout): tick on the fitted tempo, on the
+        grid's own timeline, no role flip, no FC/FA. Real ticks that arrive later for the part already generated are dropped as dups; the first one beyond it ends the free-run.
+        Normal operation never gets here: real ticks are scheduled playout ahead of now."""
+        g = self.gate
+        if not (self.ride and self.clock_master and g.master and self.queue is not None and g.last_f8 is not None and self._f8_rel > 0): self.free = None; return
+        per = self.fit.period()
+        if per is None: return
+        base = self.free["last"] if self.free is not None else self._f8_rel
+        if base + per + 0.003 > now: return                      # dry only when the next tick is overdue by 3 ms (a real tick still gets its chance: the playout is p99 lateness; a late real one is dropped as a dup)
+        if self.free is None:
+            self.free = {"last": base, "period": per}
+            self.log(f"netbridge: clock: no F8 for {now - g.last_f8:.2f} s: FREE-RUN at {60.0/24/per:.1f} BPM (master held, no release)")
+        f = self.free; f["period"] = per
+        while f["last"] + f["period"] <= now + 0.03:                 # scheduled ahead through the seq queue at the exact slot time (the loop wakes every 10 ms)
+            f["last"] += f["period"]; self.stats["clk_free"] += 1; self.stats["clk_out"] += 1
+            self._out(am.ClockEvent(), self.clock_port, max(f["last"], now), now)
 
     def on_net_midi(self, m: bytes, ts: Optional[int] = None, arrival: Optional[float] = None) -> None:
         if len(m) == 1 and m[0] in CLOCK_IN and self.clock_master:
@@ -304,8 +366,14 @@ class Bridge:
             if off and self.note_off.get(key): self.stats["dup_off"] = self.stats.get("dup_off", 0) + 1; return
             self.note_off[key] = off
         self.stats["in_pass"] += 1
-        try: self.client.event_output(bytes_to_ev(m), port=self.out_port); self.client.drain_output()   # event_output_direct alone does not flush in alsa-midi 1.0.4
-        except am.ALSAError as e: self.stats["out_err"] = self.stats.get("out_err", 0) + 1; self.log(f"netbridge: output: {e} (a subscriber left mid-drain; event dropped)")
+        try:
+            ev = bytes_to_ev(m); now = time.monotonic(); rel = now
+            if self.drums and self.jit is not None and self.queue is not None and (m[0] & 15) == 8:       # ch9 = drums: same stamped timeline as the clock
+                if ts is not None and arrival is not None: rel = self.jit.feed(ts, arrival)[0]
+                else: rel = max(now, self.jit.last_release, self._last_rel)                                 # (the link-loss release set): after everything pending
+                self.stats["drum_sched"] += 1
+            self._out(ev, self.out_port, rel, now, ordered=(rel > now or self._is_drum(m)))
+        except Exception as e: self.log(f"netbridge: note path error: {e!r}")
 
     def on_seq_event(self, ev) -> None:
         dst_port = getattr(ev, "dest", None).port_id if getattr(ev, "dest", None) is not None else -1
@@ -349,7 +417,7 @@ class Bridge:
         ignore = (am.ClientStartEvent, am.ClientExitEvent, am.PortStartEvent, am.PortExitEvent, am.PortSubscribedEvent, am.PortUnsubscribedEvent, am.ClientChangeEvent, am.PortChangeEvent)
         fds = [self.client._fd, self.wake_r]
         while not self._stop.is_set():
-            select.select(fds, [], [], max(0.0, min(0.25, nxt - time.monotonic())))
+            select.select(fds, [], [], max(0.0, min(0.01 if (self.ride and self.gate.master) else 0.25, nxt - time.monotonic())))
             try: os.read(self.wake_r, 4096)
             except (BlockingIOError, OSError): pass
             while True:                                       # inbound from the net
@@ -357,10 +425,12 @@ class Bridge:
                 except queue.Empty: break
                 if m is LINK_DOWN:
                     self._emit_clock(self.gate.link_down(time.monotonic()))
-                    if self.jit is not None: self.jit.reset("link down")
+                    if self.jit is not None and not self.ride: self.jit.reset("link down")
                 elif isinstance(m, tuple): self.on_net_midi(*m)
                 else: self.on_net_midi(m)
-            if self.clock_master: self._emit_clock(self.gate.tick(time.monotonic()))
+            if self.clock_master:
+                self._emit_clock(self.gate.tick(time.monotonic()))
+                if self.ride: self._free_run(time.monotonic())
             self._sync_link_port()
             if self.jit is not None and time.monotonic() >= self._jit_log_at:
                 if self._jit_log_at and self.jit.n: self.log("netbridge: " + self.jit.report(time.monotonic()))
@@ -377,14 +447,20 @@ class Bridge:
         self.net.stop(); self.client.close()
 
     def _sync_link_port(self) -> None:
-        """Port `neuralgrid-link` exists only while the AppleMIDI session is UP. Creating/deleting it announces PORT_START/PORT_EXIT to the graph; pmor-engine keys on it."""
-        if self.up and self.link_port is None:
-            self.link_port = self.client.create_port(self.cfg["link_port"], PortCaps.READ | PortCaps.SUBS_READ, PortType.MIDI_GENERIC | PortType.APPLICATION)
-            self.log("netbridge: session UP: link port created")
-        elif not self.up and self.link_port is not None:
-            try: self.link_port.close()
-            except Exception as e: self.log(f"netbridge: link port close: {e}")
-            self.link_port = None; self.log("netbridge: session DOWN: link port removed")
+        """Port `neuralgrid-link` exists only while the AppleMIDI session is UP, plus link_hold_s after it drops (a WiFi blip must not send pmor-engine OFF: it would decay its tails
+        and drop the clock lock). Creating/deleting it announces PORT_START/PORT_EXIT to the graph; pmor-engine keys on it."""
+        now = time.monotonic()
+        if self.up:
+            self._down_since = None
+            if self.link_port is None:
+                self.link_port = self.client.create_port(self.cfg["link_port"], PortCaps.READ | PortCaps.SUBS_READ, PortType.MIDI_GENERIC | PortType.APPLICATION)
+                self.log("netbridge: session UP: link port created")
+        elif self.link_port is not None:
+            if self._down_since is None: self._down_since = now; self.log(f"netbridge: session DOWN: link port held {self.link_hold:.0f} s")
+            if now - self._down_since >= self.link_hold:
+                try: self.link_port.close()
+                except Exception as e: self.log(f"netbridge: link port close: {e}")
+                self.link_port = None; self._down_since = None; self.log("netbridge: session DOWN: link port removed")
 
     def _net_midi_ts(self, m: bytes, ts: int, arrival: float) -> None:   # net thread: arrival was stamped at recv, before any queueing here
         self.inq.put((m, ts, arrival))
