@@ -32,7 +32,7 @@ public:
         for (int i = 0; i < 16; i++) { dT_[i] = -1; dS_[i] = -1; } for (int i = 0; i < 128; i++) { nT_[i] = -1; nS_[i] = -1; }
         for (int i = 0; i < 64; i++) map_[i] = -1;
         loadDefaults();
-        for (int k = 0; k < 4; k++) { mv_[k] = 64; mact_[k] = false; }
+        for (int k = 0; k < 4; k++) { mv_[k] = 64; mact_[k] = false; } warpV_ = 64;
     }
 
     // ---- config
@@ -123,6 +123,7 @@ public:
             for (int i = 0; i < 16; i++) { dT_[i] = -1; dS_[i] = -1; }
             memset(padHeld_, 0, sizeof padHeld_); haveBase_ = false; needFsr_ = false;
             for (int k = 0; k < 4; k++) if (mv_[k] != 64 || mact_[k]) { mv_[k] = 64; mact_[k] = false; out_.ev(EX_MACRO, (uint16_t)k, 64.f); }
+            if (warpV_ != 64) { warpV_ = 64; out_.ev(EX_WARP, 0, 64.f); }
             fxSync(); fsrSync();
         }
     }
@@ -139,6 +140,7 @@ private:
     bool     engApplied_[9]; bool needFsr_ = false, drone_ = false;
     bool     applied_[128];       // FX ids currently engaged in the engine by this router
     int16_t  map_[64]; int16_t mlo_[4], mhi_[4];
+    int      warpV_ = 64;                      // TIME WARP last CC116 value
     int      mv_[4]; bool mact_[4];            // macro values (64 neutral) + active (hysteresis)
     bool haveBase_ = false; float base_ = 0.f;
     float    lastFsr_ = -1.f;
@@ -214,6 +216,7 @@ private:
         if (cc < 64) { if (padHeld_[cc] != (v >= 64)) { padHeld_[cc] = v >= 64; fxSync(); } return; }
         if (cc == 64) { base_ = v / 127.f; haveBase_ = true; fsrSync(); return; }
         if (cc >= 112 && cc <= 115) { macro(cc - 112, v); return; }
+        if (cc == 116) { if (v != warpV_) { warpV_ = v; out_.ev(EX_WARP, 0, (float)v); } return; }   // TIME WARP: 64 normal, 32 HALF, 96 DBL, 0 REV; resent with every FA (deduped here)
         ignored++;
     }
     // macros: continuous. The value goes to the engine (PostFx) which owns the wet/dry law; 64 = neutral = bit-dry. No threshold, no FX engage.

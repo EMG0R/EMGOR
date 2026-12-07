@@ -58,6 +58,9 @@ void samplerFireStep(uint16_t mask);
 // Stutter retrigger (fx.cpp's ST4..ST32 / BZZ timer): CHOPS only. The slot's playing voice keeps advancing muted (a shadow playhead); the chops are separate
 // voices; when the stutter releases the chops fade out and the shadow fades back in exactly where the sample would be had it never stuttered.
 void samplerRetrig(uint16_t mask);
+// TIME WARP (neptr_engine): playback multiplier for every sounding sampler voice and for new hits. 1 normal, -1 REV (real backwards read), 0.5 HALF, 2 DBL. The voices'
+// own playheads keep advancing as the shadow, so release lands exactly where the sample would be (7 ms crossfades). Default 1 = bit-identical to before.
+void samplerSetWarp(float m);
 void samplerProcess(const float* inL, float* outL, float* outR, size_t n);
 // TASK 3 (2026-10): "is any voice still sounding" for main.cpp's computeSounding()
 // (MIDI transport gating) -- voice state (SmpVoice/`voices[]`) is otherwise private

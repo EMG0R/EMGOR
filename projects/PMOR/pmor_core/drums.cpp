@@ -43,6 +43,7 @@ static float s_pendVel[N_PADS];
 static volatile uint32_t s_previewMask = 0;
 
 // pad param pages: length/pitch/tone/reverse, one static Param row per pad
+volatile uint8_t g_drums_warp_rev = 0;   // TIME WARP (neptr_engine): REV held -> hits that START now play their time-reversed form (the pad's own REVERSE mode, XOR'd). 0 = bit-identical.
 static float      s_revF[N_PADS];                // float shadow of cfg.reverse (Param needs a float*)
 static Param      s_padParams[N_PADS][5];
 static ParamPage  s_padPages[N_PADS];
@@ -272,7 +273,7 @@ void drumsProcess(float* outL, float* outR, size_t n) {
 
     // sync the REVERSE shadow float -> the bool cfg actually uses
     for (uint8_t pad = 0; pad < N_PADS; pad++)
-        drums.pad[pad].reverse = (s_revF[pad] >= 0.5f);
+        drums.pad[pad].reverse = ((s_revF[pad] >= 0.5f) != (g_drums_warp_rev != 0));
 
     float engVol = clampf(drums.volume, 0.f, ENGINE_VOL_MAX);
     for (uint8_t pad = 0; pad < N_PADS; pad++) ensureLoaded(pad);       // a sound change from any path (UI, host, patch): the new preset's params

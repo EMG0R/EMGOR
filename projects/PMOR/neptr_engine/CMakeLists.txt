@@ -77,7 +77,7 @@ target_link_libraries(test_router pmor_core Threads::Threads)
 target_compile_definitions(test_router PRIVATE NEPTR_FXMAP="${CMAKE_CURRENT_SOURCE_DIR}/data/fxmap.tsv")
 
 # ---- REV gate, clock phase lock, state persistence (offline, real pmor_core)
-foreach(t test_revgate test_clocklock test_state test_body test_control test_gate)
+foreach(t test_revgate test_clocklock test_state test_body test_control test_gate test_stutter_grid test_warp)
   add_executable(${t} tests/${t}.cpp)
   target_include_directories(${t} PRIVATE ${SRC} ${V})
   target_link_libraries(${t} pmor_core Threads::Threads)

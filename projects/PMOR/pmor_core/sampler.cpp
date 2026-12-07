@@ -73,8 +73,20 @@ struct SmpVoice {
     // steal/choke queue: next note to start once this voice's fade-out completes
     int8_t   pending_slot;
     float    pending_vel;
+    // TIME WARP (neptr_engine, 2026-12-07): a SIDE read head. The normal voice above keeps advancing untouched (it IS the shadow: where the sample would be
+    // had nothing happened). While s_warp_m != 1 the audible signal comes from the warp head wpos, moving dir*rate*m per sample (m: -1 REV, 0.5 HALF, 2 DBL).
+    // Every change of m, engage and release crossfades ~7 ms; on release the output is the shadow voice itself, so it lands exactly where the sample would be.
+    bool     w_on;             // audible = warp head
+    float    wpos;             // warp head position (samples into the slot)
+    float    w_m;              // multiplier the head runs at
+    float    xf;               // crossfade weight of the OLD source (1 -> 0)
+    uint8_t  xkind;            // old source: 0 none, 1 = a head at xpos moving xrate/sample, 2 = the shadow voice
+    float    xpos, xrate;
 };
 static SmpVoice voices[SYN_MAX_POLY];
+static volatile float s_warp_m = 1.f;      // set by the engine (samplerSetWarp); 1 = normal. Audio-thread read, one aligned float.
+void samplerSetWarp(float m) { s_warp_m = (m == 0.f ? 1.f : m); }
+static const float WARP_XF_STEP = 1.f / (0.007f * SR);
 static uint32_t s_voice_seq = 0;
 
 // TASK 3 (2026-10): active-voice count for samplerActiveVoices() -- see sampler.h.
@@ -318,6 +330,12 @@ static void startVoice(SmpVoice& v, uint8_t slot, float vel) {
     v.pending_slot = -1;
     v.stut = false; v.mute = v.mute_to = 1.f; v.mute_step = 0.f;
     v.start_id = ++s_voice_seq;
+    v.xf = 0.f; v.xkind = 0; v.xpos = 0.f; v.xrate = 0.f; v.w_on = false; v.w_m = 1.f; v.wpos = v.pos;
+    if (s_warp_m != 1.f) {                 // a hit that STARTS under warp: REV reads the region from its far end backwards (a real reversed sample); HALF/DBL from the start
+        v.w_on = true; v.w_m = s_warp_m;
+        float dw = (float)v.dir * s_warp_m;
+        v.wpos = (s_warp_m < 0.f) ? (dw > 0.f ? v.rs : (v.re > 1.f ? v.re - 1.f : 0.f)) : v.pos;
+    }
     s_active_voice_count++;   // TASK 3: FREE -> active (every startVoice() call is a FREE voice being claimed)
 
     float advance = v.plain ? v.rate : v.formant_ratio;
@@ -505,6 +523,36 @@ void samplerProcess(const float* inL, float* outL, float* outR, size_t n) {
 
             if (v.filt_on) { v.filt_y += (s - v.filt_y) * v.filt_a; s = flushDenorm(v.filt_y); }
             s = flushBad(s);
+
+            {   // ---- TIME WARP side head (idle = two compares) ----
+                const float wm = s_warp_m;
+                if (wm != 1.f || v.w_on || v.xf > 0.f) {
+                    if ((wm != 1.f) != v.w_on || (v.w_on && wm != v.w_m)) {
+                        if (v.w_on) { v.xkind = 1; v.xpos = v.wpos; v.xrate = (float)v.dir * v.rate * v.w_m; }   // leaving / changing: the old audible head fades out
+                        else { v.xkind = 2; v.wpos = v.plain ? v.pos : v.sched_pos; }                               // engaging: the shadow fades out, head starts on it
+                        v.xf = 1.f; v.w_on = (wm != 1.f); v.w_m = wm;
+                    }
+                    float sw = s;
+                    if (v.w_on) {
+                        const bool in = v.wpos >= v.rs && v.wpos < v.re;
+                        if (v.loop) { float reg = v.re - v.rs; if (v.wpos >= v.re) v.wpos -= reg; else if (v.wpos < v.rs) v.wpos += reg; sw = bufRead(slot, v.wpos, len); }
+                        else sw = in ? bufRead(slot, v.wpos, len) : 0.f;
+                        v.wpos += (float)v.dir * v.rate * v.w_m;
+                    }
+                    if (v.xf > 0.f) {
+                        float so = s;
+                        if (v.xkind == 1) {
+                            const bool in = v.xpos >= v.rs && v.xpos < v.re;
+                            if (v.loop) { float reg = v.re - v.rs; if (v.xpos >= v.re) v.xpos -= reg; else if (v.xpos < v.rs) v.xpos += reg; so = bufRead(slot, v.xpos, len); }
+                            else so = in ? bufRead(slot, v.xpos, len) : 0.f;
+                            v.xpos += v.xrate;
+                        }
+                        sw = sw * (1.f - v.xf) + so * v.xf;
+                        v.xf -= WARP_XF_STEP; if (v.xf < 0.f) v.xf = 0.f;
+                    }
+                    s = flushBad(sw);
+                }
+            }
 
             switch (v.state) {
                 case V_FADEIN:

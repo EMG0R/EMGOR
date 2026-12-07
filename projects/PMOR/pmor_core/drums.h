@@ -81,5 +81,6 @@ void drumsProcess(float* outL, float* outR, size_t n);
 // CONTROL plane
 void drumsPreview(uint8_t pad);                     // manual pad hit (calls drumsTrigger via a lock-free flag)
 // editor
+extern volatile uint8_t g_drums_warp_rev;        // see drums.cpp
 const ParamPage* drumsPadPage(uint8_t pad);         // length, pitch, tone (+ reverse as enum)
 const ParamPage* drumsMixPage();                    // 4 group volumes

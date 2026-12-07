@@ -83,6 +83,12 @@ static void test_contract() {
     cc(m, 15, 112, 64); CHECK(s2.last(EX_MACRO, e) && e.v == 64.f, "back to 64 -> EX_MACRO 64");
     cc(m, 15, 113, 120); cc(m, 15, 114, 5); cc(m, 15, 115, 120); CHECK(s2.count(EX_MACRO, 1) == 1 && s2.count(EX_MACRO, 2) == 1 && s2.count(EX_MACRO, 3) == 1 && s2.count(HE_FX_ON) == 0, "CC113/114/115 -> EX_MACRO 1/2/3 only");
     m.sourceGone(SRC_NG); CHECK(s2.count(EX_MACRO, 1) == 2 && s2.count(EX_MACRO, 3) == 2, "neuralgrid gone: every moved macro is sent back to 64");
+    // TIME WARP: neuralgrid ch15 CC116 (64 normal, 32 HALF, 96 DBL, 0 REV) -> EX_WARP, deduped (resent with every FA), back to 64 when neuralgrid is gone
+    { Rec sw; Router w(sw); loadTable(w); cc(w, 15, 116, 64); CHECK(sw.count(EX_WARP) == 0 || sw.count(EX_WARP) == 1, "CC116 64 first: harmless");
+      cc(w, 15, 116, 0); CHECK(sw.last(EX_WARP, e) && e.v == 0.f && sw.count(HE_FX_ON) == 0, "CC116 0 -> EX_WARP 0 (REV)");
+      cc(w, 15, 116, 0); size_t n0 = sw.count(EX_WARP); cc(w, 15, 116, 0); CHECK(sw.count(EX_WARP) == n0, "CC116 resend (FA) is not re-queued");
+      cc(w, 15, 116, 32); CHECK(sw.last(EX_WARP, e) && e.v == 32.f, "CC116 32 -> HALF"); cc(w, 15, 116, 96); CHECK(sw.last(EX_WARP, e) && e.v == 96.f, "CC116 96 -> DBL");
+      w.sourceGone(SRC_NG); CHECK(sw.last(EX_WARP, e) && e.v == 64.f, "neuralgrid gone: warp back to normal"); }
     // momentary slots: engine-owned pads (stutter, HALF/DBL/STOP) go to the engine, the rest to the core; pads that need FSR/lidar floor them while held
     Rec s3; Router q(s3); loadTable(q);
     cc(q, 15, 34, 127); CHECK(s3.count(EX_PAD, 5) == 1 && s3.count(HE_FX_ON) == 0, "slot 34 HALF -> engine pad 5, not a core FX");

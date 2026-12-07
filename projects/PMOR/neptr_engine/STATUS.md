@@ -26,3 +26,5 @@ Not verified live: the wall-clock stamp path of the phase lock, the bridge again
 
 ## 2026-12-07 (neuralgrid master clock + OFF gate)
 Source only; NOT live. netbridge ClockGate + `clock`/`neuralgrid-link` ports, pmor-clock-relay `ng_thread` (PRIME_RECOVERY/midi), engine OFF gate (src/engine_core.h gate, pool_in.h presence, ng_router.h door, conf `ng_gate`, `off_tail_ms`), test_gate + test_presence gate cases. Design and go-live: ACTIVATE.md section 13. `bin/pmor-engine.next` rebuilt (sha in the commit message / report).
+
+2026-12-07b: next binary rebuilt on twink (TIME WARP on sampler voices, grid-locked stutter, ch15 CC116): sha256 a019af63d8ff947b9db533e1dbd5b192266d43f9d88c67561e00c61cc4e6074e. check.sh all PASS except 'netbridge loopback' (venv copied to a scratch path, unrelated). Previous .next kept as bin/pmor-engine.next.bak-20261207b.

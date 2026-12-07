@@ -33,36 +33,62 @@ public:
     void reset() {
         memset(rl_, 0, sizeof rl_); memset(rr_, 0, sizeof rr_); w_ = 0;
         for (int k = 0; k < 4; k++) mv_[k] = 64.f; for (int p = 0; p < P_N; p++) pad_[p] = false;
-        wSt_ = wSpA_ = wSpB_ = wCh_ = wCr_ = wDi_ = LinSlew(); latched_ = false; lpos_ = 0; llen_ = 0; lmul_ = 0.f;
+        wSt_ = wSpA_ = wSpB_ = wCh_ = wCr_ = wDi_ = LinSlew(); stT_ = 0.f; stState_ = ST_IDLE; stArm_ = false; sync_ = false; lastStart_ = -1; stStarts_ = 0; filled_ = 0; latched_ = false; lpos_ = 0; llen_ = 0; lmul_ = 0.f;
         rateA_ = rateB_ = 1.f; tgtA_ = tgtB_ = 1.f; shA_ = Shifter(); shB_ = Shifter(); shB_.d = (float)SHW * 0.25f; chPh_ = 0.f; holdN_ = 0; holdL_ = holdR_ = 0.f; retarget_();
     }
     void macro(int k, float v) { if (k >= 0 && k < 4) { mv_[k] = v; retarget_(); } }
     // LOOP (slot 15, FX id 95): pmor_core's E6_LOOP writes then reads the same ring slot (a pass-through by construction, fx_v2.cpp), so the engine owns it:
     // the last bar is captured at the press and looped while held. Length = 16 steps * (0.25 + 0.75 * FSR) like the core's intended law, FSR = the engine's current
     // FSR target (the router floors it at 0.6 while LOOP is held; neuralgrid's CC64 wins when higher). Fixed at the press so a moving FSR does not restart the loop.
+    // TIME WARP owns HALF/DBL on the sampler voices (real playhead rate, engine_core EX_WARP) while CC116 is off-normal: the output tape-shifter must not stack a second rate change on top.
+    void setWarpOwned(bool on) { warpOwned_ = on; retarget_(); }
     void setFsr(float f) { fsr_ = f < 0.f ? 0.f : f > 1.f ? 1.f : f; }
     void pad(int code, bool on) {
         if (code < 0 || code >= P_N) return;
         if (code == P_LOOP && on && !pad_[P_LOOP]) loopMul_ = 16.f * (0.25f + 0.75f * fsr_);
         pad_[code] = on; retarget_();
     }
-    bool idle() const { return wSt_.idle() && wSpA_.idle() && wSpB_.idle() && wCh_.idle() && wCr_.idle() && wDi_.idle(); }
+    bool idle() const { return stT_ <= 0.f && !stArm_ && wSt_.idle() && wSpA_.idle() && wSpB_.idle() && wCh_.idle() && wCr_.idle() && wDi_.idle(); }
     float wetNow(int which) const { return which == 0 ? wSt_.v : which == 1 ? wSpA_.v : which == 2 ? wSpB_.v : which == 3 ? wCh_.v : which == 4 ? wCr_.v : wDi_.v; }
 
+    // The engine's grid at the START of the block (EngineCore::renderBlock fills it from the core clock AFTER pmorRenderBlock, so it is the phase-locked
+    // grid, never a MIDI arrival time): toBeat = samples (fractional) from the first sample of this block to the next BEAT boundary (abs16 % 4 == 0),
+    // beat = samples per beat (4 steps). valid = false -> the legacy un-gridded behaviour (offline callers without a clock).
+    struct Grid { bool valid = false; double toBeat = 0.0, beat = 0.0; };
+    // Stutter / loop catch window: a press this long after a grid boundary snaps back to that boundary (the slice that ENDED on it is looped, phase-advanced by
+    // the lateness) instead of waiting a whole cell. min(30 ms, half a cell).
+    static constexpr double CATCH_S = 0.030;
+    // stutter state (tests read these)
+    enum StState { ST_IDLE = 0, ST_ARMED, ST_ACTIVE };
+    int stState() const { return stState_; }
+    uint32_t stStartCount() const { return stStarts_; }
+    int64_t lastStartSample() const { return lastStart_; }            // absolute sample (w_ domain) of the first sample of the latest loop start; -1 none
+    uint32_t absSample() const { return w_; }
+    uint32_t stutterLen() const { return llen_; }
+    bool lastStartWasCatch() const { return lastCatch_; }
+
     // in place on the finished engine block. stepSamples = clk.step_samples (the stutter grid).
-    void process(float* L, float* R, size_t n, float stepSamples) {
+    void process(float* L, float* R, size_t n, float stepSamples) { Grid g0; process(L, R, n, stepSamples, g0); }
+    void process(float* L, float* R, size_t n, float stepSamples, const Grid& grid) {
+        stBlock_(n, stepSamples, grid);
         const bool stOn = wSt_.t > 0.f || wSt_.v > 0.f;
-        if (stOn && (!latched_ || lmul_ != mulT_)) latch_(stepSamples, mulT_);
-        if (!stOn) latched_ = false;
+        if (!stOn && !stArm_) { latched_ = false; if (stT_ <= 0.f) stState_ = ST_IDLE; }
         const bool anyOther = !(wSpA_.idle() && wSpB_.idle() && wCh_.idle() && wCr_.idle() && wDi_.idle());
         for (size_t i = 0; i < n; i++) {
             const float dl = L[i], dr = R[i];
             rl_[w_ & RMASK] = dl; rr_[w_ & RMASK] = dr;
             float ol = dl, or_ = dr;
-            if (stOn || wSt_.v > 0.f) {
+            if (stArm_) {                                             // armed: the boundary may fall on THIS sample (sample-exact start)
+                const double c = cellPhase0_ + (double)i; const double cc = c - lg_ * floor(c / lg_);
+                if (cc < 1.0) stFire_();
+            } else if (stState_ == ST_ACTIVE && sync_) {               // keep the repeat locked to the grid cell edge (no drift from the integer slice length)
+                const double c = cellPhase0_ + (double)i; const double cc = c - lg_ * floor(c / lg_);
+                if (cc < 1.0 && lpos_ != 0) lpos_ = 0;
+            }
+            if (wSt_.t > 0.f || wSt_.v > 0.f) {
                 const float w = wSt_.step();
                 if (w > 0.f && latched_) {
-                    const float g = edge_(lpos_, llen_);
+                    const float g = edge_(lpos_, llen_, sync_ ? 32u : 96u);
                     ol += w * (ll_[lpos_] * g - dl); or_ += w * (lr_[lpos_] * g - dr);
                     if (++lpos_ >= llen_) lpos_ = 0;
                 }
@@ -84,7 +110,7 @@ public:
                 }
                 if (wd > 0.f) { ol += wd * (fxDistSample(DIST_TANH_ASYM, dl, 8.f) * 1.2f - dl); or_ += wd * (fxDistSample(DIST_TANH_ASYM, dr, 8.f) * 1.2f - dr); }
             }
-            w_++; L[i] = ol; R[i] = or_;
+            w_++; if (filled_ < RING) filled_++; L[i] = ol; R[i] = or_;
         }
     }
 
@@ -102,11 +128,54 @@ private:
         const float p = (float)w - d; const float fl = floorf(p); const uint32_t i0 = (uint32_t)(int32_t)fl & RMASK, i1 = (i0 + 1) & RMASK; const float fr = p - fl;
         return r[i0] + (r[i1] - r[i0]) * fr;
     }
-    static inline float edge_(uint32_t pos, uint32_t len) { const uint32_t e = pos < len - 1 - pos ? pos : len - 1 - pos; return e >= 96 ? 1.f : (float)e / 96.f; }
+    static inline float edge_(uint32_t pos, uint32_t len, uint32_t ef) { const uint32_t e = pos < len - 1 - pos ? pos : len - 1 - pos; return e >= ef ? 1.f : (float)e / (float)ef; }
     void latch_(float stepSamples, float mul) {
         uint32_t len = (uint32_t)(stepSamples * mul); if (len < 512u) len = 512u; if (len > LOOPMAX) len = LOOPMAX;
-        for (uint32_t i = 0; i < len; i++) { const uint32_t p = (w_ - len + i) & RMASK; ll_[i] = rl_[p]; lr_[i] = rr_[p]; }   // the last `len` samples, oldest first
-        llen_ = len; lpos_ = 0; latched_ = true; lmul_ = mul;
+        latchAt_(len, 0); lmul_ = mul;
+    }
+    // slice = the `len` samples that ENDED `back` samples before the write head (oldest first); the loop starts at its first sample
+    void latchAt_(uint32_t len, uint32_t back) {
+        for (uint32_t i = 0; i < len; i++) { const uint32_t p = (w_ - back - len + i) & RMASK; ll_[i] = rl_[p]; lr_[i] = rr_[p]; }
+        llen_ = len; lpos_ = 0; latched_ = true;
+    }
+    // sample-exact start (called from the sample loop, before this sample is written to the ring): loop the slice that ended on this boundary
+    void stFire_() {
+        latchAt_(lenReq_, 0); lmul_ = mulT_; latchedStep_ = stepS_;
+        stState_ = ST_ACTIVE; stArm_ = false; wSt_.inc = 1.f / (0.0015f * SR); wSt_.t = stT_;
+        lastStart_ = (int64_t)w_; lastCatch_ = false; stStarts_++;
+    }
+    // once per block, before the sample loop: decide idle / armed / late-catch / active from the grid
+    void stBlock_(size_t n, float stepSamples, const Grid& grid) {
+        (void)n; stepS_ = stepSamples;
+        if (stT_ <= 0.f) {                                          // released (or never held): cancel an arm, fade the loop out
+            if (stArm_) stArm_ = false;
+            stState_ = ST_IDLE;                                      // a re-press while the loop is still fading out is a fresh, grid-armed engage
+            if (wSt_.t != 0.f) { wSt_.t = 0.f; wSt_.inc = 1.f / (0.005f * SR); }
+            return;
+        }
+        uint32_t len = (uint32_t)(stepSamples * mulT_ + 0.5f); if (len < 512u) len = 512u; if (len > LOOPMAX) len = LOOPMAX; lenReq_ = len;
+        if (!grid.valid || grid.beat <= 0.0) {                      // legacy: no clock -> latch at the block the CC landed in
+            sync_ = false; stArm_ = false;
+            if (!latched_ || lmul_ != mulT_) latch_(stepSamples, mulT_);
+            stState_ = ST_ACTIVE; wSt_.t = stT_; return;
+        }
+        const double stepS = grid.beat * 0.25, per = (double)mulT_ * stepS;
+        sync_ = per <= grid.beat * 1.0001; lg_ = sync_ ? per : grid.beat;
+        double tb = grid.toBeat; if (tb < 0.0) tb = 0.0; if (tb > grid.beat) tb = grid.beat;
+        const double bp0 = grid.beat - tb;                           // samples since the last beat boundary at the first sample of this block
+        cellPhase0_ = bp0 - lg_ * floor(bp0 / lg_);
+        const bool changed = latched_ && (lmul_ != mulT_ || fabsf(stepSamples - latchedStep_) > 0.002f * latchedStep_);
+        if (stState_ == ST_IDLE || !latched_) {                      // fresh engage
+            const double p0 = cellPhase0_, win = CATCH_S * SR < 0.5 * lg_ ? CATCH_S * SR : 0.5 * lg_;
+            if (p0 > 0.0 && p0 <= win && filled_ >= (uint32_t)p0 + len) {
+                const uint32_t back = (uint32_t)(p0 + 0.5);           // the boundary was `back` samples ago: loop the slice that ended there, already `back` samples in
+                latchAt_(len, back); lmul_ = mulT_; latchedStep_ = stepSamples; lpos_ = back % llen_;
+                stState_ = ST_ACTIVE; stArm_ = false; wSt_.inc = 1.f / (0.0015f * SR); wSt_.t = stT_;
+                lastStart_ = (int64_t)w_ - (int64_t)back; lastCatch_ = true; stStarts_++;
+            } else { stState_ = ST_ARMED; stArm_ = true; wSt_.t = 0.f; wSt_.inc = 1.f / (0.0015f * SR); }
+        } else if (changed) {                                        // new length / tempo while playing: re-latch on the next boundary, keep the wet
+            stArm_ = true;
+        } else if (!stArm_) wSt_.t = stT_;                           // depth change only
     }
     static float dep_(float v) { return v >= 64.f ? (v - 64.f) / 63.f : (64.f - v) / 64.f; }
     void retarget_() {
@@ -115,9 +184,9 @@ private:
         static const float PM[5] = {4.f, 2.f, 1.f, 0.5f, 0.5f};
         for (int p = 0; p < 5; p++) if (pad_[p]) { st = 1.f; mul = PM[p]; }
         if (pad_[P_LOOP]) { st = 1.f; mul = loopMul_; }
-        wSt_.t = st; mulT_ = mul;
+        stT_ = st; mulT_ = mul;
         float rb = 0.5f, wb = mv_[1] < 64.f ? d1 : 0.f;
-        if (pad_[P_HALF]) { wb = 1.f; rb = 0.5f; } else if (pad_[P_DBL]) { wb = 1.f; rb = 2.f; } else if (pad_[P_STOP]) { wb = 1.f; rb = 0.06f; }
+        if (pad_[P_HALF] && !warpOwned_) { wb = 1.f; rb = 0.5f; } else if (pad_[P_DBL] && !warpOwned_) { wb = 1.f; rb = 2.f; } else if (pad_[P_STOP]) { wb = 1.f; rb = 0.06f; }
         wSpB_.t = wb; tgtB_ = rb;
         wCh_.t = mv_[1] > 64.f ? d1 : 0.f;
         wCr_.t = mv_[2] < 64.f ? d2 : 0.f; wDi_.t = mv_[2] > 64.f ? d2 : 0.f;
@@ -128,6 +197,9 @@ private:
     float rl_[RING], rr_[RING]; uint32_t w_ = 0;
     float ll_[LOOPMAX], lr_[LOOPMAX]; uint32_t lpos_ = 0, llen_ = 0; bool latched_ = false; float lmul_ = 0.f, mulT_ = 1.f;
     float mv_[4]; bool pad_[P_N]; float fsr_ = 0.f, loopMul_ = 11.2f;
+    float stT_ = 0.f, stepS_ = 0.f, latchedStep_ = 0.f, lg_ = 1.f; double cellPhase0_ = 0.0; uint32_t lenReq_ = 512u, filled_ = 0u, stStarts_ = 0u;
+    bool warpOwned_ = false;
+    int stState_ = ST_IDLE; bool stArm_ = false, sync_ = false, lastCatch_ = false; int64_t lastStart_ = -1;
     LinSlew wSt_, wSpA_, wSpB_, wCh_, wCr_, wDi_;
     float rateA_ = 1.f, rateB_ = 1.f, tgtA_ = 1.f, tgtB_ = 1.f; Shifter shA_, shB_;
     float chPh_ = 0.f, holdL_ = 0.f, holdR_ = 0.f; int holdN_ = 0;

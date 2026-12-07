@@ -35,7 +35,7 @@
 namespace neptr {
 
 // the events pmorhc defines (HE_*) plus engine-level ones
-enum ExEv : uint8_t { EX_FSR = 32, EX_BPM, EX_START, EX_STOP, EX_RESEED, EX_PERFRESET, EX_MACRO, EX_PAD };   // EX_MACRO: id = macro 0..3 (CC112-115), v = CC value 0..127 -> PostFx;  EX_PAD: id = PostFx::Pad code, v = 1 held / 0 released   // EX_PERFRESET: PMOR's ch6 perform state back to the boot defaults (PMOR left)
+enum ExEv : uint8_t { EX_FSR = 32, EX_BPM, EX_START, EX_STOP, EX_RESEED, EX_PERFRESET, EX_MACRO, EX_PAD, EX_WARP };   // EX_MACRO: id = macro 0..3 (CC112-115), v = CC value 0..127 -> PostFx;  EX_PAD: id = PostFx::Pad code, v = 1 held / 0 released   // EX_PERFRESET: PMOR's ch6 perform state back to the boot defaults (PMOR left)
 
 // Who wrote a param (last-writer bookkeeping for the control interface / web UI). Producers set the thread-local tag around their queue() calls (SrcScope);
 // an untagged producer is PS_NONE. The cid is the web client id (echo suppression: a web client is not told about its own write).
@@ -110,6 +110,7 @@ public:
         cq_[w] = { (uint8_t)k, stamp, spp }; cw_.store((w + 1) % CQ, std::memory_order_release); return true;
     }
     const PostFx& post() const { return post_; }
+    float warpMult() const { return warpM_; }
     uint32_t renderedSamples() const { return rendered_; }
     uint32_t pendingParams() const { size_t w = pw_.load(), r = pr_.load(); uint32_t n = 0; for (; r != w; r = (r + 1) % PQ) if (pq_[r].t == pmorhc::HE_PARAM) n++; return n; }   // tests / stats, any thread (approximate)
 
@@ -123,7 +124,7 @@ public:
         pmorSchemaInit();
         fill_ = BLOCK; fsrOwned_ = false; fsrTarget_ = fsrCur_ = 0.f; pmorFsr_ = 0.f;
         memset(pk_, 0, sizeof pk_); pkN_ = 0; revOn_ = false;
-        lock.resetAll(); rendered_ = 0; cr_ = cw_ = 0; post_.reset();
+        lock.resetAll(); rendered_ = 0; cr_ = cw_ = 0; post_.reset(); warpM_ = 1.f; samplerSetWarp(1.f); g_drums_warp_rev = 0;
     }
 
     bool ev(uint8_t t, uint16_t id, float v) override { return queue(t, id, v); }
@@ -223,7 +224,13 @@ public:
             float m = 0.f; for (size_t i = 0; i < n; i++) { float a = fabsf(l[i]), b = fabsf(r[i]); if (a > m) m = a; if (b > m) m = b; }
             pk_[pkN_ % PKN] = m; pkN_++;
         }
-        post_.process(l, r, n, clk.step_samples);               // macros + engine-owned pad FX (post_fx.h); bit-transparent while every wet is 0
+        PostFx::Grid grid;                                      // the engine's phase-locked grid at this block's first sample (core clock, not MIDI arrival)
+        { const double stepQ = (double)clk.step_q / 4294967296.0;
+          if (stepQ > 1.0) {
+              double rem = (double)(int32_t)(clk.next_step_whole - clk.sample_now) + (double)clk.next_step_frac / 4294967296.0; if (rem < 0.0) rem = 0.0;
+              const uint32_t k = (4u - ((clk.abs16 + 1u) & 3u)) & 3u;      // steps from the next 16th boundary to the next beat boundary
+              grid.valid = true; grid.beat = 4.0 * stepQ; grid.toBeat = rem + (double)k * stepQ; } }
+        post_.process(l, r, n, clk.step_samples, grid);               // macros + engine-owned pad FX (post_fx.h); bit-transparent while every wet is 0
         { float a = 0.f, b = 0.f; for (size_t i = 0; i < n; i++) { const float x = fabsf(l[i]), y = fabsf(r[i]); if (x > a) a = x; if (y > b) b = y; }
           if (a > peakL.load(std::memory_order_relaxed)) peakL.store(a, std::memory_order_relaxed); if (b > peakR.load(std::memory_order_relaxed)) peakR.store(b, std::memory_order_relaxed); }
         blocks.fetch_add(1, std::memory_order_relaxed); rendered_ += (uint32_t)n;
@@ -271,6 +278,9 @@ private:
             case EX_STOP:   break;                              // the engine's grid keeps counting; notes are released by the router
             case EX_MACRO:  post_.macro((int)e.id, e.v); break;
             case EX_PAD:    post_.pad((int)e.id, e.v >= 0.5f); break;
+            case EX_WARP: {                                     // TIME WARP, neuralgrid ch15 CC116: 64 normal, 32 HALF, 96 DBL, 0 REV (same quantiser as csound's gkLpWarpM)
+                const float m = e.v < 16.f ? -1.f : e.v < 48.f ? 0.5f : e.v < 80.f ? 1.f : 2.f;
+                warpM_ = m; samplerSetWarp(m); g_drums_warp_rev = (m < 0.f) ? 1 : 0; post_.setWarpOwned(m != 1.f); break; }
             case EX_RESEED: pmorReseed((uint32_t)e.v & 0x0FFFFFFFu); break;
             case EX_PERFRESET:                                  // PMOR gone: its perform state (ch6 CC1/2/3+35/4/8-11/12) must not stay latched in the engine. Boot defaults (fxInit/synthInit).
                 fx.tilt_t = 1.f; syn.perf_env_macro = 0.5f; syn.perf_octave = 0.f; st_.octMsb = 64; st_.octLsb = 0;
@@ -314,7 +324,7 @@ private:
     std::atomic<int64_t> reseed_ {-1};
     std::atomic_flag lk_ = ATOMIC_FLAG_INIT;
     pmorhc::State st_;
-    PostFx post_;
+    PostFx post_; float warpM_ = 1.f;
     uint32_t seed_[4] {0, 0, 0, 0};
     float sl_[BLOCK], sr_[BLOCK]; size_t fill_ = BLOCK;
     bool fsrOwned_ = false; float fsrTarget_ = 0.f, fsrCur_ = 0.f, pmorFsr_ = 0.f;   // pmorFsr_ = PMOR's ch6 CC1 as 0..1
