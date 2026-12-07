@@ -12,11 +12,17 @@ NOTE neuralgrid's responder sends MIDI to <our ip>:<its own data port> (5005), s
 (local_port = 5004) when the peer is neuralgrid. Standard peers (Mac) use the actual source port.
 """
 from __future__ import annotations
-import random, select, socket, struct, threading, time
+import random, select, socket, struct, subprocess, threading, time
 from typing import Callable, List, Optional, Tuple
 import netmidi as nm
 
 Addr = Tuple[str, int]
+
+
+def ping_ok(host: str) -> bool:
+    """One ICMP echo, 1 s. Used ONLY to learn whether a higher-priority path exists; it does not touch the AppleMIDI peer table (an IN would add a second session)."""
+    try: return subprocess.run(["ping", "-c", "1", "-W", "1", host], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3).returncode == 0
+    except Exception: return False
 DOWN, CTRL, DATA, SYNC, UP = "down", "inviting-control", "inviting-data", "syncing", "connected"
 
 
@@ -25,10 +31,18 @@ class Initiator:
                  ssrc: Optional[int] = None, on_midi: Optional[Callable[[bytes], None]] = None,
                  on_state: Optional[Callable[[str, Optional[Addr]], None]] = None,
                  step_timeout: float = 1.5, backoff_min: float = 2.0, backoff_max: float = 60.0,
-                 ck_interval: float = 5.0, ck_misses: int = 3, refresh_s: float = 30.0, log=print):
+                 ck_interval: float = 5.0, ck_misses: int = 3, refresh_s: float = 30.0, log=print,
+                 on_midi_ts: Optional[Callable[[bytes, int, float], None]] = None, probe: bool = False, probe_s: float = 5.0,
+                 probe_fn: Optional[Callable[[str], bool]] = None):
         self.peers, self.name, self.local_port, self.bind = peers, name, local_port, bind
         self.ssrc = ssrc if ssrc is not None else random.getrandbits(32) or 1
         self.on_midi, self.on_state, self.log = on_midi, on_state, log
+        self.on_midi_ts = on_midi_ts                  # (msg, RTP timestamp units, local monotonic arrival); used instead of on_midi when set
+        self.probe, self.probe_s, self.probe_fn = probe, probe_s, probe_fn or ping_ok
+        self.reach: dict = {}                         # host -> (ok, checked_at): only filled by the probe thread
+        self._holdoff: dict = {}                      # host -> not before (a switch to it that did not end UP backs off)
+        self._switching: Optional[Addr] = None
+        self.switches = 0
         self.step_timeout, self.backoff_min, self.backoff_max = step_timeout, backoff_min, backoff_max
         self.ck_interval, self.ck_misses, self.refresh_s = ck_interval, ck_misses, refresh_s
         self.state, self.peer = DOWN, None            # peer = (ip, control_port) of the connected/attempted peer
@@ -55,6 +69,7 @@ class Initiator:
         for s in (self._ctl, self._dat): s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._ctl.bind((self.bind, self.local_port)); self._dat.bind((self.bind, self.local_port + 1))
         self._stop.clear(); self._th = threading.Thread(target=self._run, daemon=True, name="appleMIDI"); self._th.start()
+        if self.probe and len(self.peers) > 1: threading.Thread(target=self._probe_loop, daemon=True, name="appleMIDI-probe").start()
 
     def stop(self, bye: bool = True) -> None:
         if bye and self.state != DOWN and self.peer:
@@ -107,7 +122,10 @@ class Initiator:
             self._backoff = min(self._backoff * 2, self.backoff_max)
 
     def _begin_attempt(self) -> None:
-        if not self._cycle: self._cycle = list(self.peers)
+        if not self._cycle:
+            self._cycle = list(self.peers)
+            if self.probe and len(self._cycle) > 1:                  # wired-first: a higher-priority peer is only tried when the probe saw it answer
+                self._cycle = [p for i, p in enumerate(self._cycle) if i == len(self._cycle) - 1 or self.reach.get(p[0], (False, 0))[0]]
         self.peer = self._cycle.pop(0)
         self._token = random.getrandbits(32); self._set(CTRL)
         self.attempts += 1
@@ -132,6 +150,7 @@ class Initiator:
                 if now - self._alive >= self.ck_interval * self.ck_misses:
                     self._cycle = []; self._fail(f"{self.peer[0]}: peer silent ({now - self._alive:.1f} s, {self._ck_out} CK unanswered)", quick=True); continue
                 if now - self._ck_sent >= self.ck_interval: self._ck_out += 1; self._ck0()
+                if self.probe and self._maybe_switch(now): continue
                 if self.refresh_s and now >= self._refresh_at:
                     self._refresh_at = now + self.refresh_s
                     tk = random.getrandbits(32)
@@ -143,6 +162,28 @@ class Initiator:
                 except OSError: continue
                 self._rx(s, data, addr)
 
+    # ---- wired-first priority. peers are in priority order. EXACTLY ONE session at a time: the old one is closed with BY before the better peer is invited, and
+    # datagrams from any address other than the current peer are ignored (_from_peer), so a stale session on the old path cannot double anything.
+    def _probe_loop(self) -> None:
+        while not self._stop.is_set():
+            for h in {p[0] for p in self.peers[:-1]}:
+                ok = False
+                try: ok = bool(self.probe_fn(h))
+                except Exception: pass
+                self.reach[h] = (ok, time.monotonic())
+            self._stop.wait(self.probe_s)
+
+    def _maybe_switch(self, now: float) -> bool:
+        cur = self.peers.index(self.peer) if self.peer in self.peers else len(self.peers)
+        for p in self.peers[:cur]:
+            ok, at = self.reach.get(p[0], (False, 0.0))
+            if ok and now - at < 3 * self.probe_s and now >= self._holdoff.get(p[0], 0.0):
+                self.log(f"netbridge: higher-priority peer {p[0]} answers: closing session to {self.peer[0]}, switching")
+                self._holdoff[p[0]] = now + 60.0                    # if the switch does not end UP, do not try this peer again for 60 s
+                self._send_by(); self._cycle = [p] + [q for q in self.peers if q != p]; self.peer = None; self._set(DOWN); self._next = now + 0.2; self.switches += 1
+                return True
+        return False
+
     def _from_peer(self, addr: Addr) -> bool:
         return self.peer is not None and addr[0] == self.peer[0]
 
@@ -151,9 +192,13 @@ class Initiator:
         ex = nm.parse_exchange(data)
         if ex is None:
             if self.state == UP: self._alive = self._now()          # RTP-MIDI from the peer proves it is there
-            if self.state == UP and self.on_midi:
+            if self.state == UP and (self.on_midi or self.on_midi_ts):
+                arr = self._now()                                   # taken before parsing: the arrival stamp of the de-jitter
+                ts = struct.unpack(">I", data[4:8])[0] if len(data) >= 8 else 0
                 for m in nm.parse_rtp_midi(data) or []:
-                    try: self.on_midi(m)
+                    try:
+                        if self.on_midi_ts: self.on_midi_ts(m, ts, arr)
+                        else: self.on_midi(m)
                     except Exception: pass
             return
         if ex.command == "OK":

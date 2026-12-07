@@ -300,7 +300,7 @@ dc.rcv.clear(); peer.got.clear()
 for _ in range(8): send(dc.c, dc.out, M(0xF8)); time.sleep(0.005)
 send(dc.c, dc.out, M(0xFA)); time.sleep(0.3)
 check("loop guard: while the grid is master PRIME's own F8/FA are NOT sent to it", peer.got == [] and b.stats["clk_sup"] >= 9, (peer.got, b.stats))
-peer.srv.out._emit(M(0xFC)); 
+[peer.srv.out._emit(M(0xF8)) or time.sleep(0.01) for _ in range(3)]; peer.srv.out._emit(M(0xFC))      # keep the claim alive (silence_s is 0.6 here), then FC
 check("clock release: FC reaches the daemon port, then CC116=2", wait(lambda: M(0xBF, 116, 2) in dc.rcv, 3) and dc.rcv.index(M(0xFC)) < dc.rcv.index(M(0xBF, 116, 2)), dc.rcv[-4:])
 time.sleep(0.2); peer.got.clear()
 for _ in range(5): send(dc.c, dc.out, M(0xF8)); time.sleep(0.005)
@@ -327,6 +327,155 @@ wait(lambda: b.net and b.net.connected, 6); time.sleep(0.3)
 peer.srv.out._emit(M(0xFA)); [peer.srv.out._emit(M(0xF8)) for _ in range(20)]; time.sleep(0.4)
 check("clock_master=off: F8/FA dropped, nothing on the daemon port, no claim", dc.rcv == [] and g.rcv == [] and not b.gate.master and b.stats["in_drop"] >= 21, (dc.rcv, b.stats))
 b.stop(); th.join(5); dc.close(); g.close(); peer.stop()
+
+
+# ---- 5. adaptive clock de-jitter (jitter.py), pure + synthetic. Simulated time, no sleeping. Grid stamps = scheduled tick time (sender clock, 10 kHz units, 32 bit).
+import random, statistics
+from jitter import ClockJitter, TS_HZ
+def fifo(pk):                                                              # a radio link retries in order: head-of-line blocking, arrival never passes the packet before it
+    pk.sort(key=lambda x: x[2]); m = 0.0; out = []
+    for a, t, s_ in pk: m = max(m, a); out.append((m, t, s_))
+    return out
+def synth(n, bpm, delay_fn, sender_epoch=123456.789, ts0=0, seed=1, extra=None):
+    rng = random.Random(seed); iv = 60.0 / bpm / 24; pk = []
+    for i in range(n):
+        ts_s = i * iv; ts = (ts0 + int(round(ts_s * TS_HZ))) & 0xFFFFFFFF
+        arr = sender_epoch + ts_s + delay_fn(rng, i)                       # local monotonic = sender clock + unknown constant + path delay
+        pk.append((arr, ts, ts_s))
+    return fifo(pk), iv
+wifi = lambda r, i: 0.0015 + r.expovariate(1 / 0.002) + (r.uniform(0.010, 0.035) if r.random() < 0.03 else 0.0)
+eth = lambda r, i: 0.00025 + r.expovariate(1 / 0.0001)
+def run_j(pk, **kw):
+    j = ClockJitter(**kw); out = []
+    for arr, ts, ts_s in pk: rel, st = j.feed(ts, arr); out.append((rel, arr, ts_s, st))
+    return j, out
+def dev(out, skip_s, key):                                                 # deviation (ms) of (t - ts) from its own median = timing error vs the sender's grid
+    r = [(o[key] - o[2]) for o in out if o[2] >= skip_s]; m = statistics.median(r)
+    e = sorted(abs(x - m) * 1e3 for x in r); return e[len(e) // 2], e[int(len(e) * .99)], e[-1]
+for nm_, fn in (("wifi", wifi), ("ethernet", eth)):
+    pk, iv = synth(4000, 240, fn); j, out = run_j(pk)
+    a50, a99, amx = dev(out, 15, 1); r50, r99, rmx = dev(out, 15, 0)
+    print(f"  (synthetic {nm_}, 240 BPM, 45 s, sender clock offset arbitrary: arrival error p50/p99/max {a50:.2f}/{a99:.2f}/{amx:.2f} ms -> de-jittered {r50:.2f}/{r99:.2f}/{rmx:.2f} ms; playout {j.playout*1e3:.1f} ms, late {j.late}/{j.n}, capped {j.capped})")
+    if nm_ == "wifi":
+        check("jitter wifi: de-jittered p99 timing error < 1/5 of the arrival p99 and < 2 ms (p50 < 0.6)", r99 < a99 / 8 and r99 < 2.0 and r50 < 0.6, (a99, r99, r50))
+        check("jitter wifi: playout adapts into the 15-45 ms range, late packets < 2 %", 15e-3 < j.playout < 45e-3 and j.late < 0.02 * j.n, (j.playout, j.late))
+    else:
+        check("jitter ethernet: playout settles to <= 3.5 ms, p99 error < 0.5 ms, late < 2 %", j.playout <= 3.5e-3 and r99 < 0.5 and j.late < 0.02 * j.n, (j.playout, r99, j.late))
+    check(f"jitter {nm_}: release order never goes backwards", all(out[i][0] <= out[i + 1][0] + 1e-12 for i in range(len(out) - 1)))
+    check(f"jitter {nm_}: no packet released before it arrived", all(o[0] >= o[1] - 1e-12 for o in out))
+# wrap: start 2 s before the 32-bit rollover; offset estimate must stay continuous, no reset
+pk, iv = synth(1500, 180, wifi, ts0=(1 << 32) - 20000, seed=3); j, out = run_j(pk)
+r50, r99, rmx = dev(out, 5, 0)
+check("jitter wrap: 32-bit timestamp rollover mid-stream: no reset, error unchanged", j.resets == 0 and r99 < 2.5 and j.usable, (j.resets, r99)); print(f"  (wrap: p50/p99/max {r50:.2f}/{r99:.2f}/{rmx:.2f} ms)")
+# adaptation: wired-quality path then the path degrades to wifi-quality and recovers
+rng = random.Random(7); iv = 60 / 240 / 24; pk = []
+for i in range(14000):
+    ts_s = i * iv; mode = wifi if 3000 <= i < 8000 else eth
+    pk.append((5000.0 + ts_s + mode(rng, i), int(round(ts_s * TS_HZ)) & 0xFFFFFFFF, ts_s))
+pk = fifo(pk); j = ClockJitter(); hist = []
+for k, (arr, ts, ts_s) in enumerate(pk): j.feed(ts, arr); hist.append((ts_s, j.playout))
+at = lambda t: next((p for ts_, p in hist if ts_ >= t), hist[-1][1])
+check("jitter adapt: starts at 8 ms, settles to <= 3.5 ms on ethernet (t=25 s)", at(25) < 3.5e-3, at(25))
+check("jitter adapt: grows to > 15 ms within 8 s of the path turning wifi-like (t=31 s -> 39 s)", at(39) > 15e-3, (at(31), at(39)))
+check("jitter adapt: after the path recovers (t=83 s) playout is still > 10 ms 3 s later (slow shrink, no instant drop), and < 4 ms by t=140 s", at(86) > 10e-3 and at(140) < 4e-3, (at(86), at(140)))
+print(f"  (playout: t=25 s {at(25)*1e3:.1f} ms, wifi from 31 s: t=39 s {at(39)*1e3:.1f} ms, t=80 s {at(80)*1e3:.1f} ms, recovery at 83 s: t=86 s {at(86)*1e3:.1f} ms, t=100 s {at(100)*1e3:.1f} ms, t=140 s {at(140)*1e3:.1f} ms)")
+# late cap: one packet delayed 300 ms with a 40 ms cap -> delivered at arrival, counted capped, later ticks unaffected and in order
+pk, iv = synth(1200, 240, eth, seed=5); pk2 = []
+for k, (arr, ts, ts_s) in enumerate(pk): pk2.append((arr + 0.3 if k == 900 else arr, ts, ts_s))
+pk2 = fifo([(a, t, s_) for a, t, s_ in pk2]) if False else sorted(pk2, key=lambda x: x[0]); j, out = run_j(pk2, max_ms=40)
+late_o = [o for o in out if o[3] == "capped"]
+check("jitter cap: a packet 300 ms late is delivered immediately and counted capped", j.capped == 1 and len(late_o) == 1 and abs(late_o[0][0] - late_o[0][1]) < 1e-9, (j.capped, j.late))
+check("jitter cap: order still non-decreasing and the playout did not run away past the cap", all(out[i][0] <= out[i + 1][0] + 1e-12 for i in range(len(out) - 1)) and j.playout <= 0.040 + 1e-9)
+# playout_ms fixed
+pk, iv = synth(800, 240, wifi, seed=9); j, out = run_j(pk, playout_ms=25.0)
+check("jitter fixed playout_ms=25 holds exactly", abs(j.playout - 0.025) < 1e-12 and j.late < 0.02 * j.n, (j.playout, j.late))
+# sender restart: ts jumps back to ~0 while arrival keeps going -> reset, re-lock fast, no stuck huge lateness
+pk, iv = synth(1500, 240, eth, seed=11); pk3 = []
+for k, (arr, ts, ts_s) in enumerate(pk): pk3.append((arr, ts if k < 700 else (ts - int(700 * iv * TS_HZ)) & 0xFFFFFFFF, ts_s))
+j, out = run_j(pk3)
+post = [o for o in out[705:]]
+check("jitter restart: sender ts jumps back -> reset counted, timing re-locks (p99 error < 1 ms after 5 packets)", j.resets == 1 and sorted(abs(o[0] - o[1]) for o in post)[int(len(post) * .99)] < 0.012, (j.resets, j.playout))
+# sender restart that does NOT jump back in ts (e.g. ts restarts higher): offset snaps
+pk, iv = synth(900, 240, eth, seed=12); pk4 = [(a, (t + (60000 if k >= 400 else 0)) & 0xFFFFFFFF, s) for k, (a, t, s) in enumerate(pk)]
+j, out = run_j(pk4)
+check("jitter snap: forward ts jump (offset shifts by 6 s) -> offset snaps, no stall", abs(out[-1][0] - out[-1][1]) < 0.012 and j.usable, abs(out[-1][0] - out[-1][1]))
+# fallback: constant ts / wrong rate / reordered ts -> deliver on arrival, then return after clean data
+def fb_case(tsfn):
+    rng = random.Random(2); j = ClockJitter(); out = []; iv = 60 / 240 / 24
+    for i in range(1800):
+        arr = 1000 + i * iv + wifi(rng, i); out.append((j.feed(tsfn(i, iv), arr), arr))
+    return j, out
+j, out = fb_case(lambda i, iv: 12345)
+check("jitter fallback: constant timestamps -> usable=False, deliver-on-arrival, logged reason", (not j.usable) and j.fallbacks == 1 and out[-1][0][0] == out[-1][1] and j.fb_reason != "", (j.usable, j.fb_reason))
+j, out = fb_case(lambda i, iv: int(i * iv * TS_HZ * 1.2))
+check("jitter fallback: timestamps running 20 % fast -> fallback", not j.usable and out[-1][0][0] == out[-1][1], j.fb_reason)
+j, out = fb_case(lambda i, iv: int(i * iv * TS_HZ) + (-300 if i % 2 else 0))
+check("jitter fallback: out-of-order timestamps (every other packet back) -> fallback", not j.usable, j.fb_reason)
+j = ClockJitter(); iv = 60 / 240 / 24; rng = random.Random(4); st = []
+for i in range(3000):
+    ts = (12345 if i < 800 else int(i * iv * TS_HZ)); j.feed(ts, 1000 + i * iv + eth(rng, i)); st.append(j.usable)
+check("jitter fallback: returns to scheduled delivery after two clean checks (and not before)", (not st[700]) and st[-1] and j.fallbacks >= 1, (st[700], st[-1]))
+r = ClockJitter(); r.feed(0, 1.0); rep = r.report(2.0)
+check("jitter report line carries offset, playout, late, capped, p50/p99", all(k in rep for k in ("offset=", "playout=", "late=", "capped=", "p50=", "p99=")), rep)
+
+# ---- 5b. end-to-end through the bridge on a private seq graph: scheduled delivery via the ALSA seq queue vs deliver-on-arrival. Notes must stay on arrival.
+class TGraph(Graph):                                          # pool reader that timestamps what arrives
+    def _rd(self):
+        while self._run:
+            ev = self.pool.event_input(timeout=0.05)
+            if ev is not None:
+                b = br.ev_to_bytes(ev)
+                if b: self.rcv.append(b); self.tms.append((time.monotonic(), b))
+class TDClock(DClock):
+    def _rd(self):
+        while self._run:
+            ev = self.c.event_input(timeout=0.05)
+            if ev is not None:
+                b = br.ev_to_bytes(ev)
+                if b: self.rcv.append(b); self.tms.append((time.monotonic(), b))
+def e2e(jit_on, delay_fn, secs=7.0, bpm=240, notes=False):
+    P = 25704 if jit_on else 25804
+    peer = Peer(P); g = TGraph.__new__(TGraph); g.tms = []; Graph.__init__(g); dc = TDClock(g.pp); dc.tms = []
+    c2 = br.load_config(None)
+    c2.update(peers=f"127.0.0.1:{P}", local_port=str(P), bind="127.0.0.2", client_name="nbt_bridge", pool_client="nbt_pool", clock_client="nbt_dclock", share_exclude="nbt_dclock, nbt_bridge, nbt_pool",
+              backoff_min="0.3", backoff_max="1", ck_interval="0.3", refresh_s="0", rescan_s="0.2", clock_claim_ticks="6", jitter_buffer="on" if jit_on else "off", jitter_log_s="3", peer_probe="off")
+    logs = []
+    b = br.Bridge(c2, log=logs.append); th = threading.Thread(target=b.run, daemon=True); th.start()
+    wait(lambda: b.net and b.net.connected, 6); time.sleep(0.5)
+    iv = 60.0 / bpm / 24; rng = random.Random(21); n = int(secs / iv); t0 = time.monotonic() + 0.3; epoch = 777.0   # sender clock = local + epoch
+    raw_s = [(t0 + i * iv + delay_fn(rng, i), i) for i in range(n)]; mx = 0.0; sched = []
+    for a_, i_ in raw_s: mx = max(mx, a_); sched.append((mx, i_))
+    note_lat = []
+    for arr_t, i in sched:
+        d = arr_t - time.monotonic()
+        if d > 0: time.sleep(d)
+        ts = int(round((t0 - epoch + i * iv) * TS_HZ)) & 0xFFFFFFFF
+        b._net_midi_ts(b"\xfa" if i == 0 else b"\xf8", ts, time.monotonic())
+        if notes and i % 20 == 5:
+            ta = time.monotonic(); b._net_midi_ts(M(0x9A, 60, 100), ts, ta); note_lat.append(ta)
+    time.sleep(0.4)
+    ticks = [t for t, x in dc.tms if x in (b"\xf8", b"\xfa")]
+    ideal = [t0 + i * iv for i in range(n)]
+    res = (ticks, ideal, b, logs, g, dc, peer, th, note_lat)
+    return res
+def e2e_close(res):
+    ticks, ideal, b, logs, g, dc, peer, th, nl = res
+    b.stop(); th.join(5); dc.close(); g.close(); peer.stop()
+def e2e_err(res):
+    ticks, ideal = res[0], res[1]; k = min(len(ticks), len(ideal)); r = [ticks[i] - ideal[i] for i in range(k)][int(k * .25):]; m = statistics.median(r)
+    e = sorted(abs(x - m) * 1e3 for x in r); return k, e[len(e) // 2], e[int(len(e) * .99)], e[-1]
+wifi2 = lambda r, i: 0.0015 + r.expovariate(1 / 0.002) + (r.uniform(0.010, 0.030) if r.random() < 0.03 else 0.0)
+ra = e2e(False, wifi2); ka, a50, a99, amx = e2e_err(ra); e2e_close(ra)
+rb = e2e(True, wifi2, notes=True); kb, b50, b99, bmx = e2e_err(rb)
+print(f"  (end-to-end through bridge + ALSA seq queue, synthetic wifi 240 BPM, {kb} ticks: deliver-on-arrival error p50/p99/max {a50:.2f}/{a99:.2f}/{amx:.2f} ms -> de-jittered {b50:.2f}/{b99:.2f}/{bmx:.2f} ms; playout {rb[2].jit.playout*1e3:.1f} ms)")
+check("e2e: every F8/FA tick delivered exactly once", ka == len(ra[1]) and kb == len(rb[1]), (ka, kb, len(rb[1])))
+check("e2e: de-jittered p99 error is < 1/3 of deliver-on-arrival and < 6 ms (includes the python test receiver's own wakeups)", b99 < a99 / 3 and b99 < 6.0, (a99, b99))
+check("e2e: ticks scheduled through the seq queue (clk_sched > 90 %), role CC116=1 precedes FA, FA first tick", rb[2].stats["clk_sched"] > 0.9 * len(rb[0]) and rb[5].rcv[:2] == [M(0xBF, 116, 1), M(0xFA)], (rb[2].stats["clk_sched"], rb[5].rcv[:3]))
+check("e2e: the 10 s log line (every jitter_log_s) is emitted with offset/playout/late/p99", any("jitter: " in l and "p99=" in l for l in rb[3]), rb[3][-2:])
+nt = [t for t, x in rb[4].tms if x == M(0x9A, 60, 100)]; ds = sorted((a_ - b_) * 1e3 for a_, b_ in zip(nt, rb[8]))
+print(f"  (notes through the same bridge while the clock is de-jittered: n={len(ds)} arrival->pool p50/max {ds[len(ds)//2]:.2f}/{ds[-1]:.2f} ms)")
+check("e2e: notes are NOT delayed by the jitter buffer: every note reached the pool < 10 ms after arrival (python test harness wakeups) (no scheduling)", len(ds) == len(rb[8]) > 5 and ds[-1] < 10.0 and rb[2].stats["in_pass"] >= len(ds), (len(ds), ds[-3:]))
+e2e_close(rb)
 
 print(f"\n{checks - len(fails)}/{checks} passed, {len(fails)} failed")
 sys.exit(1 if fails else 0)

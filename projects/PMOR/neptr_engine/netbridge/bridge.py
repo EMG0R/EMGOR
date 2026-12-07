@@ -17,6 +17,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 import alsa_midi as am
 from alsa_midi import PortCaps, PortType, Address
 from initiator import Initiator
+from jitter import ClockJitter
 
 ALLOWED_CH = (8, 10, 14)                       # ch9, ch11, ch15 (0-based)
 RT_OUT = (0xF8, 0xFA, 0xFB, 0xFC, 0xF2)
@@ -31,6 +32,12 @@ DEFAULTS = {
     "clock_master": "on",                        # off = F8/FA/FC from the session are dropped as before
     "clock_claim_ticks": "12", "clock_silence_s": "1.0", "clock_lockout_s": "10",
     "link_port": "neuralgrid-link",
+    "jitter_buffer": "on",                       # de-jitter the CLOCK only (F8/FA/FC re-timed from the sender's RTP stamps); notes/CCs always pass on arrival
+    "playout_ms": "auto",                        # auto = adaptive (p99 of lateness + headroom) or a fixed number of ms
+    "playout_max_ms": "60",                      # cap: a clock packet later than ts+offset+cap is delivered at once and counted `capped`
+    "jitter_log_s": "10",
+    "peer_probe": "on",                          # several peers = priority list: a higher one is used only while it answers a ping; exactly one session at a time
+    "peer_probe_s": "5",
 }
 
 
@@ -179,7 +186,12 @@ class Bridge:
         self.clock_master = on(cfg["clock_master"])
         self.up = False                                      # session UP (net thread writes, main thread reads)
         self.clock_port = None; self.link_port = None; self.clk_dst: Set[Tuple[int, int]] = set()
-        self.stats.update({"clk_in": 0, "clk_out": 0, "clk_sup": 0})
+        self.stats.update({"clk_in": 0, "clk_out": 0, "clk_sup": 0, "clk_sched": 0})
+        self.jit: Optional[ClockJitter] = None
+        if on(cfg["jitter_buffer"]):
+            po = cfg["playout_ms"].strip().lower()
+            self.jit = ClockJitter(playout_ms=None if po in ("auto", "") else float(po), max_ms=float(cfg["playout_max_ms"]))
+        self.queue = None; self._jit_log_at = 0.0; self._last_rel = 0.0
 
     # -- seq graph helpers
     def _clients(self):
@@ -252,7 +264,9 @@ class Bridge:
 
     # -- events
     # -- clock master path (ClockGate): everything goes out of the `clock` port; nothing here touches the pool
-    def _emit_clock(self, acts: list) -> None:
+    def _emit_clock(self, acts: list, ts: Optional[int] = None, arrival: Optional[float] = None) -> None:
+        """ts/arrival (RTP stamp units, local monotonic) re-time the F8/FA/FC of this packet: ALSA seq queue, event released at ts + offset + playout.
+        Role events (CC116) keep their place in the order: released no earlier than the last scheduled event."""
         for a, v in acts:
             if a == "role":
                 ev = am.ControlChangeEvent(channel=15, param=116, value=v)
@@ -261,12 +275,25 @@ class Bridge:
             else:
                 ev = {0xF8: am.ClockEvent, 0xFA: am.StartEvent, 0xFC: am.StopEvent}[v]()
                 self.stats["clk_out"] += 1
-            try: self.client.event_output(ev, port=self.clock_port); self.client.drain_output()
+            now = time.monotonic(); rel = now
+            if self.jit is not None and self.queue is not None:
+                if a == "role": rel = max(now, self.jit.last_release)
+                elif ts is not None and arrival is not None: rel = self.jit.feed(ts, arrival)[0]
+                rel = max(rel, self._last_rel + 0.00005 if self._last_rel > now else rel)     # strictly ordered in the kernel queue (relative stamps differ by a few us)
+            try:
+                if rel - now > 0.0002 or self._last_rel > now:   # future: the kernel queue releases it, no Python wakeup involved
+                    self._last_rel = rel
+                    m0 = time.monotonic(); st = self.queue.get_status(); m1 = time.monotonic()      # queue clock <-> CLOCK_MONOTONIC, bracketed (a few us)
+                    qt = st.real_time.seconds + st.real_time.nanoseconds * 1e-9
+                    ev.relative = False; ev.time = am.RealTime(max(qt, rel + qt - (m0 + m1) / 2))
+                    self.client.event_output(ev, queue=self.queue, port=self.clock_port); self.stats["clk_sched"] += 1
+                else: self.client.event_output(ev, port=self.clock_port)
+                self.client.drain_output()
             except am.ALSAError as e: self.log(f"netbridge: clock output: {e}")
 
-    def on_net_midi(self, m: bytes) -> None:
+    def on_net_midi(self, m: bytes, ts: Optional[int] = None, arrival: Optional[float] = None) -> None:
         if len(m) == 1 and m[0] in CLOCK_IN and self.clock_master:
-            self.stats["clk_in"] += 1; self._emit_clock(self.gate.on_rt(m[0], time.monotonic())); return
+            self.stats["clk_in"] += 1; self._emit_clock(self.gate.on_rt(m[0], time.monotonic()), ts, arrival); return
         if not inbound_ok(m): self.stats["in_drop"] += 1; return
         # Redundant note-off guard: neuralgrid was seen sending ~4000 pkt/s of repeated identical note-offs (2026-11-26), which overran every pool reader
         # (arcade supervisor, csound). A note-off whose previous event on that (ch, note) was already a note-off changes nothing downstream: drop it.
@@ -309,8 +336,13 @@ class Bridge:
         self.net = Initiator(parse_peers(cfg["peers"]), name=cfg["session_name"], local_port=int(cfg["local_port"]), bind=cfg["bind"],
                              on_midi=self._net_midi, on_state=self._net_state, log=self.log,
                              backoff_min=float(cfg["backoff_min"]), backoff_max=float(cfg["backoff_max"]), ck_interval=float(cfg["ck_interval"]),
-                             ck_misses=int(cfg["ck_misses"]), refresh_s=float(cfg["refresh_s"]))
-        self.rescan(); self.net.start()
+                             ck_misses=int(cfg["ck_misses"]), refresh_s=float(cfg["refresh_s"]),
+                             on_midi_ts=self._net_midi_ts, probe=on(cfg["peer_probe"]), probe_s=float(cfg["peer_probe_s"]))
+        if self.jit is not None:
+            self.queue = self.client.create_queue("neuralgrid-clock"); self.queue.start(); self.client.drain_output()
+        try: self.rescan()
+        except Exception as e: self.log(f"netbridge: first rescan: {e}")      # a client vanishing mid-scan must not kill the bridge thread; the 2 s timer repeats it
+        self.net.start()
         if threading.current_thread() is threading.main_thread():
             for s in (signal.SIGINT, signal.SIGTERM): signal.signal(s, lambda *_: self.stop())
         rescan_s = float(cfg["rescan_s"]); nxt = time.monotonic() + rescan_s
@@ -323,10 +355,16 @@ class Bridge:
             while True:                                       # inbound from the net
                 try: m = self.inq.get_nowait()
                 except queue.Empty: break
-                if m is LINK_DOWN: self._emit_clock(self.gate.link_down(time.monotonic()))
+                if m is LINK_DOWN:
+                    self._emit_clock(self.gate.link_down(time.monotonic()))
+                    if self.jit is not None: self.jit.reset("link down")
+                elif isinstance(m, tuple): self.on_net_midi(*m)
                 else: self.on_net_midi(m)
             if self.clock_master: self._emit_clock(self.gate.tick(time.monotonic()))
             self._sync_link_port()
+            if self.jit is not None and time.monotonic() >= self._jit_log_at:
+                if self._jit_log_at and self.jit.n: self.log("netbridge: " + self.jit.report(time.monotonic()))
+                self._jit_log_at = time.monotonic() + float(self.cfg["jitter_log_s"])
             while self.client.event_input_pending(True):      # events from the seq graph
                 ev = self.client.event_input(timeout=0.01)
                 if ev is None or isinstance(ev, ignore): continue
@@ -347,6 +385,11 @@ class Bridge:
             try: self.link_port.close()
             except Exception as e: self.log(f"netbridge: link port close: {e}")
             self.link_port = None; self.log("netbridge: session DOWN: link port removed")
+
+    def _net_midi_ts(self, m: bytes, ts: int, arrival: float) -> None:   # net thread: arrival was stamped at recv, before any queueing here
+        self.inq.put((m, ts, arrival))
+        try: os.write(self.wake_w, b"x")
+        except OSError: pass
 
     def _net_midi(self, m: bytes) -> None:                    # net thread
         self.inq.put(m)
