@@ -13,6 +13,8 @@
 //   state = PATH|off (~/demiurge/state/pmor_engine_state.json: latches/macros/CC64/params remembered across restarts)
 //   clock_lead_ms = -20..40 (0: grid is held this much earlier than the followed ticks; PMOR's own CLKLEAD is added while PMOR is connected)
 //   coalesce_ms = 0..50 (8: the same drum pad / synth note struck by PMOR and neuralgrid within this window is ONE hit; 0 = off)
+//   ng_gate = on|off (on: the engine is OFF unless neptr-netbridge reports a live neuralgrid session (seq port `neuralgrid-link`): silent, no DSP, no clock lock, no TEMPO/JOIN toward PMOR,
+//             params kept; back ON by itself when the session returns. off = always on, neuralgrid detected by client name as before)   off_tail_ms = 0..30000 (4000: render this long after the gate closes so tails decay)
 //   body_sync = on|off (on: Demiurge tempo -> PMOR TEMPO, JOIN when PMOR connects while Demiurge plays, role=master guard; needs the demiurge_clock client)
 // The stage's seq client name must equal the stage file's basename (the launcher wires Midi Through <-> `<basename>:0`): the file is pmor_engine.
 #pragma once
@@ -101,6 +103,9 @@ static int cmdRun(int argc, char** argv) {
 
     // MIDI thread (pool reader). Optional pin + FIFO so a stuck core never delays note-ons; the audio thread is PipeWire's.
     static PoolIn pool(router, &core); pool.body = &body;
+    pool.ngGate = get("ng_gate", "on") != "off";
+    { int tm = atoi(get("off_tail_ms", "4000").c_str()); core.offTailSamples = (uint32_t)(tm < 0 ? 0 : tm > 30000 ? 30000 : tm) * 48u; }
+    if (pool.ngGate) { core.startClosed(); router.active = false; pool.active = false; }          // boot straight into OFF; the first presence scan opens it when a session is up
     std::thread mt([&]() {
         const int cpu = atoi(get("cpu", "-1").c_str()); if (cpu >= 0) { cpu_set_t s; CPU_ZERO(&s); CPU_SET(cpu, &s); sched_setaffinity(0, sizeof s, &s); }
         const int rtp = atoi(get("rt", "0").c_str()); if (rtp > 0) { struct sched_param sp; sp.sched_priority = rtp; if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0) fprintf(stderr, "pmor-engine: SCHED_FIFO %d refused\n", rtp); }
@@ -148,8 +153,8 @@ static int cmdRun(int argc, char** argv) {
         usleep(100000);
         if (wire) { wire->linkChanged(); if (host.state.load() != pmorhost::Client::READY) body.linkLost(); }
         if (++tick % 100 == 0) {
-            fprintf(stderr, "pmor-engine: cb=%u overrun=%u worst=%.1f%% of budget xrun=%u midi_events=%u dropped_ev=%u pmor=%u ng=%u\n", g_cb.load(), g_overrun.load(), g_worst_ppm.load() / 1e4,
-                    g_xrun.load(), pool.events.load(), core.dropped.load(), pool.pmorPresent.load(), pool.ngPresent.load());
+            fprintf(stderr, "pmor-engine: cb=%u overrun=%u worst=%.1f%% of budget xrun=%u midi_events=%u dropped_ev=%u pmor=%u ng=%u gate=%s active=%d asleep=%d sleeps=%u\n", g_cb.load(), g_overrun.load(), g_worst_ppm.load() / 1e4,
+                    g_xrun.load(), pool.events.load(), core.dropped.load(), pool.pmorPresent.load(), pool.ngPresent.load(), pool.ngGate ? "on" : "off", pool.active.load() ? 1 : 0, core.asleepNow.load() ? 1 : 0, core.sleeps.load());
             uint32_t fm, fp, fx; const uint32_t fn = core.lock.ferr(&fm, &fp, &fx);
             fprintf(stderr, "pmor-engine: lock=%s running=%d ferr_us=%u/%u/%u n=%u snaps=%u slews=%u starts=%u spp=%u drops=%u rev_gated=%u bpm=%.2f state_writes=%u\n", core.lockOn ? "on" : "off", (int)core.lock.running(), fm, fp, fx, fn,
                     core.lock.snaps, core.lock.slews, core.lock.starts, core.lock.sppRepos, core.lockDrops.load(), core.revGated.load(), clk.bpm, store ? store->writes.load() : 0u);

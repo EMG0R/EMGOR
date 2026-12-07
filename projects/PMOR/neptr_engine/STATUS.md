@@ -23,3 +23,6 @@ Not verified live: the wall-clock stamp path of the phase lock, the bridge again
 
 ## 2026-11-26 (audit pass, README.md)
 `bin/pmor-engine.next` rebuilt on twink, sha256 431ecaf44a1345d9168468439c8b95fe1e8e50696d314b749548f19af806c2e5 (the live binary is cfdf9a42...; the old candidate is kept as bin/pmor-engine.live-cfdf9a42). Adds: engine-owned LOOP (slot 15), NaN/inf event refusal, state-write retry. check.sh ALL PASS (goldens bit-exact, test_state, test_router, test_body, test_control, netbridge 47/47, LOOP, RT cost). Netbridge (file edit, live after its restart): link-loss detection 6 s (was 12 s), re-invite 0.2 s after, release of neuralgrid's held notes/FX on link loss, CK-silence + pool-share export tests. Web: command-injection fix for preset/sample names, 413 closes the connection; pmor-web restarted (the running process predated /api/status). Consolidated README.md.
+
+## 2026-12-07 (neuralgrid master clock + OFF gate)
+Source only; NOT live. netbridge ClockGate + `clock`/`neuralgrid-link` ports, pmor-clock-relay `ng_thread` (PRIME_RECOVERY/midi), engine OFF gate (src/engine_core.h gate, pool_in.h presence, ng_router.h door, conf `ng_gate`, `off_tail_ms`), test_gate + test_presence gate cases. Design and go-live: ACTIVATE.md section 13. `bin/pmor-engine.next` rebuilt (sha in the commit message / report).

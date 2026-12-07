@@ -85,6 +85,7 @@ step "pmor-engine links JACK/ALSA/liblo (ldd, not run)" bash -c "ldd $B/pmor-eng
 
 # ---- REV gate / clock phase lock / state persistence (offline, real pmor_core)
 step "revgate (REV with a silent last beat passes dry; REV with audio is bit-identical to the core)" bash -c "$LIM $B/test_revgate | tee $B/test_revgate.log | tail -1 | grep -q '^0 failed'"
+step "OFF gate (no neuralgrid session): tail then exact silence, params kept, wake, router door, default path bit-identical (test_gate)" bash -c "$LIM $B/test_gate | tee $B/test_gate.log | tail -1 | grep -q '^0 failed'"
 for i in 0 1 2 3 4 5; do step "clocklock scenario $i (pmor_core clock is process-global: one scenario per process)" bash -c "$LIM $B/test_clocklock $i | tee $B/test_clocklock$i.log | tail -1 | grep -q '^0 failed'"; done
 state_rt() { local d; d=$(mktemp -d /tmp/neptr_state_XXXXXX); $LIM "$B/test_state" write "$d/s.json" "$d/a.f32" >/dev/null && $LIM "$B/test_state" restore "$d/s.json" "$d/b.f32" >/dev/null && $LIM "$B/test_state" control "$d/c.f32" \
     && cmp -s "$d/a.f32" "$d/b.f32" && ! cmp -s "$d/a.f32" "$d/c.f32" && [ "$("$B/f32stat" "$d/a.f32" | awk '{print ($4>0)}')" = 1 ] && echo "  restored process renders bit-identical to the writer (sha $(sha256sum "$d/a.f32" | cut -c1-12)), audible, and differs from a no-restore control"; local rc=$?; rm -rf "$d"; return $rc; }

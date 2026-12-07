@@ -73,7 +73,9 @@ public:
     int fxForSlot(int s) const { return (s >= 0 && s < 64) ? map_[s] : -1; }
 
     // ---- input: one channel message. PC passes d2 = 0.
+    std::atomic<bool> active {true};            // false = the engine is OFF (no neuralgrid session): every pool message is dropped at the door
     void in(int st, int d1, int d2) {
+        if (!active.load(std::memory_order_relaxed)) return;
         std::lock_guard<std::recursive_mutex> lk(mu_);
         if (st < 0x80 || st >= 0xF0) { realtime((uint8_t)st); return; }
         const int c = st & 15, kind = st & 0xF0;
@@ -84,6 +86,7 @@ public:
         ignored++;
     }
     void realtime(uint8_t b) {
+        if (!active.load(std::memory_order_relaxed)) return;
         std::lock_guard<std::recursive_mutex> lk(mu_);
         if (b == 0xFC) { releaseAllNotes(); out_.ev(EX_STOP, 0, 0.f); }
         else if (b == 0xFA && followClock) out_.ev(EX_START, 0, 0.f);

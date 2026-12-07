@@ -1,6 +1,12 @@
 """neptr-netbridge: PRIME <-> neuralgrid MIDI over AppleMIDI, wired into the Demiurge ALSA-seq graph.
 
   inbound  (neuralgrid -> pool): ch9/ch11/ch15 channel messages only (+CC123 on them) -> seq client `neuralgrid-in` port 0 -> Midi Through 14:0.
+  inbound clock (EMGOR 2026-12-07, grid PMOR mode = clock MASTER): F8/FA/FC (nothing else) from the session never enter the pool. ClockGate elects the session as master and
+    emits them, plus ch16 CC116 role flips (1 = demiurge_clock follows, 2 = master again), on port 2 `clock` of `neuralgrid-in`, subscribed DIRECTLY to demiurge_clock's `in`
+    port and (by the clock relay) to the loopback tempo meter. The pool strips the sender, so a pool F8 could not be told from hardware PMOR / our own echo and would reach
+    pmor-clock-relay's hardware forward (double clock). While the grid is master PRIME's own clock is not sent to it (loop guard).
+  link port: port `neuralgrid-link` exists on the client only while the AppleMIDI session is UP (the client itself stays in the graph while the peer is gone);
+    pmor-engine treats that port as "neuralgrid present" and is OFF without it.
   outbound (PRIME -> neuralgrid): ONLY demiurge_clock's realtime (F8 FA FB FC F2), subscribed straight from the demiurge_clock client (not via the pool).
   share_pool (default off): PRIME's local pool sources' channel messages -> peer. See POOL_SHARING.md.
 Everything else is dropped. Pure helpers (inbound_ok, ev_to_bytes, bytes_to_ev) are unit-tested without sockets.
@@ -22,6 +28,9 @@ DEFAULTS = {
     "share_pool": "off", "share_exclude": "demiurge_clock, neuralgrid-in, Midi Through, System",
     "backoff_min": "2", "backoff_max": "10", "ck_interval": "2", "ck_misses": "3", "refresh_s": "10",
     "rescan_s": "2",
+    "clock_master": "on",                        # off = F8/FA/FC from the session are dropped as before
+    "clock_claim_ticks": "12", "clock_silence_s": "1.0", "clock_lockout_s": "10",
+    "link_port": "neuralgrid-link",
 }
 
 
@@ -55,6 +64,59 @@ def inbound_ok(m: bytes) -> bool:
     need = 2 if (st & 0xF0) in (0xC0, 0xD0) else 3
     if len(m) != need: return False
     return all(b < 0x80 for b in m[1:])
+
+
+CLOCK_IN = (0xF8, 0xFA, 0xFC)                  # the only realtime bytes that come in from the session
+
+
+class ClockGate:
+    """Is the neuralgrid session the clock master right now? Pure (time is passed in); returns actions for the bridge to emit on the `clock` port.
+    claim   FA (grid PMOR mode started: bar 1), or a run of `claim_ticks` F8 with gaps < 0.25 s (we joined mid-song). -> ('role', 1), then the byte is forwarded.
+    master  F8/FA/FC are forwarded; ('role', 1) is refreshed every 2 s (a restarted demiurge_clock comes up as master/follower from sync.conf and must hear it again).
+    release FC (forwarded first, then ('role', 2)); F8 silence > silence_s or the link going down -> ('role', 2) only (no FC: the grid did not stop, we lost it).
+    echo guard: a claim that dies by SILENCE within 5 s is what a reflection of our own clock looks like (the stream stops the moment we stop sending ours, which the
+    master state does), so claims are locked out for `lockout_s`. FC and link loss are not strikes."""
+    SHORT_CLAIM_S = 5.0
+    def __init__(self, claim_ticks: int = 12, silence_s: float = 1.0, lockout_s: float = 10.0):
+        self.claim_ticks, self.silence_s, self.lockout_s = claim_ticks, silence_s, lockout_s
+        self.master = False; self.since = 0.0; self.last_f8: Optional[float] = None; self.streak = 0
+        self.lockout_until = 0.0; self.last_role = 0.0; self.claims = 0; self.strikes = 0; self.refused = 0
+
+    def _claim(self, now: float) -> list:
+        self.master = True; self.since = now; self.last_role = now; self.claims += 1
+        return [("role", 1)]
+
+    def _release(self, now: float, strike: bool) -> list:
+        self.master = False; self.streak = 0
+        if strike: self.strikes += 1; self.lockout_until = now + self.lockout_s
+        return [("role", 2)]
+
+    def on_rt(self, b: int, now: float) -> list:
+        act: list = []
+        if b == 0xF8:
+            self.streak = self.streak + 1 if (self.last_f8 is not None and now - self.last_f8 < 0.25) else 1
+            self.last_f8 = now
+            if not self.master and self.streak >= self.claim_ticks:
+                if now < self.lockout_until: self.refused += 1; return []
+                act += self._claim(now)
+        elif b == 0xFA and not self.master:
+            if now < self.lockout_until: self.refused += 1; return []
+            act += self._claim(now)
+        if not self.master: return act
+        act.append(("send", b))
+        if b == 0xFC: act += self._release(now, False)
+        return act
+
+    def tick(self, now: float) -> list:
+        if not self.master: return []
+        ref = max(self.last_f8 if self.last_f8 is not None else 0.0, self.since)
+        if now - ref > self.silence_s: return self._release(now, strike=(now - self.since) < self.SHORT_CLAIM_S)
+        if now - self.last_role >= 2.0: self.last_role = now; return [("role", 1)]
+        return []
+
+    def link_down(self, now: float) -> list:
+        self.streak = 0; self.last_f8 = None
+        return self._release(now, False) if self.master else []
 
 
 def share_ok(m: bytes) -> bool:
@@ -97,6 +159,9 @@ def bytes_to_ev(m: bytes):
 
 
 # ---- the bridge ------------------------------------------------------------------------------
+LINK_DOWN = object()                           # queue sentinel: the net thread saw UP -> DOWN
+
+
 class Bridge:
     def __init__(self, cfg: Dict[str, str], log: Callable[[str], None] = print):
         self.cfg, self.log = cfg, log
@@ -110,6 +175,11 @@ class Bridge:
         self.net: Optional[Initiator] = None
         self._stop = threading.Event()
         self.inq: queue.Queue = queue.Queue()
+        self.gate = ClockGate(int(cfg["clock_claim_ticks"]), float(cfg["clock_silence_s"]), float(cfg["clock_lockout_s"]))
+        self.clock_master = on(cfg["clock_master"])
+        self.up = False                                      # session UP (net thread writes, main thread reads)
+        self.clock_port = None; self.link_port = None; self.clk_dst: Set[Tuple[int, int]] = set()
+        self.stats.update({"clk_in": 0, "clk_out": 0, "clk_sup": 0})
 
     # -- seq graph helpers
     def _clients(self):
@@ -145,6 +215,10 @@ class Bridge:
             for p in self._ports(clk.client_id):
                 if p.capability & PortCaps.READ and p.capability & PortCaps.SUBS_READ:
                     self._sub(Address(clk.client_id, p.port_id), Address(me, self.out_port.port_id))
+        if clk and self.clock_master:                        # neuralgrid-in:clock -> demiurge_clock:in (direct: the daemon sees the SOURCE client, not a pool echo)
+            for p in self._ports(clk.client_id):
+                if p.capability & PortCaps.WRITE and p.capability & PortCaps.SUBS_WRITE:
+                    self._sub(Address(me, self.clock_port.port_id), Address(clk.client_id, p.port_id))
         want: Set[Tuple[int, int]] = set()
         if self.share and pool:
             for c in self._clients():
@@ -166,14 +240,33 @@ class Bridge:
     RELEASE = ([bytes([0xBA, 123, 0]), bytes([0xB8, 123, 0])] + [bytes([0xBE, s, 0]) for s in range(64)] + [bytes([0xBE, c, 64]) for c in range(112, 116)] + [bytes([0xBE, 64, 0])])
 
     def _net_state(self, st: str, peer) -> None:               # net thread
+        self.up = (st == "connected")
         if st == "connected": self._was_up = True
         elif st == "down" and getattr(self, "_was_up", False):
             self._was_up = False; self.stats["release"] = self.stats.get("release", 0) + 1
             self.log("netbridge: link lost: releasing neuralgrid's held notes/FX/macros")
             for m in self.RELEASE: self._net_midi(m)
+            self.inq.put(LINK_DOWN)                            # main thread: ClockGate.link_down (release the master claim)
+            try: os.write(self.wake_w, b"x")
+            except OSError: pass
 
     # -- events
+    # -- clock master path (ClockGate): everything goes out of the `clock` port; nothing here touches the pool
+    def _emit_clock(self, acts: list) -> None:
+        for a, v in acts:
+            if a == "role":
+                ev = am.ControlChangeEvent(channel=15, param=116, value=v)
+                if self.stats.get("clk_role") != v: self.log("netbridge: clock: neuralgrid session is MASTER (demiurge_clock follows)" if v == 1 else "netbridge: clock: neuralgrid released the clock (PRIME clock is master)")
+                self.stats["clk_role"] = v
+            else:
+                ev = {0xF8: am.ClockEvent, 0xFA: am.StartEvent, 0xFC: am.StopEvent}[v]()
+                self.stats["clk_out"] += 1
+            try: self.client.event_output(ev, port=self.clock_port); self.client.drain_output()
+            except am.ALSAError as e: self.log(f"netbridge: clock output: {e}")
+
     def on_net_midi(self, m: bytes) -> None:
+        if len(m) == 1 and m[0] in CLOCK_IN and self.clock_master:
+            self.stats["clk_in"] += 1; self._emit_clock(self.gate.on_rt(m[0], time.monotonic())); return
         if not inbound_ok(m): self.stats["in_drop"] += 1; return
         # Redundant note-off guard: neuralgrid was seen sending ~4000 pkt/s of repeated identical note-offs (2026-11-26), which overran every pool reader
         # (arcade supervisor, csound). A note-off whose previous event on that (ch, note) was already a note-off changes nothing downstream: drop it.
@@ -198,7 +291,8 @@ class Bridge:
             if self.net and self.net.send(b): self.stats["share_out"] += 1
             return
         if b[0] in RT_OUT and src.client_id == getattr(self, "clock_id", None):
-            if self.net and self.net.send(b): self.stats["clock_out"] += 1
+            if self.gate.master: self.stats["clk_sup"] += 1          # the grid is master: our clock is not sent to it (it ignores it; this makes a loop impossible)
+            elif self.net and self.net.send(b): self.stats["clock_out"] += 1
         else:
             self.stats["clock_rej"] += 1                     # port 0 accepts the demiurge_clock client's realtime and nothing else
 
@@ -209,6 +303,7 @@ class Bridge:
         self.client = am.SequencerClient(cfg["client_name"])
         self.out_port = self.client.create_port("out", PortCaps.READ | PortCaps.SUBS_READ | PortCaps.WRITE | PortCaps.SUBS_WRITE, PortType.MIDI_GENERIC | PortType.APPLICATION)
         self.share_port = self.client.create_port("share", PortCaps.WRITE | PortCaps.SUBS_WRITE, PortType.MIDI_GENERIC | PortType.APPLICATION)
+        self.clock_port = self.client.create_port("clock", PortCaps.READ | PortCaps.SUBS_READ, PortType.MIDI_GENERIC | PortType.APPLICATION)   # emit-only
         self.clock_id = self.pool_id = None
         self.wake_r, self.wake_w = os.pipe(); os.set_blocking(self.wake_r, False)
         self.net = Initiator(parse_peers(cfg["peers"]), name=cfg["session_name"], local_port=int(cfg["local_port"]), bind=cfg["bind"],
@@ -228,7 +323,10 @@ class Bridge:
             while True:                                       # inbound from the net
                 try: m = self.inq.get_nowait()
                 except queue.Empty: break
-                self.on_net_midi(m)
+                if m is LINK_DOWN: self._emit_clock(self.gate.link_down(time.monotonic()))
+                else: self.on_net_midi(m)
+            if self.clock_master: self._emit_clock(self.gate.tick(time.monotonic()))
+            self._sync_link_port()
             while self.client.event_input_pending(True):      # events from the seq graph
                 ev = self.client.event_input(timeout=0.01)
                 if ev is None or isinstance(ev, ignore): continue
@@ -239,6 +337,16 @@ class Bridge:
                 try: self.rescan()
                 except Exception as e: self.log(f"netbridge: rescan: {e}")
         self.net.stop(); self.client.close()
+
+    def _sync_link_port(self) -> None:
+        """Port `neuralgrid-link` exists only while the AppleMIDI session is UP. Creating/deleting it announces PORT_START/PORT_EXIT to the graph; pmor-engine keys on it."""
+        if self.up and self.link_port is None:
+            self.link_port = self.client.create_port(self.cfg["link_port"], PortCaps.READ | PortCaps.SUBS_READ, PortType.MIDI_GENERIC | PortType.APPLICATION)
+            self.log("netbridge: session UP: link port created")
+        elif not self.up and self.link_port is not None:
+            try: self.link_port.close()
+            except Exception as e: self.log(f"netbridge: link port close: {e}")
+            self.link_port = None; self.log("netbridge: session DOWN: link port removed")
 
     def _net_midi(self, m: bytes) -> None:                    # net thread
         self.inq.put(m)

@@ -76,6 +76,15 @@ public:
     // pair the audio callback publishes at every process() entry (seqlock), then handed to the audio thread through an SPSC ring drained at the top of each block.
     bool lockOn = false;
     ClockLock lock;
+    // ---- OFF gate (2026-12-07, EMGOR: "if neuralgrid is not detected then digital pmor is just off"). The owner (PoolIn) sets gateOn from the MIDI thread; default ON so every offline /
+    // golden path is untouched. Closing it: the callback keeps rendering for offTailSamples (the router has released every note/FX, so reverb/delay tails decay to silence instead of being
+    // cut or frozen), then goes ASLEEP: output zeros, no DSP, no clock-lock work, only HE_PARAM events are still applied (the state file, the web UI and the PMOR CDC keep the params current),
+    // everything else queued is discarded. Opening it renders from the next callback (the block stash is refilled; the clock lock re-syncs from the next Start).
+    std::atomic<bool> gateOn {true};
+    std::atomic<bool> asleepNow {false};                  // audio thread -> status
+    uint32_t offTailSamples = 4 * 48000;                  // conf off_tail_ms
+    std::atomic<uint32_t> sleeps {0};
+    void startClosed() { gateOn.store(false); offLeft_ = 0; }          // before the first callback: boot straight into OFF
     std::atomic<uint32_t> lockDrops {0};
     // ---- tempo / lead ownership (PMOR body, PMOR_BODY.md). Off in offline/golden paths; `run` turns them on.
     // dropBpmParam: Demiurge owns the tempo (ch16 CC120/121 wire + the phase lock). A PMOR GLOBAL BPM value (P push, resync dump, remembered state) would call clockSetBpm and fight
@@ -169,6 +178,10 @@ public:
 
     // Audio callback: any frame count. Renders full 64-frame core blocks into a one-block stash and hands out exactly `nframes`.
     void process(float* l, float* r, size_t nframes) {
+        if (gateOn.load(std::memory_order_acquire)) {
+            offLeft_ = UINT32_MAX;
+            if (asleep_) { asleep_ = false; asleepNow.store(false, std::memory_order_relaxed); fill_ = BLOCK; }       // wake: never replay the stale stash
+        } else if (gateStep_(l, r, nframes)) return;
         if (lockOn) {                                          // publish (wall time, first output frame of this callback); core sample c == output frame c
             const uint32_t pos = rendered_ - (uint32_t)(fill_ < BLOCK ? BLOCK - fill_ : 0);
             const uint32_t q = tm_.seq.load(std::memory_order_relaxed);
@@ -217,6 +230,23 @@ public:
     }
 
 private:
+    // Gate closed. true = this callback is silence (asleep); false = still in the tail, render as usual. Audio thread only.
+    bool gateStep_(float* l, float* r, size_t n) {
+        if (offLeft_ == UINT32_MAX) offLeft_ = offTailSamples;
+        if (offLeft_ > 0) { offLeft_ = offLeft_ > n ? offLeft_ - (uint32_t)n : 0; return false; }
+        if (!asleep_) {
+            asleep_ = true; asleepNow.store(true, std::memory_order_relaxed); sleeps++;
+            tm_.valid.store(false, std::memory_order_release);              // MIDI thread: no time base until the first awake callback republishes it
+            lock.resetAll(); cr_.store(cw_.load(std::memory_order_acquire), std::memory_order_release);
+        }
+        memset(l, 0, n * sizeof(float)); memset(r, 0, n * sizeof(float));
+        size_t rd = pr_.load(std::memory_order_relaxed); const size_t w = pw_.load(std::memory_order_acquire);
+        uint32_t pb = paramBudget ? paramBudget : 0xFFFFFFFFu;
+        while (rd != w) { if (pq_[rd].t == pmorhc::HE_PARAM) { if (pb == 0) break; pb--; apply_(pq_[rd]); } rd = (rd + 1) % PQ; }       // params only: notes, FX holds, EX_* are dropped
+        pr_.store(rd, std::memory_order_release);
+        return true;
+    }
+    uint32_t offLeft_ = UINT32_MAX; bool asleep_ = false;
     // pmorslot::Mailbox::apply() limited to `maxSlots` slots per call (same atomics, same order: clear the bit, then take the load). Audio thread only.
     void applySlots_(uint32_t maxSlots) {
         uint32_t m = slots.any.load(std::memory_order_acquire); if (!m) return;

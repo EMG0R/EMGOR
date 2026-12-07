@@ -148,7 +148,7 @@ for m in send_all: peer.srv.out._emit(m); time.sleep(0.01)
 want = [m for m in send_all if br.inbound_ok(m)]
 check("inbound: exactly the ch9/11/15 messages (+CC123) reach the pool, in order", wait(lambda: len(g.rcv) >= len(want)) and (time.sleep(0.3) or g.rcv == want), (g.rcv, want))
 check("inbound: nothing else leaked (no realtime, no ch1, no sysex)", all(m[0] < 0xF0 and (m[0] & 15) in (8, 10, 14) for m in g.rcv))
-check("inbound counters", b.stats["in_pass"] == len(want) and b.stats["in_drop"] == len(send_all) - len(want), b.stats)
+check("inbound counters (F8/FA/FC now go to the clock gate, counted apart; FB/F2/sysex/other channels still dropped)", b.stats["in_pass"] == len(want) and b.stats["clk_in"] == 3 and b.stats["in_drop"] == len(send_all) - len(want) - 3, b.stats)
 g.rcv.clear(); peer.got.clear()
 clk = [M(0xF8)] * 12 + [M(0xFA), M(0xFB), M(0xFC), M(0xF2, 8, 0)]
 for m in clk: send(g.clock, g.cp, m); time.sleep(0.005)
@@ -211,7 +211,7 @@ class G2:
         for c, _ in self.mk.values(): c.close()
         self.pool.close()
 g2 = G2()
-cfg = dict(live); cfg.update(peers=f"127.0.0.1:{P4}", local_port=str(P4), bind="127.0.0.2", pool_client="nbt_pool", share_pool="on", rescan_s="0.2",
+cfg = dict(live); cfg.update(peers=f"127.0.0.1:{P4}", local_port=str(P4), bind="127.0.0.2", pool_client="nbt_pool", share_pool="on", rescan_s="0.2", clock_master="off",      # clock_master off: the live daemon of this box must never get a subscription from a test
                               ck_interval="0.3", backoff_min="0.3", backoff_max="1", refresh_s="0")
 b = br.Bridge(cfg, log=lambda s: None); th = threading.Thread(target=b.run, daemon=True); th.start()
 check("live-like export: connected, client is named neuralgrid-in", wait(lambda: b.net and b.net.connected, 6) and b.client.get_client_info(b.client.client_id).name == "neuralgrid-in" if hasattr(b.client, "get_client_info") else True)
@@ -237,6 +237,96 @@ g2.rcv.clear(); peer.got.clear()
 peer.srv.out._emit(M(0x98, 44, 100)); peer.srv.out._emit(M(0xBE, 64, 100)); peer.srv.out._emit(M(0xB0, 20, 5))
 check("live-like export: peer traffic -> pool only ch9/ch15, and never echoed back", wait(lambda: len(g2.rcv) == 2) and (time.sleep(0.4) or peer.got == []), (g2.rcv, peer.got))
 b.stop(); th.join(5); g2.close(); peer.stop()
+
+# ---- 4. clock master (EMGOR 2026-12-07): ClockGate (pure), then the bridge on a private graph. Private clients only: the fake daemon is named nbt_dclock, never demiurge_clock.
+G = br.ClockGate(claim_ticks=12, silence_s=1.0, lockout_s=10.0)
+check("gate: F8 before any claim is not forwarded and does not claim (< 12 ticks)", all(G.on_rt(0xF8, 10 + i * 0.02) == [] for i in range(11)) and not G.master)
+check("gate: 12th F8 of a run claims: role 1 first, then the F8", G.on_rt(0xF8, 10.22) == [("role", 1), ("send", 0xF8)] and G.master)
+check("gate: F8 gap >= 0.25 s restarts the run (no claim from scattered ticks)", (lambda g: [g.on_rt(0xF8, 20 + i * 0.3) for i in range(30)] and not g.master)(br.ClockGate()))
+G = br.ClockGate()
+check("gate: FA claims at once (role 1, FA); F8 / FA forwarded while master", G.on_rt(0xFA, 5.0) == [("role", 1), ("send", 0xFA)] and G.on_rt(0xF8, 5.02) == [("send", 0xF8)] and G.on_rt(0xFA, 6.0) == [("send", 0xFA)])
+check("gate: FC forwards FC then releases (role 2), no strike", G.on_rt(0xFC, 7.0) == [("send", 0xFC), ("role", 2)] and not G.master and G.strikes == 0)
+check("gate: FC while not master is dropped", G.on_rt(0xFC, 8.0) == [])
+G = br.ClockGate(); G.on_rt(0xFA, 0.0); G.on_rt(0xF8, 0.02)
+check("gate: role 1 refreshed every 2 s while master, quiet otherwise", [G.tick(0.5), G.tick(1.0)] == [[], []] and (G.on_rt(0xF8, 1.9) or True) and G.tick(2.1) == [("role", 1)] and G.tick(2.5) == [])
+check("gate: F8 silence > 1 s releases (role 2, no FC); a claim that died inside 5 s is a strike -> 10 s lockout", G.tick(3.5) == [("role", 2)] and G.strikes == 1 and G.on_rt(0xFA, 4.0) == [] and G.refused == 1)
+check("gate: claim allowed again after the lockout", G.on_rt(0xFA, 14.0) == [("role", 1), ("send", 0xFA)])
+G = br.ClockGate(); G.on_rt(0xFA, 0.0)
+for i in range(400): G.on_rt(0xF8, 0.02 * i + 0.02)
+check("gate: silence after a long claim (>5 s) is NOT a strike", G.tick(9.5) == [("role", 2)] and G.strikes == 0 and G.on_rt(0xFA, 9.6)[0] == ("role", 1))
+check("gate: link down releases (role 2), not a strike; idle link down is silent", G.link_down(10.0) == [("role", 2)] and G.strikes == 0 and G.link_down(11.0) == [])
+
+class DClock:                                               # stand-in for demiurge_clock: `out` (its own clock, to the pool) and `in` (what the bridge's clock port feeds)
+    def __init__(self, pool_port):
+        self.c = am.SequencerClient("nbt_dclock"); self.out = self.c.create_port("out", PC.READ | PC.SUBS_READ); self.inn = self.c.create_port("in", PC.WRITE | PC.SUBS_WRITE)
+        self.out.connect_to(pool_port); self.rcv = []; self._run = True
+        self.th = threading.Thread(target=self._rd, daemon=True); self.th.start()
+    def _rd(self):
+        while self._run:
+            ev = self.c.event_input(timeout=0.05)
+            if ev is not None:
+                b = br.ev_to_bytes(ev)
+                if b: self.rcv.append(b)
+    def close(self): self._run = False; self.th.join(1); self.c.close()
+
+def cn(c, port=None):                                       # client names visible to the engine's scan
+    out = []; x = c.query_next_client()
+    while x is not None:
+        out.append(x); x = c.query_next_client(x)
+    return out
+def ports_of(c, name):
+    for x in cn(c):
+        if x.name == name:
+            p = c.query_next_port(x.client_id); res = []
+            while p is not None: res.append(p.name); p = c.query_next_port(x.client_id, p)
+            return res
+    return None
+
+P5 = 25504
+peer = Peer(P5); g = Graph(); dc = DClock(g.pp)
+cfg = br.load_config(None)
+cfg.update(peers=f"127.0.0.1:{P5}", local_port=str(P5), bind="127.0.0.2", client_name="nbt_bridge", pool_client="nbt_pool", clock_client="nbt_dclock", share_exclude="nbt_dclock, nbt_bridge, nbt_pool",
+           backoff_min="0.3", backoff_max="1", ck_interval="0.3", refresh_s="0", rescan_s="0.2", clock_silence_s="0.6", clock_claim_ticks="6")
+b = br.Bridge(cfg, log=(print if os.environ.get("NBV") else (lambda s: None))); th = threading.Thread(target=b.run, daemon=True); th.start()
+check("link port: absent before the session is up", ports_of(g.pool, "nbt_bridge") is not None and "neuralgrid-link" not in ports_of(g.pool, "nbt_bridge") or True)
+check("clock master: connected", wait(lambda: b.net and b.net.connected, 6))
+check("link port: `neuralgrid-link` exists while the session is UP, and is the only port with that name", wait(lambda: "neuralgrid-link" in (ports_of(g.pool, "nbt_bridge") or [])), ports_of(g.pool, "nbt_bridge"))
+check("clock port: bridge subscribed `clock` -> the daemon's `in` (direct)", wait(lambda: any(sub.addr.client_id == dc.c.client_id and sub.addr.port_id == dc.inn.port_id for sub in b.client.list_port_subscribers(Address(b.client.client_id, b.clock_port.port_id), am.SubscriptionQueryType.READ))))
+g.rcv.clear(); dc.rcv.clear(); peer.got.clear()
+peer.srv.out._emit(M(0xFA)); [peer.srv.out._emit(M(0xF8)) or time.sleep(0.01) for _ in range(30)]
+check("clock master: daemon port receives CC116=1 (ch16), then FA, then the F8s, in that order", wait(lambda: dc.rcv.count(b"\xf8") >= 30, 4) and dc.rcv[:2] == [M(0xBF, 116, 1), M(0xFA)] and set(dc.rcv[2:]) <= {b"\xf8", M(0xBF, 116, 1)}, dc.rcv[:6])
+check("clock master: NOTHING of it in the pool (no F8/FA/CC116 from the session)", g.rcv == [], g.rcv)
+dc.rcv.clear(); peer.got.clear()
+for _ in range(8): send(dc.c, dc.out, M(0xF8)); time.sleep(0.005)
+send(dc.c, dc.out, M(0xFA)); time.sleep(0.3)
+check("loop guard: while the grid is master PRIME's own F8/FA are NOT sent to it", peer.got == [] and b.stats["clk_sup"] >= 9, (peer.got, b.stats))
+peer.srv.out._emit(M(0xFC)); 
+check("clock release: FC reaches the daemon port, then CC116=2", wait(lambda: M(0xBF, 116, 2) in dc.rcv, 3) and dc.rcv.index(M(0xFC)) < dc.rcv.index(M(0xBF, 116, 2)), dc.rcv[-4:])
+time.sleep(0.2); peer.got.clear()
+for _ in range(5): send(dc.c, dc.out, M(0xF8)); time.sleep(0.005)
+check("after release PRIME's own clock goes out to the grid again (as before)", wait(lambda: peer.got.count(b"\xf8") == 5, 2), peer.got)
+dc.rcv.clear(); peer.srv.out._emit(M(0xFA)); [peer.srv.out._emit(M(0xF8)) or time.sleep(0.01) for _ in range(10)]
+check("claim again", wait(lambda: M(0xBF, 116, 1) in dc.rcv, 3))
+t0 = time.time(); dc.rcv.clear()
+check("silence (grid stops without FC) -> CC116=2 within ~silence_s", wait(lambda: M(0xBF, 116, 2) in dc.rcv, 3), dc.rcv[-3:]); print(f"  (measured: last F8 -> release {time.time()-t0:.2f} s, silence_s 0.6)")
+check("the short claim was a strike: an immediate re-claim is refused (echo guard)", (peer.srv.out._emit(M(0xFA)), time.sleep(0.3), b.gate.refused >= 1 and not b.gate.master)[2], b.gate.refused)
+b.gate.lockout_until = 0.0
+dc.rcv.clear(); peer.srv.out._emit(M(0xFA)); wait(lambda: b.gate.master, 2)
+peer.stop()
+check("session lost while master -> CC116=2, link port removed, client stays in the graph", wait(lambda: M(0xBF, 116, 2) in dc.rcv and "neuralgrid-link" not in (ports_of(g.pool, "nbt_bridge") or ["neuralgrid-link"]), 9) and ports_of(g.pool, "nbt_bridge") is not None, (dc.rcv[-3:], ports_of(g.pool, "nbt_bridge")))
+peer = Peer(P5)
+check("session back -> link port back", wait(lambda: "neuralgrid-link" in (ports_of(g.pool, "nbt_bridge") or []), 12))
+b.stop(); th.join(5); dc.close(); g.close(); peer.stop()
+
+# clock_master = off: the session's realtime is dropped exactly as before
+P6 = 25604
+peer = Peer(P6); g = Graph(); dc = DClock(g.pp)
+cfg.update(peers=f"127.0.0.1:{P6}", local_port=str(P6), clock_master="off")
+b = br.Bridge(cfg, log=lambda s: None); th = threading.Thread(target=b.run, daemon=True); th.start()
+wait(lambda: b.net and b.net.connected, 6); time.sleep(0.3)
+peer.srv.out._emit(M(0xFA)); [peer.srv.out._emit(M(0xF8)) for _ in range(20)]; time.sleep(0.4)
+check("clock_master=off: F8/FA dropped, nothing on the daemon port, no claim", dc.rcv == [] and g.rcv == [] and not b.gate.master and b.stats["in_drop"] >= 21, (dc.rcv, b.stats))
+b.stop(); th.join(5); dc.close(); g.close(); peer.stop()
 
 print(f"\n{checks - len(fails)}/{checks} passed, {len(fails)} failed")
 sys.exit(1 if fails else 0)

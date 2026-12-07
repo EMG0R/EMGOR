@@ -29,6 +29,13 @@ public:
     std::atomic<bool> run {true};
     std::atomic<uint32_t> events {0}, pmorPresent {0}, ngPresent {0};
     bool verbose = false;
+    // OFF gate (EMGOR 2026-12-07): the engine only runs while a neuralgrid SESSION is live. neptr-netbridge keeps its seq client `neuralgrid-in` in the graph while the peer is gone, so the client
+    // name says nothing; the bridge creates the port `neuralgrid-link` when the AppleMIDI session is UP and removes it when it is lost. ngGate on = ng presence is that port, and `active` follows it
+    // (conf ng_gate; off = old behaviour: ng = any client/port named neuralgrid, always active). `active` flips on the MIDI thread; the core's gateOn follows through core_->gateOn.
+    bool ngGate = false;
+    std::atomic<bool> active {true};
+    std::string linkPort = "neuralgrid-link";
+    std::string clockClientName = "demiurge_clock";             // tests point this at a private client so a test never subscribes to the live daemon
     BodySync* body = nullptr;                                   // PMOR body bridge: sees every demiurge_clock event (TEMPO/JOIN), independent of clock_lock
 
     void loop(const char* clientName = "pmor_engine") {
@@ -71,6 +78,7 @@ public:
 
 private:
     void clockEvent_(snd_seq_event_t* ev) {
+        if (!active.load(std::memory_order_relaxed)) return;                              // OFF: no phase lock, no TEMPO/JOIN toward a PMOR body
         if (ev->source.client != clockClient_) return;                                    // only the demiurge_clock client
         using K = ClockLock::Kind; using B = BodySync::Kind;
         const bool lk = core_ && core_->lockOn;                                          // the phase lock needs follow_clock + clock_lock; the body bridge does not
@@ -98,8 +106,8 @@ private:
             const int c = snd_seq_client_info_get_client(ci); if (c == SND_SEQ_CLIENT_SYSTEM) continue;
             const std::string n = lower_(snd_seq_client_info_get_name(ci)); const int card = snd_seq_client_info_get_card(ci);
             if (card >= 0 && cardIsPmor_(card)) pm = true;                       // USB vendor cafe only
-            if (n.find("neuralgrid") != std::string::npos) ng = true;
-            if (n == "demiurge_clock" && c != snd_seq_client_id(seq)) {              // direct subscription: demiurge_clock:* -> our port `clock`
+            if (!ngGate && n.find("neuralgrid") != std::string::npos) ng = true;
+            if (n == clockClientName && c != snd_seq_client_id(seq)) {              // direct subscription: demiurge_clock:* -> our port `clock`
                 clockClient_ = c; snd_seq_port_info_set_client(pi, c); snd_seq_port_info_set_port(pi, -1);
                 while (snd_seq_query_next_port(seq, pi) >= 0)
                     if ((snd_seq_port_info_get_capability(pi) & (SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ)) == (SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ))
@@ -107,7 +115,7 @@ private:
                 snd_seq_port_info_set_port(pi, -1);
             }
             snd_seq_port_info_set_client(pi, c); snd_seq_port_info_set_port(pi, -1);
-            while (snd_seq_query_next_port(seq, pi) >= 0) { const std::string pn = lower_(snd_seq_port_info_get_name(pi)); if (pn.find("neuralgrid") != std::string::npos) ng = true; }
+            while (snd_seq_query_next_port(seq, pi) >= 0) { const std::string pn = lower_(snd_seq_port_info_get_name(pi)); if (pn.find(ngGate ? linkPort : std::string("neuralgrid")) != std::string::npos) ng = true; }
         }
         if (!first) {
             if (pmorPresent && !pm) { fprintf(stderr, "pmor-engine: PMOR left the MIDI graph: releasing its notes/FX\n"); r_.sourceGone(SRC_PMOR); }
@@ -116,6 +124,16 @@ private:
             if (!ngPresent && ng)   fprintf(stderr, "pmor-engine: neuralgrid present\n");
         }
         pmorPresent = pm; ngPresent = ng;
+        const bool want = !ngGate || ng;
+        if (want != active.load()) {
+            if (!want) {                                                                  // closing: release what the sources hold, then drop the door, then let the core run out its tail
+                fprintf(stderr, "pmor-engine: no neuralgrid session: engine OFF (silent after the %u ms tail, params kept, no clock/transport claim)\n", core_ ? core_->offTailSamples / 48 : 0u);
+                r_.sourceGone(SRC_NG); r_.sourceGone(SRC_PMOR); r_.releaseAllNotes(); r_.active.store(false); active.store(false); if (core_) core_->gateOn.store(false, std::memory_order_release);
+            } else {
+                fprintf(stderr, "pmor-engine: neuralgrid session up: engine ON\n");
+                r_.active.store(true); active.store(true); if (core_) core_->gateOn.store(true, std::memory_order_release);
+            }
+        }
     }
     Router& r_;
     EngineCore* core_ = nullptr;
