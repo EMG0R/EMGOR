@@ -812,7 +812,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     elHelp.innerHTML = '<h4>KEYS<span>H closes</span></h4><div class="gh-g">' + [
         ['W / mouse', 'throttle / steer'], ['LMB', 'fire'], ['SPACE', 'pulse (hold)'], ['SHIFT', 'boost · +LMB ram'], ['A/D x2 · S x2', 'roll · flip'], ['CTRL', 'drift'],
         ['Q · X', 'focus · wingmen fire'], ['T', 'target / talk'], ['V', 'scan'], ['Z', 'land · dock · board'], ['HOLD Z / W', 'lift off'], ['F', 'interact · shop · fight'],
-        ['WASD · SHIFT', 'walk · run'], ['SPACE', 'jump · hold jetpack'], ['1-9', 'hotbar'], ['U', 'POKEDEX roster'], ['LMB · B', 'blast a wild, then throw ball'], ['E', 'inventory'],
+        ['WASD · SHIFT', 'walk · run'], ['SPACE', 'jump · hold jetpack'], ['1-9', 'hotbar'], ['U', 'POKEDEX roster'], ['LMB · B', 'blast a wild, then throw ball'], ['E · R', 'pack · book'],
         ['ENTER · /', 'chat'], ['P', 'photo mode'], ['HOLD ESC', 'exit']
     ].map(function (r) { return '<div class="gh-r"><b>' + qEsc(r[0]) + '</b><span>' + qEsc(r[1]) + '</span></div>'; }).join('') + '</div><div class="gh-f">/wave N · /peaceful · /hostile · /difficulty 1-3 · /quality 0-3 · /volume 0-10 · /weapons · /ship · /help</div>';
     hud.appendChild(elHelp);
@@ -4084,7 +4084,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         for (i = 0; i < allies.length; i++) { allies[i].alive = false; allies[i].g.visible = false; }
         wave = Math.max(0, n - 1); wavePending = true; nextWave = gt + 0.05;
     }
-    var HELP = 'KEYS · HOLD ESC 3 s exit · SHIFT+LMB ram (boosting) · V scan · T cycle target · A/D x2 roll · S x2 flip · CTRL drift · Q focus · X wingmen focus fire · Z ship (land; step out; board; HOLD = lift off / summon) · W lift off (landed) · F interact (shop, fight a person) · LMB blasts a wild POKEMANS (your active one hops out to help), hold B at low HP to throw a GOR BALL · T talk (on foot / station) · U POKEDEX roster (on foot; or right-click the POKEDEX in the pack) · 1-9 weapon hotbar · B throw ball · E inventory · P photo mode (drag orbit, wheel FOV, [ ] time, S save + share link) · F/E/Esc close any panel · ENTER or / chat · CMDS · /wave N · /peaceful · /hostile · /difficulty 1-3 · /user NAME · /color #hex|name · /gorcave TEXT · /quality 0-3|auto · /volume 0-10 · /weapons [N] (owned weapons, N equips) · /ship [N|kind] (owned hulls, switch) · BOARD + DISCOVERIES: emgor.online/nomansgor/board.html · /help';
+    var HELP = 'KEYS · HOLD ESC 3 s exit · SHIFT+LMB ram (boosting) · V scan · T cycle target · A/D x2 roll · S x2 flip · CTRL drift · Q focus · X wingmen focus fire · Z ship (land; step out; board; HOLD = lift off / summon) · W lift off (landed) · F interact (shop, fight a person) · LMB blasts a wild POKEMANS (your active one hops out to help), hold B at low HP to throw a GOR BALL · T talk (on foot / station) · U POKEDEX roster (on foot; or right-click the POKEDEX in the pack) · 1-9 weapon hotbar · B throw ball · E inventory (TAB tabs) · R book (in the pack) · P photo mode (drag orbit, wheel FOV, [ ] time, S save + share link) · F/E/Esc close any panel · ENTER or / chat · CMDS · /wave N · /peaceful · /hostile · /difficulty 1-3 · /user NAME · /color #hex|name · /gorcave TEXT · /quality 0-3|auto · /volume 0-10 · /weapons [N] (owned weapons, N equips) · /ship [N|kind] (owned hulls, switch) · BOARD + DISCOVERIES: emgor.online/nomansgor/board.html · /help';
     function applyDifficultyLive() {
         var D = DIFFS[difficulty];
         for (var i = 0; i < enemies.length; i++) {
@@ -5613,6 +5613,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         lazyBuilt = false;
         if (HB.errT > 0) HB.errT -= dt; else try { hubLife(dt); } catch (eh0) { HB.fail = true; HB.errT = 2; warnOnce('hubLife', eh0); }      // hub/village can never break landing
         if (VG.errT > 0) VG.errT -= dt; else try { villageLife(dt); } catch (ev0) { VG.fail = true; VG.errT = 2; warnOnce('villageLife', ev0); }
+        if (gmode !== 'fly' && dkBeam.visible) dkBeam.visible = false;
         if (gmode === 'ifoot') { if (IXF.on) ixFlightTick(dt); interiorStep(dt); return; }
         if (gmode === 'docking' || gmode === 'launching' || gmode === 'sfoot') { stationStep(dt); return; }
         if (gmode !== 'fly') { groundStep(dt); return; }
@@ -6002,6 +6003,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             if (!lmsg && !dead && !R25.noInt && R25.mod) lmsg = 'F · GO INSIDE';      // 2026-11-27: instant interior toggle; dim (not ready) so it never competes with LAND / DOCK
             setPrompt(lmsg, landOk || dockAssist);
         }
+        dockBeamTick();      // B-A25
         // chase camera (rigid) + fov
         chaseTargets(dt);
         camera.position.copy(camPos);
@@ -8831,7 +8833,19 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     // ─── station docking: scripted approach, deck on foot, scripted launch ────────────────────────────────────────────────────────
     // The ship and the human are stored STATION-LOCAL (L units) and ride STN().pos / quat every frame, like the planet frame.
     var SK_R = 0.022, SK_H = 0.09, SK_CAM = 0.54;   // station deck + ship interior stay at the old 0.09 human (ship-scale.js)
-    var DOCK_LT = 1.2;
+    var DOCK_LT = 1.2, LAUNCH_T = 2.4, LAUNCH_A = 0.85;      // B-A25: Z at the docked ship = lift + lane out in LAUNCH_T s of sim; the hangar part (pad -> mouth + 24 L) takes LAUNCH_A of it, the lane to 3 station half-lengths the rest
+    // B-A25 dock approach beam: one dim tube from the ship to the free pad while `Z · DOCK` is live (unit cylinder along Y, re-posed in place; no allocations after init)
+    var dkBeam = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true), new THREE.MeshBasicMaterial({ color: 0x5CE8FF, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+    dkBeam.name = 'dock-beam'; dkBeam.visible = false; dkBeam.frustumCulled = false; scene.add(dkBeam);
+    var dkV = new THREE.Vector3();
+    function dockBeamTick() {
+        var pd = null, i;
+        if (dockAssist && STN() && gmode === 'fly') for (i = 0; i < STN().pads.length; i++) if (STN().pads[i].free) { pd = STN().pads[i]; break; }
+        if (!pd) { if (dkBeam.visible) dkBeam.visible = false; return; }
+        dkV.copy(pd.pos).sub(shipRoot.position); var ln = dkV.length(); if (ln < 1e-6) { dkBeam.visible = false; return; }
+        dkBeam.position.copy(shipRoot.position).addScaledVector(dkV, 0.5); dkBeam.quaternion.setFromUnitVectors(Y, dkV.multiplyScalar(1 / ln));
+        var w = Math.max(0.04 * L, 0.0012 * ln); dkBeam.scale.set(w, ln, w); dkBeam.visible = true;
+    }
     var sk = { mode: '', pad: 0, pts: [], cum: [], len: 0, t: 0, T: 6, q0: new THREE.Quaternion(), shipL: new THREE.Vector3(), hp: new THREE.Vector3(), yaw: 0, pitch: 0.3, vv: 0, air: false, moving: false, running: false, jumpHeld: false, nl: 0, cd: 0, fade: 0, lt: 0, ls: 0 };
     var skA = new THREE.Vector3(), skB = new THREE.Vector3(), skC = new THREE.Vector3(), skI = { kind: '', obj: null, label: '' };
     function skPathAt(s, out) {
@@ -8872,8 +8886,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (sk.mode !== 'deck' || !STN()) return;
         closeStore();
         STN().group.updateMatrixWorld(true);
+        skWalkout();
         skBuild(null, STN().launchPath(sk.pad));
-        sk.t = 0; sk.T = clamp(sk.len / 11, 4, 8); sk.mode = 'launching'; gmode = 'launching';
+        STN().toLocal(STN().mouth.pos, skA); sk.lenA = 0; for (var li = 0; li < sk.pts.length; li++) if (sk.pts[li].z >= skA.z + 24 - 1e-3) { sk.lenA = sk.cum[li]; break; }
+        sk.t = 0; sk.T = LAUNCH_T; sk.mode = 'launching'; gmode = 'launching';
         if (hum.obj) hum.obj.group.visible = false;
         jetKill(); setPrompt('', false);
         setGround(true, false);
@@ -8881,7 +8897,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         aPlay('liftoff', { vel: 1 }); aPlay('warp');
     }
     function skAbort() {       // Esc / exit() while anywhere in the station sequence: put the ship outside the mouth and hand back to the exit cinematic
-        closeStore();
+        closeStore(); skWalkout();
         if (hum.obj) hum.obj.group.visible = false;
         if (STN() && sk.mode) {
             try { STN().group.updateMatrixWorld(true); var lp = STN().launchPath(sk.pad); shipRoot.position.copy(lp[lp.length - 1]); } catch (e) { /* ignore */ }
@@ -8918,6 +8934,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         shake = Math.max(shake, 0.06 * L); aPlay('land', { vel: 1 });
         STN().toWorld(sk.shipL, skB); for (var i = 0; i < 3; i++) fx.impact(skB, 0x9ab0ff, 2);
         addRow('', '', sk.auto ? 'DOCKED · Z to step out · F at the counter, NPCs, shipyard, map pedestal' : 'DOCKED · F near the counter, NPCs, shipyard, map pedestal or your ship', 'is-sys');
+        if (STN().shelves) STN().shelves.restock();      // B-A25: the racks are full again on every landing (not while a cart is open)
         sk.auto = false; sk.lt = DOCK_LT; sk.ls = 0;      // Q45: landing-light sequence; F (shop) waits for it
         r28Dock();
     }
@@ -8926,7 +8943,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         sk.mode = ''; sk.cd = 3; gmode = 'fly';
         vA.copy(STN().mouth.dir);
         shipRoot.quaternion.setFromUnitVectors(NEG_Z, vA.normalize());
-        vel.copy(vA).multiplyScalar(2.5 * CRUISE).add(STN().vel); speed = 2.5 * CRUISE; throttle = 0.6; pulse = 0; pulseT = 0; bank = 0; yawRate = pitRate = 0;
+        var vOut = clamp(skLaunchV(sk.T) * L, 2.5 * CRUISE, BOOST);      // B-A25: hand over at the lane's exit speed (capped at boost), not a dead stop to cruise
+        vel.copy(vA).multiplyScalar(vOut).add(STN().vel); speed = vOut; throttle = 0.6; pulse = 0; pulseT = 0; bank = 0; yawRate = pitRate = 0;
         combatRoot.visible = true; setGround(false, false); setPrompt('', false); hullY(0); exOff(exMe);
         mdx = mdy = 0; keys = Object.create(null); lfOff();
         if (camera.near !== baseNear) { camera.near = baseNear; camera.updateProjectionMatrix(); }
@@ -8957,7 +8975,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         skI.kind = ''; skI.obj = null; skI.label = '';
         if (!STN() || !hum.obj || sk.mode !== 'deck' || storeOpen) return skI;
         var hw = hum.w, st0 = STN().interior.stores[0], npcs = STN().interior.npcs, ped = STN().interior.mapPedestal, i;
-        if (st0 && hw.distanceTo(st0.counter.pos) < Math.max(st0.counter.radius * 1.8, 2 * SK_H * L)) { skI.kind = 'store'; skI.obj = st0; skI.label = 'F · SHOP'; return skI; }
+        if (st0 && hw.distanceTo(st0.counter.pos) < Math.max(st0.counter.radius * 1.8, 2 * SK_H * L)) { if (STN().shelves && STN().shelves.cart.length) { skI.kind = 'checkout'; skI.obj = st0; skI.label = 'F · CHECKOUT ' + CRF.fmt(STN().shelves.cartTotal()); return skI; } skI.kind = 'store'; skI.obj = st0; skI.label = 'F · SHOP'; return skI; }      // B-A25: with a cart the counter is the checkout
+        var shb = STN().shelves;      // B-A25: deck shelves; F at the counter with a cart = checkout, F at a rack = grab (same {kind, obj, label} shape as footTarget)
+        var shf = shb && shb.nearShelf(hw, 0.16 * L); if (shf) { skI.kind = 'shelf'; skI.obj = shf; skI.label = 'F · GRAB ' + String(shf.item && shf.item.name || 'ITEM').toUpperCase() + ' ' + ((shf.item && shf.item.price) | 0); return skI; }
         var cv = STN().interior.cvs;      // Q14b station POKEMANS CVS: same {kind, cvs} shape as world.nearCvs
         if (cv && cv.radius) {
             var dR = hw.distanceTo(cv.reviveWin), dH = hw.distanceTo(cv.healWin);
@@ -8972,7 +8992,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function stationE() {
         var si = stationInteract();
-        if (si.kind === 'store') openStore(si.obj);
+        if (si.kind === 'checkout') r28Checkout();
+        else if (si.kind === 'shelf') r28Grab(si.obj);
+        else if (si.kind === 'store') openStore(si.obj);
         else if (si.kind === 'cvs') cvsUse(si.obj);
         else if (si.kind === 'trade') { if (si.obj.refresh && Math.floor(Date.now() / 864e5) !== si.obj.day) si.obj.refresh(); openTrade(si.obj, 'STATION TRADE', 'TRADER', 'st'); }      // roll the stock over at UTC midnight
         else if (si.kind === 'shipyard') openShipyard();
@@ -8984,6 +9006,16 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         else if (si.kind === 'ship') { if (R25.noInt || !enterInterior()) beginLaunch(); }
     }
     var skQ = new THREE.Quaternion(), skQ2 = new THREE.Quaternion();
+    // B-A25 launch time law (station-local L): t < LAUNCH_A eases out of the bay from rest (s = lenA (t/tA)^2), then constant acceleration covers the lane so s(T) = len exactly
+    function skLaunchS(t) {
+        var tA = Math.min(LAUNCH_A, sk.T * 0.5), A = sk.lenA, D = sk.len - A, tb = sk.T - tA, v0 = 2 * A / tA, ac = Math.max(0, 2 * (D - v0 * tb) / (tb * tb)), tt = Math.min(Math.max(t, 0), sk.T);
+        if (tt <= tA) return A * (tt / tA) * (tt / tA);
+        var d = tt - tA; return Math.min(sk.len, A + v0 * d + 0.5 * ac * d * d);
+    }
+    function skLaunchV(t) {      // speed (station-local L / s) at time t
+        var tA = Math.min(LAUNCH_A, sk.T * 0.5), A = sk.lenA, D = sk.len - A, tb = sk.T - tA, v0 = 2 * A / tA, ac = Math.max(0, 2 * (D - v0 * tb) / (tb * tb));
+        return t <= tA ? 2 * A * t / (tA * tA) : v0 + ac * (Math.min(t, sk.T) - tA);
+    }
     function skShipPose(dt, snap, qL) {
         STN().toWorld(skA, skB);
         if (snap) shipRoot.position.copy(skB); else shipRoot.position.lerp(skB, damp(16, dt));
@@ -9016,12 +9048,11 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
                 chaseTargets(dt); camera.position.copy(camPos); camera.quaternion.copy(camQuat);
                 if (u >= 1) { setPrompt('', false); skLand(); }
             } else {
-                e = u * u;
-                skPathAt(e * sk.len, skA);
+                skPathAt(skLaunchS(sk.t), skA);
                 sk.q0.identity(); skQ2.setFromAxisAngle(Y, Math.PI);
                 skQ.slerpQuaternions(sk.q0, skQ2, easeInOut(clamp(u / 0.4, 0, 1)));
-                skShipPose(dt, sk.t <= dt, skQ);
-                exUpdate(exMe, shipRoot.position, shipRoot.quaternion, L, 0.3 + 0.7 * u); exMe.holder.visible = true;
+                skShipPose(dt, sk.t <= dt || sk.t > LAUNCH_A, skQ);      // rigid on the lane: the 16/s damp would trail the ship hundreds of L behind at lane speed
+                exUpdate(exMe, shipRoot.position, shipRoot.quaternion, L, 0.3 + 0.7 * Math.min(1, u * 2)); exMe.holder.visible = true;
                 chaseTargets(dt); camera.position.copy(camPos); camera.quaternion.copy(camQuat);
                 if (u >= 1) finishLaunch();
             }
@@ -9032,7 +9063,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         skCommon(dt);
         if (m === 'deck' || sk.mode === 'deck') {
             if (sk.nl > 0) { sk.nl -= dt; if (sk.nl <= 0 && net && net.setMode) net.setMode('foot'); }
-            var si = stationInteract(); setPrompt(si.label, !!si.label);
+            var si = stationInteract(); setPrompt(si.label, !!si.label); skCartHud();
         }
     }
     function sfootStep(dt) {
@@ -9339,6 +9370,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!tier) { addRow('', '', 'NO GOR BALLS · 7/11', 'is-sys'); return; }
         for (var i = 0; i < pf.items.length; i++) if (pf.items[i].id === 'gorball-' + tier) { pf.items[i].n--; if (pf.items[i].n <= 0) pf.items.splice(i, 1); break; }
         gbMesh(); gbAim(); gbPickAim();
+        if (GB.tgtId) { var tw = wlById(GB.tgtId); if (tw) PKW.wildBall(tw.w); }      // a thrown ball keeps the target from fleeing for 6 s (a BREAK OUT then a re-throw is not robbed)
         gbLocalize(); GB.pp.copy(GB.lo); GB.mats.btn.color.setHex(ITM.GORBALL_TIERS[tier - 1].color);
         GB.id = 1; GB.on = true; GB.t = 0; GB.tier = tier; GB.phase = 'fly'; GB.e = null; GB.gr = null; GB.miss = false; GB.missD = 1e9; GB.spin = 16; GB.pt = 0; GB.hitId = '';
         GB.tEnd = Math.max(PKC.throwTime(), GB.tAim > 0 ? GB.tAim + 0.35 : 0); GB.aimT = 0; gbPips(false, 1);
@@ -9432,6 +9464,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     elWC.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:6;min-width:96px;padding:3px 7px 5px;text-align:center;white-space:nowrap;font:600 10px/1.25 ui-monospace,monospace;letter-spacing:0.05em;color:#e8dcff;background:rgba(13,2,33,0.72);border-bottom:2px solid #a855f7';
     elWLk.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:6;width:46px;height:46px;margin:-23px 0 0 -23px;border:2px solid #C8A0FF;border-radius:50%;box-shadow:0 0 12px rgba(200,160,255,0.7), inset 0 0 8px rgba(200,160,255,0.4)';
     elWM.style.cssText = 'position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);opacity:0;pointer-events:none;z-index:7;font:700 24px/1 ui-monospace,monospace;letter-spacing:0.12em;color:#fff;text-shadow:0 0 14px #a855f7,0 2px 0 #1B1033;transition:opacity 0.25s';
+    elWC.className = 'sh-wc'; elWLk.className = 'sh-wl'; elWM.className = 'sh-wm';      // hooks for the real-input catch test (js/ship-catch-tests.js)
     hud.appendChild(elWC); hud.appendChild(elWLk); hud.appendChild(elWM);
     function wlMsg(text, col) { elWM.textContent = text; elWM.style.color = col || '#fff'; elWM.style.opacity = '1'; WL.msgT = 1.7; addRow('', '', text, 'is-sys'); }
     function wlKey(c) { return land.node ? land.node.id + '|' + c.id : ''; }
@@ -9484,6 +9517,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         e = wlGet(foc); if (!e) return;
         WL.pw.copy(WL.cw); r27D.copy(WL.cw).sub(land.node.anchor.position).normalize(); WL.pw.addScaledVector(r27D, r * 1.15 + 0.25 * H);
         var locked = GB.aim && GB.tgtId === foc.id, tier = 0, line3 = '';
+        if (locked) PKW.wildBall(e.w);      // B held on it: lining up a throw, it does not bolt
         if (locked) { pf = curProfile(); tier = pf ? gbOwned(pf, GB.best) : 0; line3 = tier ? 'CATCH ' + Math.round(wlChance(e, tier) * 100) + '%' : 'NO GOR BALLS'; }
         else if (e.w.aggro) line3 = 'HOSTILE'; else if (e.w.flee) line3 = 'RUNNING';
         var frac = PKW.hpFrac(e.w), sig = e.mon.sp.name + e.mon.level + Math.round(frac * 50) + line3;
@@ -9587,6 +9621,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         GB.aim = true; GB.best = !!e.shiftKey;
     }, true);
     window.addEventListener('keyup', function (e) { if (e.code !== 'KeyB' || !GB.aim) return; GB.aim = false; if (state === 'piloting') gbThrow(); }, true);
+    var FOOT_ASSIST = 10 * Math.PI / 180;      // blaster aim assist on wild POKEMANS: a creature centre within 10 deg of the camera ray counts as hit
     function footFireTick(dt) {
         if (R27.ffCd > 0) R27.ffCd -= dt;
         if (!R27.fire || R27.ffCd > 0 || cmdOpen || storeOpen || invOpen || !hum.obj || dead) return;
@@ -9602,24 +9637,29 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             t = b - Math.sqrt(disc); if (t < 0) t = 0;
             if (t < bt) { bt = t; best = e; }
         }
-        var bc = null, btc = bt;      // wild POKEMANS (planet creatures): the ray vs each body sphere; closer than any guardian = the shot hits it
+        var bc = null, btc = bt, assist = false;      // wild POKEMANS (planet creatures): the ray vs each body sphere; closer than any guardian = the shot hits it
         if (ps && ps.creatBody && land.node && ps.active === land.node) {
-            var cl0 = creatList();
+            var cl0 = creatList(), ac = null, ad = 1e18, cosA = Math.cos(FOOT_ASSIST);
             for (i = 0; i < cl0.length; i++) {
                 r = ps.creatBody(cl0[i].id, r27B); if (r < 0) continue;
                 ocx = r27B.x - camera.position.x; ocy = r27B.y - camera.position.y; ocz = r27B.z - camera.position.z;
                 b = ocx * r27A.x + ocy * r27A.y + ocz * r27A.z; if (b < 0) continue;
-                c = ocx * ocx + ocy * ocy + ocz * ocz - r * r; if (b * b - c < 0) continue;
+                c = ocx * ocx + ocy * ocy + ocz * ocz - r * r;
+                if (b * b - c < 0) {      // ray misses the sphere: a wild inside the 10 deg assist cone (nearest first) still takes the shot, so a player never needs pixel-precise aim
+                    c += r * r; t = Math.sqrt(c); if (b >= cosA * t && t < ad && t < btc) { ad = t; ac = cl0[i]; }
+                    continue;
+                }
                 t = b - Math.sqrt(b * b - c); if (t < 0) t = 0;
                 if (t < btc) { btc = t; bc = cl0[i]; }
             }
+            if (!bc && ac && !best) { bc = ac; btc = ad; assist = true; }
             if (bc) best = null;
         }
         r27R.set(1, 0, 0).applyQuaternion(hum.obj.group.quaternion); r27F.set(0, 0, -1).applyQuaternion(hum.obj.group.quaternion); r27U.set(0, 1, 0).applyQuaternion(hum.obj.group.quaternion);
         r27G.copy(hum.w).addScaledVector(r27U, 0.52 * H).addScaledVector(r27R, 0.14 * H).addScaledVector(r27F, 0.32 * H);      // the hand
         if (best) { gndSphere(best, r27B); if (!hasLineOfSight(r27G, r27B)) { best = null; bt = 40 * L; } }      // a wall between you and the target: the bolt flies, nothing is hit
         if (bc) { ps.creatBody(bc.id, r27B); if (!hasLineOfSight(r27G, r27B)) { bc = null; btc = 40 * L; } }
-        r27T.copy(camera.position).addScaledVector(r27A, bc ? btc : best ? bt : 40 * L);
+        if (assist && bc) { ps.creatBody(bc.id, r27T); } else r27T.copy(camera.position).addScaledVector(r27A, bc ? btc : best ? bt : 40 * L);
         r27D.subVectors(r27T, r27G).normalize();
         fx.spawnBolt(r27G, r27D, effColor(), 170 * L, 0.28); fx.muzzle(r27G, r27D, effColor(), 'bolt'); aPlay('fire', { vel: 0.5, pitch: 1.35 });
         if (bc) { fx.impact(r27T, 0xC8A0FF, 1.4, 'hit'); aPlay('hit', { dist: aDist(r27T), vel: 0.5, pitch: 1.1 }); wildBlast(bc, (st.dmg || 8) * (st.count || 1) * 0.8); return; }
@@ -10247,11 +10287,16 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
 
     // ── 1. shelves, cart, checkout, cops ──
     var elCart = document.createElement('div'); elCart.className = 'sh-cart'; hud.appendChild(elCart);
+    function shopW() { return (gmode === 'sfoot' && sk.mode === 'deck' && STN() && STN().shelves) || world; }      // B-A25: the station deck exposes the same shelf/cart/checkout object as the planet world
+    function skCartHud() { var W = STN() && STN().shelves, tx = (W && W.cart.length) ? 'CART ' + W.cart.length + ' · ' + CRF.fmt(W.cartTotal()) : ''; if (tx !== R28.cartTxt) { R28.cartTxt = tx; elCart.textContent = tx; elCart.classList.toggle('is-on', !!tx); elCart.classList.remove('is-hot'); } }
+    function skWalkout() { var W = STN() && STN().shelves; if (W && W.cart.length) r28Busted(W.bust()); skCartHud(); }      // leaving the deck with an unpaid cart: items back, 1.5 x fine
     function r28ShelfFind() {
+        if (gmode === 'sfoot') return (!dead && sk.mode === 'deck' && hum.obj && STN() && STN().shelves && STN().shelves.nearShelf(hum.w, 0.16 * L)) || null;
         if (gmode !== 'foot' || !hum.obj || !world || !world.node || typeof world.nearShelf !== 'function' || dead) return null;
         try { return world.nearShelf(hum.pos, 0.14 * L * ((ps && ps.outScale) || 1)) || null; } catch (e0) { return null; }      // 2026-10-14: reach scales with the 2.5x store
     }
     function r28Grab(sh) {
+        var world = shopW();      // shadows the planet world on purpose: one grab path for both
         if (!sh || !world || typeof world.grabShelf !== 'function') return null;
         var it = world.grabShelf(sh.id);
         if (!it) return null;
@@ -10261,6 +10306,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         return it;
     }
     function r28Checkout() {
+        var world = shopW();
         if (!world || !world.cart || !world.cart.length) return null;
         var pf = qPf(), tot = world.cartTotal(), names = world.cart.map(function (c) { return c.item.name + ' ' + (c.item.price | 0); });
         if ((pf.gor | 0) < tot) {
@@ -10708,7 +10754,11 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         gotoCounter: function () {      // Q45: put the deck walker beside the 7/11 counter
             var st0 = sk.mode === 'deck' && STN() && STN().interior.stores[0]; if (!st0) return false;
             STN().toLocal(st0.counter.pos, skA); sk.hp.set(skA.x, 0, skA.z); return true;
-        }, gotoShip: function () { if (sk.mode !== 'deck') return false; sk.hp.set(sk.shipL.x + (sk.shipL.x > 0 ? -1.2 : 1.2), 0, sk.shipL.z + 0.3); return true; }, profile: function () { return curProfile(); },
+        }, gotoShelf: function (i) { var sh = sk.mode === 'deck' && STN() && STN().shelves && STN().shelves.shelves[i | 0]; if (!sh) return false; sk.hp.set(sh.pos.x + 0.1, 0, sh.pos.z); sk.yaw = Math.PI / 2; return true; },      // B-A25 harness: stand in front of bay i
+        shelfState: function () { var W = STN() && STN().shelves; return W ? { shelves: W.shelves.map(function (q) { return { id: q.id, name: q.item.name, id2: q.item.id, n: q.n, price: q.item.price }; }), cart: W.cart.length, total: W.cartTotal() } : null; },
+        markers: function () { var o = [], i; for (i = 0; i < gdShown; i++) o.push({ kind: gdItems[i].kind, name: gdItems[i].name, distL: Math.sqrt(gdItems[i].d) / L, q: gdItems[i].q, hide: gdItems[i].hide }); return o; },
+        launchInfo: function () { return { T: sk.T, lenA: sk.lenA, len: sk.len, t: sk.t, mode: sk.mode, beam: dkBeam.visible }; },
+        gotoShip: function () { if (sk.mode !== 'deck') return false; sk.hp.set(sk.shipL.x + (sk.shipL.x > 0 ? -1.2 : 1.2), 0, sk.shipL.z + 0.3); return true; }, profile: function () { return curProfile(); },
         shopRows: function () { return shopRows.map(function (r) { return { k: r.k, id: r.item ? r.item.id : '', name: r.name, price: r.price }; }); },
         shopBuy: function (id) { for (var i = 0; i < shopRows.length; i++) if (shopRows[i].item && shopRows[i].item.id === id) { var n0 = ownedN(id); shopPick(i); return ownedN(id) > n0; } return false; },
         npcs: function () { return npcAudit().map(function (a) { return { id: a.id, kind: a.kind, pos: a.pos, reachable: a.reachable, floorDy: a.floorDy, distToPad: a.distToPad }; }); }, gotoNpc: npcGoto, talkNearest: function () { onKeyTalk(); return DLG.open; }, resetWorld: function () {       // Q39 harness hook: clear what one g-test leaves for the next (enemies, ground mobs, mob bolts, fight, held fire/freeze); re-seeds nothing

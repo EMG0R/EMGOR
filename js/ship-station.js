@@ -10,13 +10,14 @@
 //   station.length (world)  station.lenL (in L)  station.unit = L   station.rescale()  re-read refR (call after boarding) and rebuild if it changed
 //   station.mouth  { pos, dir (out of the bay), halfW, halfH (world), trigger(shipPos)->bool }   pos = centre of the opening
 //   station.pads   [{ pos (world, ship-origin height), quat (nose into the bay), free:true }] x4
-//   station.dockPath(i) / launchPath(i)   [Vector3 world] 48 arc-length-spaced points (dock: 60 L outside the mouth -> pad; launch: pad -> 120 L out)
+//   station.dockPath(i) / launchPath(i)   [Vector3 world] spaced points (dock: 60 L outside the mouth -> pad; launch: pad -> mouth + 24 L, then a straight lane out to 3 station half-lengths from the centre)
 //   station.deck   { floorAt(worldPos,out?) -> { point, normal, height, inside }, walls:[{min,max,name,field?}] (station-local, L), bounds:{min,max} }
 //   station.interior { stores:[storeLike], npcs:[{human,name,lines[3],pos,localPos}], mapPedestal:{pos,radius}, windows:[{pos,w,h}] }
 //   station.interior.trade { pos, radius, buys:[stackKey], buyPrices:{key:gorCoin}, sells:[{id,item,n,price}], day }  TRADE terminal on the right wall (market seeded per UTC day; refresh(day?) rebuilds)
 //   station.interior.shipyard { pos, radius, ships:[{kind,name,price,stats:{cruise,boost,cargo,guns,hp} (pct deltas vs hauler; guns absolute),blurb}] }  hangar-back alcove, 2 turntable display pads (fighter, explorer)
 //   station.interior.questBoard { pos, radius, quests, setQuests([{title,reward,kind}]) }  'BOUNTIES' screen;  .landingFee (0)  .greetingLine(seed?) seeded PA line on dock
 //   station.interior.cvs { id, name, pos, reviveWin, healWin (world), radius }  Q14b POKEMANS CVS on the right wall 
+//   station.shelves  B-A25 deck shelves: the planet world's shelf API on the deck: { shelves:[{id,item,n,nMax,taken,pos(local)}], cart, heat, nearShelf(worldPos, worldR), grabShelf(id)->item, cartTotal(), checkout()->total, bust()->{items,total,fine,line}, restock() }
 //   station.toLocal(v)/toWorld(v)  (local in L units)   station.setVisible(b)   station.stats {tris, meshes}   station.dispose()
 import { STORE_NAME, STORE_DIMS, createStandaloneStore, createCvsProp, transformBoxes, fillStoreRecord } from './ship-world.js';
 import * as lingo from './ship-lingo.js';
@@ -25,6 +26,7 @@ import { weaponSetFor, generateWeapon } from './ship-weapons.js';
 import { makeMarket } from './ship-space.js';
 import { buildHull } from './ship-hull.js';
 import { fmt } from './ship-craft.js';
+import { GORBALL_TIERS, FRIES_TIERS, partsMenu } from './ship-items.js';
 import { softMat, glowMat, unlitMat, bevelTemplate, TONES, mixHex } from './ship-look.js';
 
 const HW = 4.5, HH = 4.8, HD = 26;          // hangar inner half-width, height, depth (L)
@@ -226,6 +228,63 @@ export function createStation(engine, L, opts) {
   const STORE_S = 1.5 * HUMAN_H / 1.75;           // L per metre
   const lay = { counter: new T.Vector3(), clerk: new T.Vector3(), ped: new T.Vector3(), yard: [new T.Vector3(), new T.Vector3()], quest: new T.Vector3(), trade: new T.Vector3(), npc: [] };
 
+  // ── B-A25 deck shelves: the 7/11's stock racks on the hangar deck, left wall beside the store. One mechanism with the planet store: the object has the same
+  // shape as world.nearShelf / grabShelf / cart / cartTotal / checkout / heat, so ship.js r28Grab / r28Checkout run on either. 8 bays: GOR BALL 1-3, 2 fries, 3 parts. ──
+  const SH = { n: 8, bay: 0.15, x0: -4.47, x1: -4.31, cx: -4.38, base: 0.05, box: 0.028 };
+  const shelfBank = { shelves: [], cart: [], heat: 0, heatStore: null, lastCheckout: [], z0: 0, z1: 0 };
+  let shelfMesh = null; const SH_ZERO = new T.Matrix4().makeScale(0, 0, 0), _sv = new T.Vector3();
+  function shelfShow(sh, k, on) { if (shelfMesh) { shelfMesh.setMatrixAt(sh._base + k, on ? sh._slots[k] : SH_ZERO); shelfMesh.instanceMatrix.needsUpdate = true; } }
+  (function initShelves() {
+    const items = GORBALL_TIERS.concat([FRIES_TIERS[0], FRIES_TIERS[2]], partsMenu('station-711', 3));
+    items.slice(0, SH.n).forEach((item, i) => shelfBank.shelves.push({ id: 'station-711-shelf' + i, storeId: 'station-711', item, n: 5, nMax: 5, taken: false, pos: new T.Vector3(), world: new T.Vector3(), _base: i * 7 + 1, _slots: [] }));
+  })();
+  shelfBank.layout = (zc) => {      // station-local; zc = deck z of the rack centre. Builds the instanced mesh once, re-poses it after every rebuild (the hangar z moves with the station length)
+    const q = new T.Quaternion(), sc = new T.Vector3(), ps = new T.Vector3(), col = new T.Color(), m = new T.Matrix4();
+    if (!shelfMesh) {
+      shelfMesh = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshBasicMaterial({ color: 0xffffff }), SH.n * 7); shelfMesh.name = 'station-shelves'; shelfMesh.frustumCulled = false;
+      for (let i = 0; i < SH.n * 7; i++) shelfMesh.setColorAt(i, col.set(C.panel));
+      group.add(shelfMesh);
+    }
+    shelfBank.z0 = zc - SH.n * SH.bay / 2; shelfBank.z1 = zc + SH.n * SH.bay / 2;
+    shelfBank.shelves.forEach((sh, i) => {
+      const zb = zc + (i - (SH.n - 1) / 2) * SH.bay;
+      sh.pos.set(SH.cx, SH.base + 0.02, zb);
+      m.compose(ps.set(SH.cx, SH.base / 2, zb), q, sc.set(SH.x1 - SH.x0, SH.base, SH.bay * 0.94)); shelfMesh.setMatrixAt(i * 7, m);
+      shelfMesh.setColorAt(i * 7, col.set(C.panel));
+      sh._slots.length = 0;
+      for (let k = 0; k < 6; k++) {
+        const mm = new T.Matrix4().compose(ps.set(SH.cx + (Math.floor(k / 3) - 0.5) * 0.065, SH.base + SH.box * 0.55, zb + (k % 3 - 1) * 0.042), q, sc.set(SH.box * 0.9, SH.box, SH.box * 0.9));
+        sh._slots.push(mm); shelfMesh.setColorAt(sh._base + k, col.set(sh.item.color || 0xFF5CE1).multiplyScalar(1.15));
+        shelfMesh.setMatrixAt(sh._base + k, k < sh.n ? mm : SH_ZERO);
+      }
+    });
+    shelfMesh.instanceMatrix.needsUpdate = true; if (shelfMesh.instanceColor) shelfMesh.instanceColor.needsUpdate = true;
+  };
+  shelfBank.nearShelf = (wp, r) => {      // wp world position, r world radius; horizontal distance on the deck
+    if (!wp) return null;
+    const l = st.toLocal(wp, _sv), rl = r / L; let best = null, bd = rl * rl;
+    if (Math.abs(l.y) > 0.4) return null;
+    for (const sh of shelfBank.shelves) { if (sh.taken || sh.n <= 0) continue; const dx = l.x - sh.pos.x, dz = l.z - sh.pos.z, d2 = dx * dx + dz * dz; if (d2 < bd) { bd = d2; best = sh; } }
+    return best;
+  };
+  shelfBank.grabShelf = (id) => {
+    const sh = shelfBank.shelves.find((q) => q.id === id);
+    if (!sh || sh.taken || sh.n <= 0) return null;
+    sh.n--; shelfShow(sh, sh.n, false); if (sh.n <= 0) sh.taken = true;
+    shelfBank.cart.push({ item: sh.item, shelfId: sh.id, storeId: sh.storeId });
+    return sh.item;
+  };
+  shelfBank.cartTotal = () => shelfBank.cart.reduce((a, c) => a + ((c.item && c.item.price) || 0), 0);
+  shelfBank.checkout = () => { const total = shelfBank.cartTotal(); shelfBank.lastCheckout = shelfBank.cart.map((c) => c.item); shelfBank.cart = []; shelfBank.heat = 0; return total; };
+  shelfBank.bust = () => {      // left the deck with an unpaid cart: the stock goes back on the shelves, the fine is 1.5 x
+    const items = shelfBank.cart.map((c) => c.item), total = shelfBank.cartTotal();
+    for (const c of shelfBank.cart) { const sh = shelfBank.shelves.find((q) => q.id === c.shelfId); if (sh && sh.n < sh.nMax) { shelfShow(sh, sh.n, true); sh.n++; sh.taken = false; } }
+    shelfBank.cart = []; shelfBank.heat = 0;
+    return { store: st.interior.stores[0] || null, items, total, fine: Math.max(25, Math.round(total * 1.5)), line: 'STATION SECURITY · THAT CART WAS NOT PAID FOR.' };
+  };
+  shelfBank.restock = () => { if (shelfBank.cart.length) return; shelfBank.shelves.forEach((sh) => { for (let k = 0; k < sh.nMax; k++) shelfShow(sh, k, true); sh.n = sh.nMax; sh.taken = false; }); };
+  st.shelves = shelfBank;
+
   function build(newLenL) {
     lenL = newLenL; st.lenL = lenL; st.length = lenL * L;
     zF = lenL / 2; zR = zF - HD;
@@ -273,6 +332,7 @@ export function createStation(engine, L, opts) {
     E.bx(HW - 0.14, HW - 0.1, 0.8, 1.8, cz + 3.6 - 0.6, cz + 3.6 + 0.6, C.amber, 0.9);
     E.bx(HW - 0.15, HW - 0.1, 1.85, 1.9, cz + 3.6 - 0.7, cz + 3.6 + 0.7, C.cyan, 0.9);
     lt(HW - 0.3, 1.3, cz + 3.6, 0.1, C.amber, 4, 0.3, 0.6);
+    { const sz0 = cz - 2.8 - SH.n * SH.bay / 2, sz1 = cz - 2.8 + SH.n * SH.bay / 2; E.bx(SH.x1 - 0.012, SH.x1, SH.base - 0.004, SH.base + 0.004, sz0, sz1, C.cyan, 0.9); E.bx(SH.x0, SH.x0 + 0.012, 0.0, 0.1, sz0 - 0.02, sz0, C.violet, 0.8); E.bx(SH.x0, SH.x0 + 0.012, 0.0, 0.1, sz1, sz1 + 0.02, C.violet, 0.8); }      // B-A25: shelf rack accent edge + end posts
     B.shape(new T.CylinderGeometry(0.1, 0.13, 0.05, 10), C.hull2, new T.Matrix4().makeTranslation(3.7, 0.025, cz));
     B.shape(new T.CylinderGeometry(0.05, 0.08, 0.04, 10), C.violet, new T.Matrix4().makeTranslation(3.7, 0.07, cz), 0.8);
     E.shape(new T.TorusGeometry(0.08, 0.006, 4, 16), C.cyan, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(3.7, 0.12, cz)));
@@ -503,6 +563,8 @@ export function createStation(engine, L, opts) {
     const spots = [[3.9, zF - 4.5, -1, 0.3], [-1.2, zF - 18, 1, 0.2], [0.9, zR + 3.5, 0, 1]];
     st.interior.npcs.forEach((n, i) => { n.localPos.set(spots[i][0], 0, spots[i][1]); placeHuman(n.human, spots[i][0], spots[i][1], spots[i][2], spots[i][3]); });
     lay.ped.set(3.2, 0, cz);
+    shelfBank.layout(cz - 2.8);      // B-A25: rack against the left wall just aft of the store (clear of the pads at x +-1.7 r 1.25)
+    st.deck.walls.push({ name: 'shelf-rack', min: new T.Vector3(SH.x0, 0, shelfBank.z0), max: new T.Vector3(SH.x1, SH.base + SH.box, shelfBank.z1), field: false });
   }
 
   // push local layout to world-space live objects
@@ -557,9 +619,11 @@ export function createStation(engine, L, opts) {
     const p = padLocal[Math.max(0, Math.min(3, i | 0))] || padLocal[0], px = p.x, pz = p.z, c = MOUTH_HH;
     const pts = dock
       ? [[0, c, zF + 60], [0, c, zF + 36], [0, c, zF + 16], [0, c, zF + 4], [0, c - 0.1, zF - 3], [px * 0.5, c - 0.4, pz + 7], [px, 1.5, pz + 3], [px, 0.7, pz + 0.3], [px, p.y, pz]]
-      : [[px, p.y, pz], [px, 0.7, pz + 0.1], [px, 1.5, pz + 2.5], [px * 0.5, c - 0.4, pz + 7], [0, c - 0.1, zF - 3], [0, c, zF + 4], [0, c, zF + 24], [0, c, zF + 60], [0, c, zF + 120]];
+      : [[px, p.y, pz], [px, 0.7, pz + 0.1], [px, 1.5, pz + 2.5], [px * 0.5, c - 0.4, pz + 7], [0, c - 0.1, zF - 3], [0, c, zF + 4], [0, c, zF + 24]];
     const curve = new T.CatmullRomCurve3(pts.map((q) => new T.Vector3(q[0], q[1], q[2])), false, 'centripetal');
-    return curve.getSpacedPoints(dock ? 56 : 64).map((q) => q.applyMatrix4(group.matrixWorld));
+    const out = curve.getSpacedPoints(dock ? 56 : 64);
+    if (!dock) { const zEnd = Math.max(3 * zF, zF + 120); for (let k = 1; k <= 12; k++) out.push(new T.Vector3(0, c, zF + 24 + (zEnd - zF - 24) * k / 12)); }      // B-A25: straight lane out to 3 station half-lengths from the centre (zF = the half-length)
+    return out.map((q) => q.applyMatrix4(group.matrixWorld));
   };
   st.dockPath = (i) => { group.updateMatrixWorld(true); return padPts(i, true); };
   st.launchPath = (i) => { group.updateMatrixWorld(true); return padPts(i, false); };
