@@ -438,7 +438,8 @@ class Bridge:
                 self.menu_bpm = 40.0 + b[2] * (260.0 / 127.0); self._send_tempo("menu")
             elif len(b) == 3 and b[0] == 0xBF and b[1] == 118:                    # looper BPM steer (only sent while the loop is the tempo authority)
                 bpm = steer_bpm(b[2]); e = self.gt.exact(time.monotonic(), 30.0)
-                if b[2] == self.steer_last or (e is not None and abs(bpm - e) <= self.steer_guard): self.stats["steer_skip"] += 1; self.steer_last = b[2]; return
+                # EMGOR 2026-12-07: while the grid sequencer runs (grid = clock master) the looper never sets tempo; only the BPM menu does.
+                if self.gate.master or b[2] == self.steer_last or (e is not None and abs(bpm - e) <= self.steer_guard): self.stats["steer_skip"] += 1; self.steer_last = b[2]; return
                 self.steer_last = b[2]; self.menu_bpm = bpm; self.stats["steer_out"] += 1; self._send_tempo("looper steer")
             return
         if dst_port == self.share_port.port_id:
