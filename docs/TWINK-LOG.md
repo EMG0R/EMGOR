@@ -66,3 +66,9 @@ VERIFY BY EYE: start a GOR BRAWL vs a guard / elder: fighters should read about 
 VERIFY BY EYE: elder / golum CPU should shield-grab and edgeguard you and punish whiffed smashes; a villager (L3-4) should still be beatable. If the new throws feel too strong, tell me (they used to deal 0).
 VERIFY BY EYE: when you spread to opposite deck edges the camera pulls out to the whole deck (fighters small); when you are close it zooms in to ~1/5 height with no jitter.
 OPEN: in-world the ring overlay scales the canvas, so "1/5 of screen height" is of the 270 px canvas, not the 3D viewport: check it reads right over the village. bot still idles (does not recover) once the player is dead and the match is closing out (harmless, match over).
+
+## T02 Browser baseline — 2026-12-08 ~22:00Z — tree at 8662cbe (Mac, headless Chrome, sim-only except g9/g25/g26/gH1)
+DONE: `node tools/test-browser.mjs --full`: 26 pass / 7 fail / 2 flaky in 227 s, 0 console errors in every batch. JSON ~/nmg-builder/browser-2026-12-08T21-59-45-910Z.json.
+FAIL: g7 (entry FOV 53->58 + halo alpha, fogK 0.956), g12 (noBoss), g13 (bosses 0), g14 (test bug: `rnd is not a function` ship-planet-tests.js:846), gE2 (chain reached step 7 'fight' then failed), gP1 (`villagers` null: picked planet has no village after P02 gating), gH1 (hiddenOp 1 / backOp 1: HUD idle-hide never fired headless).
+FLAKY: gP2 (catch chance0 == chance1 == 0.044 on first run), g25 (7/11 slab rows worst_H 0 first run).
+OPEN: B-FLAKES item covers all nine; g7/gH1/g12/g13 re-run with --render pending.
