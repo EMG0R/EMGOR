@@ -1,0 +1,119 @@
+// ship-planet-gen.js — pure seeded "planet = level" axes (docs/TWINK-QUEUE.md P01). No Math.random, no DOM, no THREE.
+//   planetSpec(seed, look) -> { structures[<=3], materials{a,b,accent}, density, mobFamily{kinds[2-3], nightBias}, pokemansFamily{types[2], sizeBand, motif}, eventSlot }
+//   look = { biome: 0..1 | 'rocky'|'lush'|'icy'|'gas'|'lava'|'sea' (or look.kind), palette: { ramp:[5], accent|acc, sea, atmo } }
+//     numeric biome follows the shader uLook: [0,1/3) rocky, [1/3,2/3) lush, else icy. Palette colours may be 0xRRGGBB, '#rrggbb' or anything with getHex() (THREE.Color); materials come back as 0xRRGGBB numbers.
+//   structureSet(seed, look) / familyOf(seed, look) are thin wrappers; describeSpec(spec) -> one short lowercase HUD line.
+// Seeded hash = same FNV-1a as pokemans-gen.js (hashStr there is module-private, so it is copied here). MOB_SETS / MOB_BASEW lists and SIG_PARTS are copied from ship-enemies.js / pokemans-gen.js (not exported; ship-enemies pulls THREE).
+import { TYPES, BIOME_TYPE } from './pokemans-gen.js';
+
+export const STRUCTURE_KINDS = ['store711', 'burger', 'cvs', 'village', 'hub', 'shrine', 'tower', 'well'];
+export const MOB_KINDS = ['kreeper', 'ender', 'zomby', 'skelly', 'brute', 'lurker', 'skitter'];   // same order as ship-enemies.js MOB_KINDS
+const MOB_SETS = { rocky: ['zomby', 'skelly', 'brute', 'lurker'], lush: ['zomby', 'kreeper', 'skitter', 'lurker'], icy: ['skelly', 'ender', 'brute', 'skitter'], exotic: MOB_KINDS };
+const SIG_PARTS = ['fin', 'spike', 'shell', 'tail', 'horn', 'glow', 'tentacle', 'claw', 'eye'];
+export const MOTIFS = SIG_PARTS;
+export const SIZE_BANDS = ['small', 'mid', 'large'];
+export const EVENT_SLOTS = 7;
+export const MAX_STRUCTURES = 3;
+const NEUTRAL_RAMP = [0x3C2960, 0x8B6FC2, 0xA28AD3, 0xB9A5E3, 0xF0ECF9];
+const NEUTRAL_ACCENT = 0xF2E8FF;
+const BIOMES = ['rocky', 'lush', 'icy', 'gas', 'lava', 'sea'];
+// structure pick weights per biome (store711 is forced separately on lush/rocky)
+const POOL = {
+  lush:  { burger: 3, cvs: 3, village: 3, hub: 2, shrine: 2, tower: 1, well: 2 },
+  rocky: { burger: 2, cvs: 3, village: 2, hub: 3, shrine: 2, tower: 3, well: 1 },
+  icy:   { store711: 2, burger: 2, cvs: 2, village: 2, hub: 2, shrine: 3, tower: 2, well: 1 },
+  lava:  { store711: 1, cvs: 1, village: 1, hub: 2, shrine: 3, tower: 3, well: 1 },
+  sea:   { store711: 2, burger: 2, cvs: 1, village: 3, hub: 1, shrine: 2, tower: 1, well: 3 }
+};
+const BASE_DENSITY = { lush: 1.15, rocky: 0.85, icy: 0.8, lava: 0.7, sea: 1.0, gas: 1.0 };
+
+function hashStr(s) { let h = 2166136261; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+function mulberry(a) { return function () { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const seedOf = (s) => (typeof s === 'number' && isFinite(s) ? (s >>> 0) : hashStr(s));
+const rngFor = (seed, salt) => mulberry(hashStr(seedOf(seed) + ':pgen:' + salt));
+const pick = (r, arr) => arr[Math.min(arr.length - 1, Math.floor(r() * arr.length))];
+
+function toHex(c, dflt) {
+  if (typeof c === 'number' && isFinite(c)) return c & 0xFFFFFF;
+  if (typeof c === 'string') { const m = /^#?([0-9a-f]{6})$/i.exec(c.trim()); if (m) return parseInt(m[1], 16); }
+  if (c && typeof c.getHex === 'function') { const v = c.getHex(); if (typeof v === 'number' && isFinite(v)) return v & 0xFFFFFF; }
+  return dflt;
+}
+function normLook(look) {
+  look = look || {};
+  let b = look.biome != null ? look.biome : look.kind, kind = 'lush';
+  if (typeof b === 'string' && BIOMES.indexOf(b) >= 0) kind = b;
+  else if (typeof b === 'number' && isFinite(b)) kind = b < 1 / 3 ? 'rocky' : b < 2 / 3 ? 'lush' : 'icy';
+  const pal = look.palette || {};
+  const ramp = [];
+  const src = Array.isArray(pal.ramp) ? pal.ramp : [];
+  for (let i = 0; i < 5; i++) ramp.push(toHex(src[i], NEUTRAL_RAMP[i]));
+  const accent = toHex(pal.accent != null ? pal.accent : pal.acc, NEUTRAL_ACCENT);
+  return { kind, ramp, accent };
+}
+
+function wpick(r, weights, exclude) {
+  let tot = 0, k;
+  for (k in weights) if (exclude.indexOf(k) < 0) tot += weights[k];
+  if (tot <= 0) return null;
+  let x = r() * tot;
+  for (k in weights) { if (exclude.indexOf(k) >= 0) continue; x -= weights[k]; if (x < 0) return k; }
+  for (k in weights) if (exclude.indexOf(k) < 0) return k;
+  return null;
+}
+
+function buildStructures(seed, kind) {
+  if (kind === 'gas') return [];
+  const r = rngFor(seed, 'struct'), pool = POOL[kind] || POOL.lush;
+  const u = r(), n = u < 0.25 ? 1 : u < 0.7 ? 2 : 3;
+  const out = [];
+  if (kind === 'lush' || kind === 'rocky') out.push('store711');
+  while (out.length < n) { const k = wpick(r, pool, out); if (!k) break; out.push(k); }
+  // variety: a village rarely shares a planet with a hub (70 %); drop the hub, refill from the pool
+  if (out.indexOf('village') >= 0 && out.indexOf('hub') >= 0 && r() < 0.7) {
+    out.splice(out.indexOf('hub'), 1);
+    if (out.length < n) { const k = wpick(r, pool, out.concat('hub')); if (k) out.push(k); }
+  }
+  return out.slice(0, MAX_STRUCTURES);
+}
+
+export function planetSpec(seed, look) {
+  const L = normLook(look), kind = L.kind;
+  const structures = buildStructures(seed, kind);
+  const rm = rngFor(seed, 'mat'), ia = Math.floor(rm() * 5);
+  let ib = Math.floor(rm() * 4); if (ib >= ia) ib++;                // two distinct ramp stops
+  const materials = { a: L.ramp[ia], b: L.ramp[ib], accent: L.accent };
+  const rd = rngFor(seed, 'dens');
+  const density = Math.round(Math.max(0.4, Math.min(1.6, (BASE_DENSITY[kind] || 1) + (rd() - 0.5) * 0.7)) * 100) / 100;
+  const rmob = rngFor(seed, 'mob');
+  const set = MOB_SETS[kind] || MOB_SETS.exotic, nk = rmob() < 0.5 ? 2 : 3, kinds = [];
+  while (kinds.length < nk) { const k = pick(rmob, set); if (kinds.indexOf(k) < 0) kinds.push(k); }
+  const nightBias = Math.round((0.5 + rmob()) * 100) / 100;
+  const rp = rngFor(seed, 'poke'), t1 = BIOME_TYPE[kind] || pick(rp, TYPES);
+  let t2 = pick(rp, TYPES); if (t2 === t1) t2 = TYPES[(TYPES.indexOf(t2) + 1) % TYPES.length];
+  const u = rp(), sizeBand = u < 0.3 ? 'small' : u < 0.75 ? 'mid' : 'large';
+  const motif = pick(rp, MOTIFS);
+  const eventSlot = Math.floor(rngFor(seed, 'event')() * EVENT_SLOTS);
+  return { structures, materials, density, mobFamily: { kinds, nightBias }, pokemansFamily: { types: [t1, t2], sizeBand, motif }, eventSlot };
+}
+
+export const structureSet = (seed, look) => planetSpec(seed, look).structures;
+export const familyOf = (seed, look) => { const s = planetSpec(seed, look); return { mobFamily: s.mobFamily, pokemansFamily: s.pokemansFamily }; };
+
+export function accentName(hex) {
+  const r = ((hex >> 16) & 255) / 255, g = ((hex >> 8) & 255) / 255, b = (hex & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (mx > 0.88 && d < 0.2) return 'pale';
+  if (d < 0.08) return mx < 0.4 ? 'dusk' : 'ash';
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  if (h < 12 || h >= 345) return 'rose';
+  return ['ember', 'amber', 'gold', 'lime', 'mint', 'teal', 'sky', 'indigo', 'violet', 'magenta'][Math.min(9, Math.floor((h - 12) / 33.3))] || 'rose';
+}
+export function describeSpec(spec) {
+  if (!spec) return 'unknown';
+  const n = spec.structures ? spec.structures.length : 0;
+  const kinds = spec.mobFamily && spec.mobFamily.kinds ? spec.mobFamily.kinds.slice(0, 2).join('+') : 'quiet';
+  const s = (n ? n + (n === 1 ? ' structure' : ' structures') : 'no structures') + ' · ' + accentName(spec.materials ? spec.materials.accent : NEUTRAL_ACCENT) + ' accent · ' + kinds + ' nights';
+  return s.toLowerCase().slice(0, 80);
+}
