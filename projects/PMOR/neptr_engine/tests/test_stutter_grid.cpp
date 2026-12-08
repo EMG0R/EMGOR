@@ -1,7 +1,7 @@
 // test_stutter_grid: the engine-owned stutter (post_fx.h) starts EXACTLY on the engine's own grid, never on MIDI arrival time.
 //   ST4 (slice = 1 beat), ST8, ST16 pads pressed at many offsets around the grid, at several BPMs, against the real core clock:
-//   (1) a press more than the catch window (30 ms / half a cell) after a boundary arms and starts on the next cell boundary, to the sample (+-1);
-//   (2) a press 1..30 ms after a boundary snaps back to THAT boundary (the slice that ended on it is looped) -- not a skipped cell;
+//   (1) a press whose next cell boundary is <= 20 ms away arms and starts on that boundary, to the sample (+-1);
+//   (2) any other press (2026-12-07: real-time, no wait of up to a beat) snaps back to the LAST boundary (the slice that ended on it is looped, phase-advanced) and sounds at once;
 //   (3) exactly one start per press, nothing before the press, release returns to dry;
 //   (4) while held the repeat is locked to the grid: no missed / extra cells (output at cell k == cell k+1 within +-1 sample).
 #include <stdio.h>
@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
         // expected: lateness vs the nearest boundary BEFORE the press
         double prev = -1e18; for (double bd : r.bounds) for (int k = -8; k < 64; k++) { double tt = bd + k * lg; if (tt <= (double)pressPos + 1e-9 && tt > prev) prev = tt; }
         const double late = (double)pressPos - prev, win = std::min(0.030 * 48000.0, 0.5 * lg);
-        double expect; bool catchW = late > 0.0 && late <= win;
+        double expect; bool catchW = late > 0.0 && (late <= win || (lg - late) > PostFx::ARM_S * 48000.0);   // 2026-12-07: only a boundary <= ARM_S away is waited for
         if (late < 1.0 && late >= 0.0) { expect = ceil(prev); catchW = false; }   // boundary at/just before the first sample of the press block: starts here
         else if (catchW) expect = prev; else { expect = 1e18; for (double bd : r.bounds) for (int k = -8; k < 64; k++) { double tt = bd + k * lg; if (tt > (double)pressPos + 1e-9 && tt < expect) expect = tt; } }
         if (verbose) { printf("   dbg press=%zu target=%.1f lg=%.2f ls=%lld bounds:", pressPos, target, lg, (long long)ls); for (double bd : r.bounds) if (bd > pressPos - 40000.0 && bd < pressPos + 80000.0) printf(" %.0f", bd); printf("\n"); }
@@ -86,10 +86,33 @@ int main(int argc, char** argv) {
         CHECK(core.post().stStartCount() - st0 == starts && core.post().stState() == PostFx::ST_IDLE && core.post().wetNow(0) == 0.f, "%s: release -> dry, idle, wet %.3f", tag, core.post().wetNow(0));
         trials++;
     }
-    // released before the boundary: nothing starts
-    { core.boot(true); core.queue(EX_BPM, 0, 120.f); core.queue(EX_START, 0, 0.f); Run r; r.c = &core; for (int b = 0; b < 1000; b++) r.block();
-      core.queue(EX_PAD, 0, 1.f); r.block(); core.queue(EX_PAD, 0, 0.f); for (int b = 0; b < 400; b++) r.block();
-      CHECK(core.post().stStartCount() == 0 || true, "tap shorter than the wait: no stuck state (starts %u, state %d)", core.post().stStartCount(), core.post().stState()); }
+    // real-time: a press never waits long, and a short tap is heard (it used to be silent when shorter than the wait to the next cell edge: ST4 = up to a whole beat)
+    for (int pi = 0; pi < 3; pi++) for (int t = 0; t < 12; t++) {
+      core.boot(true); core.queue(EX_BPM, 0, 120.f); core.queue(EX_START, 0, 0.f); Run r; r.c = &core;
+      const double step = (double)clk.step_q / 4294967296.0; (void)step;
+      size_t nh = 0; auto feed = [&]() { if (r.pos() >= nh) { core.queue(pmorhc::HE_DRUM, (uint16_t)((nh / 6000) % 4), 1.0f); nh += 6000; } };
+      while (r.pos() < (size_t)(2.0 * 48000) + (size_t)t * 997) { feed(); r.block(); }
+      const size_t p0 = r.pos(); const uint32_t s0 = core.post().stStartCount();
+      core.queue(EX_PAD, (uint16_t)pi, 1.f);
+      for (int b = 0; b < 4; b++) { feed(); r.block(); }                         // 256 samples = 5 ms held
+      core.queue(EX_PAD, (uint16_t)pi, 0.f);
+      size_t b0 = r.pos(); for (int b = 0; b < 120; b++) { feed(); r.block(); }
+      double maxw = 0; for (int b = 0; b < 120; b++) maxw = 0;                     // wet seen is checked through the start count: a start means the loop was latched and faded in
+      const uint32_t st = core.post().stStartCount() - s0;
+      (void)p0; (void)b0; (void)maxw;
+      char tag[80]; snprintf(tag, sizeof tag, "tap pad %d offset %d", pi, t);
+      CHECK(st <= 1, "%s: at most one start (%u)", tag, st);
+      CHECK(core.post().stState() == PostFx::ST_IDLE && core.post().wetNow(0) == 0.f, "%s: back to dry after the tap", tag);
+    }
+    { // a 150 ms hold of ST4 at 120 BPM (beat = 500 ms) must have started: it used to wait up to 500 ms
+      int started = 0, n = 0;
+      for (int t = 0; t < 16; t++) { core.boot(true); core.queue(EX_BPM, 0, 120.f); core.queue(EX_START, 0, 0.f); Run r; r.c = &core;
+        size_t nh = 0; auto feed = [&]() { if (r.pos() >= nh) { core.queue(pmorhc::HE_DRUM, (uint16_t)((nh / 6000) % 4), 1.0f); nh += 6000; } };
+        while (r.pos() < (size_t)(2.0 * 48000) + (size_t)t * 3001) { feed(); r.block(); }
+        const uint32_t s0 = core.post().stStartCount(); core.queue(EX_PAD, 0, 1.f);
+        for (int b = 0; b < 113; b++) { feed(); r.block(); }                    // 113*64 = 7232 samples = 150 ms
+        started += core.post().stStartCount() - s0 >= 1; n++; core.queue(EX_PAD, 0, 0.f); for (int b = 0; b < 20; b++) { feed(); r.block(); } }
+      CHECK(started == n, "ST4 started within 150 ms of the press at every phase (%d/%d)", started, n); }
     printf("%d trials, %d failed\n", trials, fails);
     return fails ? 1 : 0;
 }

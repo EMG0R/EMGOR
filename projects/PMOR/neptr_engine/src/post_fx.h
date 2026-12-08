@@ -58,6 +58,7 @@ public:
     // Stutter / loop catch window: a press this long after a grid boundary snaps back to that boundary (the slice that ENDED on it is looped, phase-advanced by
     // the lateness) instead of waiting a whole cell. min(30 ms, half a cell).
     static constexpr double CATCH_S = 0.030;
+    static constexpr double ARM_S = 0.020;        // longest wait for the next grid edge before a fresh engage snaps back instead (see stBlock_)
     // stutter state (tests read these)
     enum StState { ST_IDLE = 0, ST_ARMED, ST_ACTIVE };
     int stState() const { return stState_; }
@@ -167,7 +168,11 @@ private:
         const bool changed = latched_ && (lmul_ != mulT_ || fabsf(stepSamples - latchedStep_) > 0.002f * latchedStep_);
         if (stState_ == ST_IDLE || !latched_) {                      // fresh engage
             const double p0 = cellPhase0_, win = CATCH_S * SR < 0.5 * lg_ ? CATCH_S * SR : 0.5 * lg_;
-            if (p0 > 0.0 && p0 <= win && filled_ >= (uint32_t)p0 + len) {
+            // EMGOR 2026-12-07 ("buffer fx not real time"): waiting for the next cell edge made ST4/LOOP lag up to a whole beat (375-500 ms) and a tap shorter than that was silent.
+            // Only a boundary <= ARM_S away is waited for (sample-exact start); anything else snaps BACK to the last boundary: the slice that ended there is looped, already
+            // `back` samples in -- the same grid phase the armed start would have had, heard now.
+            const double wait = lg_ - p0;
+            if (p0 > 0.0 && (p0 <= win || wait > ARM_S * SR) && filled_ >= (uint32_t)p0 + len) {
                 const uint32_t back = (uint32_t)(p0 + 0.5);           // the boundary was `back` samples ago: loop the slice that ended there, already `back` samples in
                 latchAt_(len, back); lmul_ = mulT_; latchedStep_ = stepSamples; lpos_ = back % llen_;
                 stState_ = ST_ACTIVE; stArm_ = false; wSt_.inc = 1.f / (0.0015f * SR); wSt_.t = stT_;
