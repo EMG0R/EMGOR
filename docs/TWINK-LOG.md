@@ -106,3 +106,10 @@ NEW TESTS: tests/node/save-compat.test.mjs (5: 11-20 fixture migrates, defaults,
 TESTS: node 399 pass / 0 fail (393 + 6 new, no depth tests removed); browser --smoke 4 PASS (g1 g10 gW3 interior, 14 s); banned-names.sh flags only docs/audit-2026-12-07/backlog-candidates.md (pre-existing, not touched).
 VERIFY BY EYE: HUD top-right no longer has a DEPTH chip; load an old save and check profile/pets/GOR BALLS intact.
 OPEN: ship-depth attic follow-up above.
+
+## B-D12 Node perf gates — 2026-12-08 — uncommitted
+DONE: tests/node/structure-budgets.test.mjs + tests/node/no-math-random.test.mjs + helper tests/node/_three-env.mjs (headless THREE: real three via `npm i three@0.160.0 --no-save` or NMG_THREE_DIR, else a 4-class stub that covers the ship-world soups). Measured tris: 7/11 3124 (<=3500), Burger House 3660 (<=4000), CVS 2410 (<=3000) always run. With real three: hub 16014 (<=16000, over by 14, js/ship-hub.js:313), hut 2516 marginal per furnished hut (<=1500, over by ~1016; village tris 12k at 4 huts, +~2.5k per hut, interior props at js/ship-village.js:210), villager LOD rig 1216 (<=800 over by 416; VILLAGER_TRI_BUDGET 1800 holds, js/ship-human.js:484). The 3 overages are `todo` tests. Hut is a marginal number (createVillage at density 0.4 vs 1.6) since no isolated hut builder exists.
+Math.random guard: the 10 named modules plus every js file whose first 5 lines say "pure" (hub/village/look/profile/etc.). FOUND: js/ship-village.js:625 uses Math.random for golum pause (header says pure sim, clients diverge); `todo`. Alloc guard: footStep has 2 `new THREE.Vector3` (lazy CAMDBG debug init, ship-foot.js:300), frozen at 2; flightStep/groundStep do not exist (skipped).
+TESTS: node suite 0 fail (see runner); without real three hut/hub/rig skip.
+VERIFY BY EYE: none.
+OPEN: queue fixes for hub +14 tris, hut interiors ~1k over, villager LOD 416 over, ship-village.js:625 seeded RNG.
