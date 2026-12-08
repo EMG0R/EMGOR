@@ -24,6 +24,7 @@ import * as PKW from './pokemans-wild.js';
 import * as PDX from './pokemans-dex.js';
 import * as PHO from './ship-photo.js';
 import { targetFov } from './ship-fov.js';
+import * as EVP from './ship-event-planet.js';
 import { roomKey, putRecent, cooldownMax } from './ship-keys.js';
 import { generateEnemy, pickDistinctSeeds, ENEMY_ROLES, BOSS_TIERS, bossAttacksFor, bossName } from './ship-enemies.js';
 
@@ -906,9 +907,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (p !== cPul) { cPul = p; elPulU.style.transform = 'scaleX(' + (p / 100) + ')'; elPulU.parentNode.parentNode.classList.toggle('is-on', p > 0); }
         var pulsing = pulse > 0.5;
         if (pulsing !== cPulsing) { cPulsing = pulsing; hud.classList.toggle('is-pulsing', pulsing); }
+        evtTick();
         var ts = '';
         if (cTargetEnemy) ts = cTargetEnemy;
-        else if (target) ts = (target.node.title || target.node.id || '').toUpperCase() + '  ·  ' + fmtDist(target.dist) + (rangeOk(target.node) ? '' : '  ·  ' + RNG.OUT_OF_RANGE_MSG);
+        else if (target) ts = (target.node.title || target.node.id || '').toUpperCase() + '  ·  ' + fmtDist(target.dist) + (rangeOk(target.node) ? '' : '  ·  ' + RNG.OUT_OF_RANGE_MSG) + (evtIs(target.node) ? '  ·  EVENT PLANET' : '');
         if (ts !== cTarget) { cTarget = ts; elTarget.textContent = ts; elTarget.style.opacity = ts.indexOf('OUT OF RANGE') >= 0 ? '0.45' : ''; }      // P04: out-of-range body = dimmed label
         // combat readouts
         var h = Math.max(0, Math.round(hp));
@@ -1322,6 +1324,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function enter() {
         if (state === 'piloting') return;
         stepN += 2;                                        // drop stale body-frame history
+        EVT.t = -1e9; EVT.toastId = '';                    // P05: recompute + toast the event planet on every enter
         lfOff();
         scaleChecks = 3;                                   // re-read the planet radius on the first piloting frames (rev 13)
         enteredAt = performance.now();                     // engine Esc may call us while already flying
@@ -7077,9 +7080,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (e) MB.stats.spawned++; return e;
     }
     function mobSpawnTick(dt) {
-        MB.spawnT -= dt; if (MB.spawnT > 0) return; MB.spawnT = 1;
+        MB.spawnT -= dt; if (MB.spawnT > 0) return; MB.spawnT = evtOn() ? 1 / EVP.eventBoost().wildDensity : 1;      // P05: event planet x2 density
         if (peaceful || MB.peaceful || graceOn() || !mobIsHost() || !ps || ps.active !== land.node || HB.in) return;
-        var live = mobList().length; if (live >= MOB_CAP) return;
+        var live = mobList().length, mobCap = evtOn() ? MOB_CAP * EVP.eventBoost().wildDensity : MOB_CAP; if (live >= mobCap) return;
         var night = mobNight(), look = ps.lookOf ? ps.lookOf(land.node) : 'rocky', i, ws = [], tot = 0;
         for (i = 0; i < ENM.MOB_KINDS.length; i++) { var w = ENM.mobSpawnRule(ENM.MOB_KINDS[i], { night: night, lightLevel: 1 - night, biome: look }); ws.push(w); tot += w; }
         if (tot <= 0) return;
@@ -7091,7 +7094,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             return;
         }
         if (kind === 'skitter') n = 1 + ((Math.random() * 2) | 0);
-        for (i = 0; i < n && live + i < MOB_CAP; i++) mobSpawnAt(kind, d + (Math.random() - 0.5) * 3, a + (Math.random() - 0.5) * 0.06);
+        for (i = 0; i < n && live + i < mobCap; i++) mobSpawnAt(kind, d + (Math.random() - 0.5) * 3, a + (Math.random() - 0.5) * 0.06);
     }
     function mobTargets() {      // me + on-foot players the relay shows (host sim aims at the nearest)
         var o = [{ w: hum.w, me: true }];
@@ -7111,7 +7114,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     // consistency: ONE kill-reward path. Tier-scaled gorCoin (addUnits = float text + units chime), party XP, quest event stays with the caller; the 'kill' cue plays once in the caller.
     function rewardKill(tier, pos, mult, big) {
         tier = Math.max(1, tier | 0 || 1);
-        addUnits(UNIT_KILL * tier * (mult || 1), pos, !!big);
+        addUnits(evtCoin(UNIT_KILL * tier * (mult || 1)), pos, !!big);
         try { ptGainXp(PKP.xpForKill(2 + 2 * tier, tier), tier); } catch (e1) { warnOnce('party.xp', e1); }
     }
     function mobKill(e, byMe) {
@@ -8602,6 +8605,22 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         else if (row.k === 'u') { pf.suit[row.slot] = clamp((pf.suit[row.slot] | 0) + 1, 0, 3); suitSync(true); shopMsg('SUIT ' + row.slot.toUpperCase() + ' TIER ' + pf.suit[row.slot]); }
         aPlay('buy'); writeSave(); shopFill();
     }
+    // P05: daily event planet. One per UTC day from the non-gas planet ids (sorted inside EVP), recomputed once a minute and on enter. Boost: mob density x2 (cap + cadence + group size), shiny x4 (gbMon), coin x1.5 (evtCoin in rewardKill + fight win).
+    var EVT = { node: null, id: '', t: -1e9, toastId: '', day: -1 };
+    function evtCompute() {
+        var a = planetNodes(), ids = [], i, byId = {}, now = new Date();
+        for (i = 0; i < a.length; i++) { if (biomeWord(a[i]) === '') continue; ids.push(String(a[i].id)); byId[String(a[i].id)] = a[i]; }      // gas giants (uBiome > .5) are not eligible
+        EVT.t = performance.now(); EVT.day = EVP.eventDay(now);
+        EVT.id = EVP.eventPlanetFor(now, ids) || ''; EVT.node = EVT.id ? byId[EVT.id] : null;
+    }
+    function evtTick() {
+        if (performance.now() - EVT.t < 60000 && EVT.node) { return; }
+        try { evtCompute(); } catch (e0) { EVT.t = performance.now(); warnOnce('event.planet', e0); return; }
+        if (EVT.node && EVT.toastId !== EVT.id + '|' + EVT.day) { EVT.toastId = EVT.id + '|' + EVT.day; toast('EVENT PLANET TODAY \u00b7 ' + planetLabel(EVT.node).toUpperCase(), 4000); }
+    }
+    function evtIs(nd) { return !!(nd && EVT.node && String(nd.id) === EVT.id); }
+    function evtOn() { return !!(land && land.node && evtIs(land.node)); }
+    function evtCoin(n) { return evtOn() ? n * EVP.eventBoost().coinMul : n; }
     // P04: RANGE helpers. Planets beyond range are dimmed on the target readout; the assisted-travel guard refuses them with the toast (free flight is never blocked).
     function planetsInReach(tier) { var pl = [], d = engine.drawOrder || [], i, n, c = shipRoot.position; for (i = 0; i < d.length; i++) { n = d[i]; if (n && n.anchor && n.mesh && !n.isSun && n.id != null) pl.push({ id: String(n.id), x: n.anchor.position.x, y: n.anchor.position.y, z: n.anchor.position.z }); } return RNG.reachable(c, tier, pl, L); }
     function rangeOk(nd) { if (!nd || !nd.anchor) return true; var pf = curProfile(); return RNG.withinRange(shipRoot.position.distanceTo(nd.anchor.position), pf ? pf.range | 0 : 0, L); }
@@ -8781,7 +8800,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (info && w === 0 && !(res.dealt && res.dealt[0] >= 1)) {
             addRow('', '', 'YOU WON · no hit landed · no payout', 'is-sys'); FG.cd[info.id] = Date.now() + 60000; obWon();      // E3: the FIRST STEPS win counts even without a payout
         } else if (info && w === 0) {
-            var coin = FG_COIN[info.role] || 25; if (FG.tr) coin *= FG.tr.team.length; addUnits(coin, hum.w, true); obWon();
+            var coin = FG_COIN[info.role] || 25; if (FG.tr) coin *= FG.tr.team.length; addUnits(evtCoin(coin), hum.w, true); obWon();
             var rwPart = '', rwXp = 0, rwBond = 0;
             if (FG.tr) { try { var tt = 1; FG.tr.team.forEach(function (q) { tt = Math.max(tt, q.sp.tier); }); var pd = PKF.partDrop(tt, 'catch', 0, Math.random()), pit = PKF.partItem(pd.part, pd.tier); if (giveItem(pit, 1)) { addRow('', '', '+ ' + pit.name, 'is-sys'); rwPart = pit.name; } } catch (eP) { warnOnce('trainer.part', eP); } }
             try { var am = ptMon(); if (am) { rwXp = 8 + 4 * (FG.tr ? FG.tr.team.length : 1) + Math.ceil((FG_TIER[info.role] || 3) / 2) * 4; rwBond = PKF.BOND_PER_WIN; var lv0 = PKP.awardXp(am, rwXp); ptBond(am, rwBond); if (lv0 > 0) { addRow('', '', am.sp.name.toUpperCase() + ' → L' + am.level, 'is-sys'); aPlay('levelUp'); } ptHud(true); writeSave(); } } catch (eX) { warnOnce('fight.xp', eX); }
@@ -9461,7 +9480,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function gbMon(e, g) {      // the one wild-mon recipe (species / individual / level) for a creature record g or a guardian entity e; battle + catch both use it
         var node = land.node, pid = String(node.id), tier, seed, kind, sp, ind, lvl;
         if (e) { tier = e.cr.tier || 1; seed = e.cr.seed | 0; kind = e.cr.kind || 'creature'; } else { tier = 1 + (hash25(pid + ':' + g.id) % 2); seed = hash25(pid + ':' + g.id); kind = CR_NAMES[crKind(g)]; }
-        sp = ptSpeciesOf(node, kind, tier + (e ? 1 : 0)); ind = PKG.individual(sp, seed + ':' + pid); lvl = Math.min(PKG.MAX_LEVEL, 1 + sp.tier * 2);      // early grazers L3-5, guardians up to ~L7
+        sp = ptSpeciesOf(node, kind, tier + (e ? 1 : 0)); ind = PKG.individual(sp, seed + ':' + pid, evtIs(node) ? EVP.eventBoost().shinyMul : 1); lvl = Math.min(PKG.MAX_LEVEL, 1 + sp.tier * 2);      // early grazers L3-5, guardians up to ~L7
         if (g && ps.creatSize) {      // the caught mon IS the wild: its world height + body variant become the species shape (no re-roll); palette slots stay the species' (planet ramp)
             var cz = ps.creatSize(g.id);
             if (cz) { var pl0 = ['quadruped', 'floater', 'quadruped', 'biped'][cz.v & 3], br = sp.bodyRecipe; Object.assign(br, PKG.bodyShape(pl0, br.seed >>> 0), { plan: pl0, h: Math.round(cz.h * 100) / 100, pal: br.pal || PKG.bodyShape(pl0, br.seed >>> 0).pal }); ind.size = 1; }
@@ -10764,7 +10783,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         get scale() { return { L: L, refR: refR, refR0: refR0, live: readRefR() }; },
         get ps() { return ps; },
         get lf() { return lf; },
-        dbg: { planetSpec: function () { var nd = (ps && ps.active) || (land && land.node); var sp = specOf(nd); return sp ? { id: nd ? String(nd.id) : '', spec: sp, line: PGEN.describeSpec(sp), unbuilt: PGEN.unbuiltIn(sp) } : null; }, gotoStation: function () {      // Q45: ship 40 L out in front of the dock mouth, nose at it, matching the station's drift
+        dbg: { eventPlanet: function () { try { evtCompute(); } catch (e0) { return null; } return { id: EVT.id, name: EVT.node ? planetLabel(EVT.node) : '', boost: EVP.eventBoost(), active: evtOn() }; }, planetSpec: function () { var nd = (ps && ps.active) || (land && land.node); var sp = specOf(nd); return sp ? { id: nd ? String(nd.id) : '', spec: sp, line: PGEN.describeSpec(sp), unbuilt: PGEN.unbuiltIn(sp) } : null; }, gotoStation: function () {      // Q45: ship 40 L out in front of the dock mouth, nose at it, matching the station's drift
             if (!station || !station.mouth || !station.group.visible || gmode !== 'fly' || sk.mode) return false;
             if (lf.on) lfOff();      // a ship left hovering in a planet's local frame (after g18/g19) would be re-anchored to the planet next frame and the teleport would not stick; same exit placeAtDock() uses
             station.group.updateMatrixWorld(true);

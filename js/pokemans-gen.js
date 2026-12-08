@@ -134,10 +134,10 @@ export function makeMove(type, seed, power) {
   return { name: TYPE_WORD[type] + ' ' + VERBS[ri(r, 0, VERBS.length - 1)], type, power: p, accuracy: Math.max(70, Math.min(100, 100 - Math.round((p - 30) * 0.33))), effect: r() < 0.65 ? EFFECTS[ri(r, 0, EFFECTS.length - 1)] : null };
 }
 
-export function individual(sp, seed) {
+export function individual(sp, seed, shinyMul) {      // shinyMul (optional, default 1): event planets pass 4; the rng draw count is unchanged
   const r = mulberry(mix(seedOf(sp.id), seedOf(seed)) ^ 0x1d1d), iv = {};
   for (const s of STATS) iv[s] = Math.round((r() * 0.30 - 0.15) * 1000) / 1000;
-  const size = Math.round((0.8 + r() * 0.5) * 1000) / 1000, shiny = ri(r, 0, 255) === 0;
+  const size = Math.round((0.8 + r() * 0.5) * 1000) / 1000, shiny = ri(r, 0, 255) < (shinyMul > 1 ? shinyMul : 1);
   return { speciesId: sp.id, iv, size, shiny, hueFlip: shiny };
 }
 

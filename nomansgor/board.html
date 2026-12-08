@@ -25,6 +25,8 @@ td.n,th.n{text-align:right}
 <h1>NO MANS GOR</h1>
 <div class="sub"><a href="../">emgor.online</a> · discoveries and pilot board, read live from the relay</div>
 
+<div id="evp" class="sub"></div>
+
 <h2>BOARD</h2>
 <div class="wrap"><table id="bd"><thead><tr><th data-k="name">PILOT</th><th class="n" data-k="catches">CATCHES</th><th class="n" data-k="wins">FIGHT WINS</th><th class="n" data-k="depth">DEEPEST</th><th class="n" data-k="planets">PLANETS</th><th class="n" data-k="kills">KILLS</th></tr></thead><tbody></tbody></table></div>
 
@@ -60,6 +62,13 @@ td.n,th.n{text-align:right}
     document.getElementById('st').textContent = rows.length + ' pilots · ' + a[1].length + ' discoveries';
   }).catch(function () { document.getElementById('st').textContent = 'relay unreachable. try again later.'; });
 })();
+</script>
+<script type="module">
+import { eventPlanetFor } from '../js/ship-event-planet.js';
+fetch('../galaxy.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }).then(function (g) {
+  var ids = (g.nodes || []).map(function (n) { return n.id; }), id = eventPlanetFor(new Date(), ids), nd = (g.nodes || []).filter(function (n) { return n.id === id; })[0];
+  if (nd) document.getElementById('evp').textContent = 'EVENT PLANET TODAY: ' + String(nd.title || nd.id).toUpperCase();
+}).catch(function () { });
 </script>
 </body>
 </html>
