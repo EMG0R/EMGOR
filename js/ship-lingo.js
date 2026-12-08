@@ -132,17 +132,13 @@ const T = {
     '[Fries], [fresh] and [hot]. That is the pitch. That is the whole pitch.',
   ],
   mission: [
-    'The board upstairs pays in [gorcoin]. Real [gorcoin]. Read it, [friend].', 'Missions? Station has them. {price} [gorcoin] if you do not die.', 'Work is [good] here: pick a job, send your [crew], collect [gorcoin].',
+    'The board upstairs pays in [gorcoin]. Real [gorcoin]. Read it, [friend].', 'Missions? Station has them. {price} [gorcoin] if you do not die.', 'Work is [good] here: pick a job, do it, collect [gorcoin].',
     'Mining job on the board. The [gorcoin] is [good]. The rocks are [rude].'.replace('[rude]', '[loud]'), 'Everyone on this [station] works for [gorcoin] or [fries]. Usually both.',
-    'The mission board never sleeps. Neither do the [pirate]s. [Trade] accordingly.', 'Tell your [crew] to bring back [gorcoin], not feelings.', 'A bounty is just a [friend]ly [secret] with a price tag in [gorcoin].',
+    'The mission board never sleeps. Neither do the [pirate]s. [Trade] accordingly.', 'Bring back [gorcoin], not feelings.', 'A bounty is just a [friend]ly [secret] with a price tag in [gorcoin].',
   ],
   station: [
     'Welcome aboard the [station]. Everything costs [gorcoin]. Even the air, in theory.', 'This [station] runs on [gorcoin], [coffee], and denial.', 'Dock fees are paid in [gorcoin]. Complaints are paid in [dust].',
     'The 7/11 takes [gorcoin]. The board gives [gorcoin]. Circle of [life].'.replace('[life]', '[love]'), 'Mind the [gorcoin] on the floor. It is probably someone\'s.', 'No [gorcoin], no [fries]. Station [law].',
-  ],
-  recruit: [
-    'I work for [fries] and [gorcoin]. Mostly [fries].', 'Hire me. I am {adj}, I am [fast], I take only a small share of the [gorcoin].', 'Got a [ship]? Got [gorcoin]? Got room? I need all three.',
-    'I am a {role}. Give me a bunk and one fry a day. The [gorcoin] is a bonus.', 'Take me with you. My last captain paid in exposure. And [fries].',
   ],
   shopper: [
     'Where do they keep the {thing}? I have looked {place}.', 'This aisle is {adj}. I [love] it.', 'I came for [coffee]. Now I own {thing}. Shopping is a river.', 'Do you think the {thing} is [fresh]? Asking for me.',

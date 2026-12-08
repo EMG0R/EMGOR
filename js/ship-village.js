@@ -14,7 +14,7 @@
 //   village.huts [{ id, tmpl, center:[x,z], box:{min,max}, door:{pos:[x,y,z], front:[x,z], side}, walls:[box] }]
 //   box = { name, min:Vector3, max:Vector3, solid:true, indestructible:true }  in VILLAGE metres. village.walls = every solid box (hut walls + roof slabs + well ring).
 //   village.solid { m, inv, K, hw, hd, hh, a, b, floors:[{x0,x1,z0,z1,top}] }  (floors = the drawn hut floors + doorsteps, village metres; the foot collision floor)   exactly the entry ship.js' objBegin() hands to objPush (m = village metres -> planet-local).
-//   village.well { pos:[x,y,z], box:[...] }   village.bell { pos:[x,y,z] }   village.overlaps(planetLocalPos, worldRadius) -> bool (wall within r: STEEV placement refuses)
+//   village.well { pos:[x,y,z], box:[...] }   village.bell { pos:[x,y,z] }   village.overlaps(planetLocalPos, worldRadius) -> bool (wall within r)
 //   village.villagers [{ id, name, role: farmer|trader|elder|kid, seed, home (hut index), lines[3], trades?, pos (live, village m), human, inside }]
 //   village.golums [{ id, hp, hpMax, pos (live), target (attacker / mob id string | null), say }]   village.threat { id, t } | null
 //   village.update(dt, ctx)   ctx = { t (shared clock s), night (0..1), player: Vector3 planet-local feet | null, known: Set, mobs: [{ id, ref, pos (planet-local) }],

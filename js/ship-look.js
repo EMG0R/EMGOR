@@ -1,7 +1,7 @@
 // ship-look.js — the ONE look for every structure (7/11, Burger House, CVS, village huts, hub arch, station). Pure module: needs THREE passed in, no DOM.
 //
 //   API
-//     DUSK                        the violet-anchored family 'dusk-lav' (mirror of js/galaxy3d.js:73 FAMILIES[0], cdcc583): { ramp:[deep, lo, mid, hi, sky], accent }  (hex ints)
+//     DUSK                        the default violet ramp (first entry of js/galaxy3d.js FAMILIES): { ramp:[deep, lo, mid, hi, sky], accent }  (hex ints)
 //     palette(ps)                 -> { deep, lo, mid, hi, sky, accent }  hex ints. Reads the LIVE planet ramp (ps.palette, set by ship-planet when a planet is landed on), else DUSK.
 //     TONES                       building roles derived from DUSK (never hand-picked hex per building): the five ramp stops (deep lo mid hi sky) + wall, trim, dark, floor, shelf, shelfD, chrome, accent,
 //                                 glow, plus stock[] (4 shelf-stock tones).

@@ -453,7 +453,7 @@ export function connect(engine, hooks) {
                     hooks.onKill(g ? g.name : 'PILOT', m.by === id);
                 }
                 break;
-            case 'pl.host': case 'pl.snap': case 'pl.ev': if (hooks.onPl) { try { hooks.onPl(m); } catch (e) { /* ignore */ } } break;      // mashup: planet rooms (host election, mob snapshots, guest hit events)
+            case 'pl.host': case 'pl.snap': case 'pl.ev': if (hooks.onPl) { try { hooks.onPl(m); } catch (e) { /* ignore */ } } break;      // planet rooms (host election, mob snapshots, guest hit events)
             case 'prof.ok': if (hooks.onProf) hooks.onProf({ ok: true, name: m.name }); break;
             case 'prof.err': if (hooks.onProf) hooks.onProf({ ok: false, why: String(m.why || 'bad') }); break;
             case 'prof': if (hooks.onProf && m.data && typeof m.data === 'object') hooks.onProf({ ok: true, loaded: true, name: m.name, data: m.data }); break;
@@ -500,7 +500,7 @@ export function connect(engine, hooks) {
         lastFire = now;
         send({ t: 'fire', id: id, w: w | 0, x: r2(ox), y: r2(oy), z: r2(oz), dx: r4(dx), dy: r4(dy), dz: r4(dz) });
     }
-    // mashup: planet rooms (server README: pl.enter / pl.leave / pl.snap host-only <=10/s <=4KB / pl.ev <=5/s <=512B). All return false when offline.
+    // planet rooms (server README: pl.enter / pl.leave / pl.snap host-only <=10/s <=4KB / pl.ev <=5/s <=512B). All return false when offline.
     function plEnter(planet) { return send({ t: 'pl.enter', planet: roomKey(planet) }); }
     function plLeave() { return send({ t: 'pl.leave' }); }
     function plSnap(planet, data) { return send({ t: 'pl.snap', planet: roomKey(planet), data: data }); }

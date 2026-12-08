@@ -118,7 +118,7 @@ export async function runMobs(engine, ship, opts) {
     for (i = 0; i < 900 && ship.gmode !== 'landed'; i++) T.step(1);
     T.step(80); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
     if (ship.gmode !== 'foot') { chk('on foot', false, ship.gmode); return res; }
-    var mu = ship.mashup, H = ship._g.hOf(L), hum = ship._g.hum;
+    var mu = ship.mobTest, H = ship._g.hOf(L), hum = ship._g.hum;
     ship.rev27.windOff(true); mu.peaceful(true); mu.night(1);
     function moved(e, n) { var p0 = e.dir.clone().multiplyScalar(e.hr); T.step(n, dt); return e.dir.clone().multiplyScalar(e.hr).distanceTo(p0) / H; }
     var spd = {}, ent = {};

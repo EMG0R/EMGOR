@@ -1,4 +1,4 @@
-// ship-hub.js — MOB HUB: one 3D dungeon per planet (docs/mashup-plan.md section 4). Pure sim + one merged mesh set, no DOM.
+// ship-hub.js — MOB HUB: one 3D dungeon per planet. Pure sim + one merged mesh set, no DOM.
 //
 //   createHub(engine, L, { planetNode, seed, parts }) -> hub
 //   Units: hub-local METRES (+y up, entrance at the origin, dungeon runs +z and down to y=-12). hub.group is scaled by L (world per metre),

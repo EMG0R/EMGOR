@@ -68,6 +68,6 @@ test('starter system fully reachable at tier 0, whole galaxy at tier 3 (measured
 });
 test('profile default: ship.js migrateProfile adds range 0 and clamps', () => {
   const src = readFileSync(new URL('../../js/ship.js', import.meta.url), 'utf8');
-  assert.match(src, /o\.range = clamp\(o\.range \| 0, 0, RNG\.MAX_TIER\)/);
+  assert.match(readFileSync(new URL('../../js/ship-profile.js', import.meta.url), 'utf8'), /o\.range = clamp\(o\.range \| 0, 0, RNG\.MAX_TIER\)/);
   assert.match(src, /pf\.range = RNG\.MAX_TIER/, 'resetUpgrades opens the whole galaxy for harness runs');
 });

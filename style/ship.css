@@ -348,7 +348,6 @@ body.is-piloting .ship-reset { display: none; }
     pointer-events: auto;
 }
 #ship-hud.is-cmd #ship-cmd { display: block; }
-#ship-hud.is-cmd .sh-hint { opacity: 0; }
 body.is-piloting:has(#ship-hud.is-cmd) { cursor: auto; }
 
 /* ─── multiplayer ghosts (js/ship-net.js) ──────────────────── */
@@ -657,8 +656,6 @@ body.is-piloting .ship-online { display: none; }
 .sh-wx[data-wx="aurora"] { color: var(--hud-hot); text-shadow: 0 0 8px color-mix(in srgb, var(--hud-ok) 70%, transparent), var(--hud-shadow); }
 
 /* rev 29: jetpack FLIGHT tag */
-.sh-depth { position: absolute; right: 16px; top: calc(7vh + 8px); font-size: 12px; font-weight: 800; letter-spacing: 0.12em; color: var(--hud-ink); text-shadow: 0 0 10px color-mix(in srgb, var(--hud-accent) 75%, transparent), var(--hud-shadow); display: none; pointer-events: none; }
-.sh-depth.is-on { display: block; }
 
 /* rev 29: marker symbols (no words until centred 1.5 s; distance only inside 60 L) */
 .sh-gd .gd-i svg, .sh-hl i svg { display: block; width: 100%; height: 100%; }
@@ -859,9 +856,9 @@ body.sh-photo [class*=" sh-"]:not(.sh-ph):not(.sh-fade) { display: none !importa
 body.sh-photo .gor-prompt, body.sh-photo .gor-reveal, body.sh-photo .gor-toasts, body.sh-photo .gor-help { display: none !important; }
 .is-inv .gor-toasts, .is-inv .gor-prompt, .is-inv .gor-reveal, .is-inv .sh-qt { opacity: 0; }
 
-/* A11: ground HUD idle-hide. After 6 s without input or motion the secondary chips fade (quest tracker, NPC dots, depth, weather, cvm, ribbon); they return within 120 ms and whenever their own state changes. Hint bar, hotbar, HP, markers, toasts and coins stay. */
-#ship-hud .sh-qt, #ship-hud .sh-gd.is-npc, #ship-hud .sh-depth, #ship-hud .sh-wx, #ship-hud .sh-ribbon { transition: opacity 0.1s linear; }
-#ship-hud.is-idle .sh-qt, #ship-hud.is-idle .sh-gd.is-npc, #ship-hud.is-idle .sh-depth, #ship-hud.is-idle .sh-wx, #ship-hud.is-idle .sh-ribbon { opacity: 0 !important; transition: opacity 0.4s ease; pointer-events: none; }
+/* A11: ground HUD idle-hide. After 6 s without input or motion the secondary chips fade (quest tracker, NPC dots, weather, ribbon); they return within 120 ms and whenever their own state changes. Hint bar, hotbar, HP, markers, toasts and coins stay. */
+#ship-hud .sh-qt, #ship-hud .sh-gd.is-npc, #ship-hud .sh-wx, #ship-hud .sh-ribbon { transition: opacity 0.1s linear; }
+#ship-hud.is-idle .sh-qt, #ship-hud.is-idle .sh-gd.is-npc, #ship-hud.is-idle .sh-wx, #ship-hud.is-idle .sh-ribbon { opacity: 0 !important; transition: opacity 0.4s ease; pointer-events: none; }
 
 /* E2 (core-loop): the tracker never clips (wraps, keeps a min width and a left gutter) and the ground prompt sits above the hotbar (hotbar = bottom 46 px + 44 px + its 11 px name line) */
 .sh-qt { left: max(16px, env(safe-area-inset-left)); min-width: 180px; box-sizing: border-box; padding-left: 10px; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
