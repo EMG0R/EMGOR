@@ -5,6 +5,8 @@
     emits them, plus ch16 CC116 role flips (1 = demiurge_clock follows, 2 = master again), on port 2 `clock` of `neuralgrid-in`, subscribed DIRECTLY to demiurge_clock's `in`
     port and (by the clock relay) to the loopback tempo meter. The pool strips the sender, so a pool F8 could not be told from hardware PMOR / our own echo and would reach
     pmor-clock-relay's hardware forward (double clock). While the grid is master PRIME's own clock is not sent to it (loop guard).
+  grid tempo (EMGOR 2026-12-07, NEPTR = tempo authority): inbound ch16 CC118/119 (BPM x10, exact) is decoded here and, while the grid is master, sent to demiurge_clock as ch16 CC120/121
+    on the `clock` port (never the pool), refreshed every 1 s; also the free-run tempo. Outbound: NEPTR's BPM menu (pool CC104) and the looper steer (pool CC118, 7 bit) -> grid CC118/119.
   link port: port `neuralgrid-link` exists on the client only while the AppleMIDI session is UP (the client itself stays in the graph while the peer is gone);
     pmor-engine treats that port as "neuralgrid present" and is OFF without it.
   outbound (PRIME -> neuralgrid): ONLY demiurge_clock's realtime (F8 FA FB FC F2), subscribed straight from the demiurge_clock client (not via the pool).
@@ -40,6 +42,9 @@ DEFAULTS = {
     "peer_probe_s": "5",
     "jitter_drums": "on",                        # ch9 (drums) rides the same stamped timeline as the clock; ch11/ch15 stay on arrival
     "clock_ride": "on",                          # hold the clock master through a short gap: free-run the last fitted tempo, no release/FC/FA; session loss alone does not release
+    "exact_hold_s": "60",                        # the grid's exact BPM (CC118/119) is trusted this long: free-run tempo, and refreshed to demiurge_clock as CC120/121 while the grid is master
+    "wire_refresh_s": "1.0",                     # demiurge_clock treats CC120/121 as the tempo for 3 s only (then its PLL estimate takes over): refresh well inside that
+    "steer_guard_bpm": "1.5",                    # a looper steer within this of the grid's own exact BPM is quantisation (2.83 BPM steps), not a change: not forwarded
     "link_hold_s": "8",                          # keep the `neuralgrid-link` port this long after the session drops (a WiFi blip must not put the engine OFF)
 }
 
@@ -74,6 +79,28 @@ def inbound_ok(m: bytes) -> bool:
     need = 2 if (st & 0xF0) in (0xC0, 0xD0) else 3
     if len(m) != need: return False
     return all(b < 0x80 for b in m[1:])
+
+
+class GridTempo:
+    """The grid's exact tempo (EMGOR 2026-12-07, NEPTR is the tempo authority, the grid runs its own sequencer clock and reports its BPM): ch16 CC118 (MSB) + CC119 (LSB)
+    = BPM x 10, 14 bit. Pure (time passed in). The pair applies when the LSB arrives; the wire to demiurge_clock is the canonical CC120/121, v = round((bpm-40)*16383/360)."""
+    def __init__(self): self.msb: Optional[int] = None; self.bpm: Optional[float] = None; self.t = -1e9
+    def on_cc(self, cc: int, val: int, now: float) -> Optional[float]:
+        if cc == 118: self.msb = val; return None
+        if cc != 119 or self.msb is None: return None
+        bpm = ((self.msb << 7) | val) / 10.0; self.msb = None
+        if not (40.0 <= bpm <= 400.0): return None
+        self.bpm, self.t = bpm, now; return bpm
+    def exact(self, now: float, hold_s: float) -> Optional[float]:
+        return self.bpm if self.bpm is not None and now - self.t <= hold_s else None
+    @staticmethod
+    def wire(bpm: float) -> Tuple[int, int]:
+        v = max(0, min(16383, int(round((bpm - 40.0) * 16383.0 / 360.0)))); return v >> 7, v & 127
+
+
+def steer_bpm(v: int) -> float:
+    """The looper's ch16 CC118 'BPM steer' (chase_bliss_clock.orc): 7 bit, bpm = 40 + v*360/127 (2.83 BPM steps)."""
+    return 40.0 + v * 360.0 / 127.0
 
 
 CLOCK_IN = (0xF8, 0xFA, 0xFC)                  # the only realtime bytes that come in from the session
@@ -199,6 +226,9 @@ class Bridge:
         self.queue = None; self._jit_log_at = 0.0; self._last_rel = 0.0; self._burst = 0; self._burst_log_at = 0.0
         self.drums = on(cfg["jitter_drums"]); self.ride = on(cfg["clock_ride"]) and self.jit is not None
         self.link_hold = float(cfg["link_hold_s"])
+        self.gt = GridTempo(); self.exact_hold = float(cfg["exact_hold_s"]); self.wire_every = float(cfg["wire_refresh_s"]); self.steer_guard = float(cfg["steer_guard_bpm"])
+        self.wire_last = 0.0; self.wire_bpm: Optional[float] = None; self.steer_last: Optional[int] = None
+        self.stats.update({"gt_in": 0, "wire_out": 0, "steer_out": 0, "steer_skip": 0})
         self.fit = TempoFit(); self.free: Optional[dict] = None; self._f8_rel = 0.0; self._down_since: Optional[float] = None; self.drop_until = 0.0
         self.stats.update({"clk_free": 0, "clk_dup": 0, "drum_sched": 0})
 
@@ -292,7 +322,7 @@ class Bridge:
                     rel = self.jit.feed(ts, arrival)[0]
                     if v == 0xF8:
                         self.fit.add(self.jit.last_ts_s)
-                        nom = self.jit.last_nominal; per = self.fit.period() or 0.0139
+                        nom = self.jit.last_nominal; per = self._period() or 0.0139
                         if self.free is not None and nom >= now - 0.5 * per:      # a LIVE tick (not backlog): stop generating; ticks up to what was already generated are still dups
                             self.drop_until = self.free["last"]; self.free = None
                             self.log(f"netbridge: clock: grid back after free-run ({self.stats['clk_free']} ticks generated)")
@@ -336,13 +366,31 @@ class Bridge:
 
     def _is_drum(self, m: bytes) -> bool: return self.drums and self.jit is not None and self.queue is not None and (m[0] & 15) == 8
 
+    def _period(self) -> Optional[float]:
+        """Tick period for free-run: the grid's exact BPM when it reported one recently, else the fit of its F8 stamps."""
+        e = self.gt.exact(time.monotonic(), self.exact_hold)
+        return 60.0 / 24 / e if e else self.fit.period()
+
+    def _wire_tempo(self, now: float, force: bool = False) -> None:
+        """While the grid is master: the exact BPM goes to demiurge_clock on the canonical wire (ch16 CC120 MSB, CC121 LSB) from the `clock` port (never the pool): on change and every
+        wire_refresh_s (the daemon lets the number win over its PLL for 3 s). Not master = nothing (PRIME's own clock is the tempo; never echo)."""
+        if not (self.clock_master and self.gate.master): self.wire_last = 0.0; self.wire_bpm = None; return
+        e = self.gt.exact(now, self.exact_hold)
+        if e is None: return
+        if not (force or e != self.wire_bpm or now - self.wire_last >= self.wire_every): return
+        msb, lsb = GridTempo.wire(e)
+        self._out(am.ControlChangeEvent(channel=15, param=120, value=msb), self.clock_port, now, now)
+        self._out(am.ControlChangeEvent(channel=15, param=121, value=lsb), self.clock_port, now, now)
+        if e != self.wire_bpm: self.log(f"netbridge: tempo: grid exact {e:.1f} BPM -> demiurge_clock CC120/121 ({msb},{lsb})")
+        self.wire_last, self.wire_bpm = now, e; self.stats["wire_out"] += 1
+
     def _free_run(self, now: float) -> None:
         """Master, and the release timeline has run dry (the next tick is due and no real F8 covered it: a WiFi gap longer than the playout): tick on the fitted tempo, on the
         grid's own timeline, no role flip, no FC/FA. Real ticks that arrive later for the part already generated are dropped as dups; the first one beyond it ends the free-run.
         Normal operation never gets here: real ticks are scheduled playout ahead of now."""
         g = self.gate
         if not (self.ride and self.clock_master and g.master and self.queue is not None and g.last_f8 is not None and self._f8_rel > 0): self.free = None; return
-        per = self.fit.period()
+        per = self._period()
         if per is None: return
         base = self.free["last"] if self.free is not None else self._f8_rel
         if base + per + 0.003 > now: return                      # dry only when the next tick is overdue by 3 ms (a real tick still gets its chance: the playout is p99 lateness; a late real one is dropped as a dup)
@@ -357,6 +405,10 @@ class Bridge:
     def on_net_midi(self, m: bytes, ts: Optional[int] = None, arrival: Optional[float] = None) -> None:
         if len(m) == 1 and m[0] in CLOCK_IN and self.clock_master:
             self.stats["clk_in"] += 1; self._emit_clock(self.gate.on_rt(m[0], time.monotonic()), ts, arrival); return
+        if len(m) == 3 and m[0] == 0xBF and m[1] in (118, 119) and m[2] < 0x80:        # the grid's exact tempo: decoded here, never into the pool (118/119 mean other things there)
+            now = time.monotonic()
+            if self.gt.on_cc(m[1], m[2], now) is not None: self.stats["gt_in"] += 1; self._wire_tempo(now)
+            return
         if not inbound_ok(m): self.stats["in_drop"] += 1; return
         # Redundant note-off guard: neuralgrid was seen sending ~4000 pkt/s of repeated identical note-offs (2026-11-26), which overran every pool reader
         # (arcade supervisor, csound). A note-off whose previous event on that (ch, note) was already a note-off changes nothing downstream: drop it.
@@ -384,6 +436,10 @@ class Bridge:
         if dst_port == self.tempo_port.port_id:
             if len(b) == 3 and b[0] == 0xBF and b[1] == 104:
                 self.menu_bpm = 40.0 + b[2] * (260.0 / 127.0); self._send_tempo("menu")
+            elif len(b) == 3 and b[0] == 0xBF and b[1] == 118:                    # looper BPM steer (only sent while the loop is the tempo authority)
+                bpm = steer_bpm(b[2]); e = self.gt.exact(time.monotonic(), 30.0)
+                if b[2] == self.steer_last or (e is not None and abs(bpm - e) <= self.steer_guard): self.stats["steer_skip"] += 1; self.steer_last = b[2]; return
+                self.steer_last = b[2]; self.menu_bpm = bpm; self.stats["steer_out"] += 1; self._send_tempo("looper steer")
             return
         if dst_port == self.share_port.port_id:
             if not self.share or (src.client_id, src.port_id) not in self.shared_src or src.client_id in (self.client.client_id, self.pool_id) or not share_ok(b):
@@ -400,7 +456,7 @@ class Bridge:
         if self.menu_bpm is None or not (self.up and self.net): return
         v = max(0, min(16383, int(round(self.menu_bpm * 10))))
         ok = self.net.send(bytes((0xBF, 118, v >> 7))) and self.net.send(bytes((0xBF, 119, v & 127)))
-        self.log(f"netbridge: BPM menu -> grid {self.menu_bpm:.1f} ({why}){'' if ok else ' SEND FAILED'}")
+        self.log(f"netbridge: BPM {why} -> grid {self.menu_bpm:.1f}{'' if ok else ' SEND FAILED'}")
 
     def run(self) -> None:
         """Single thread owns the seq handle: poll(seq fd, wake pipe), drain inbound events, drain the net->seq queue, rescan on a timer.
@@ -446,6 +502,7 @@ class Bridge:
             if self.clock_master:
                 self._emit_clock(self.gate.tick(time.monotonic()))
                 if self.ride: self._free_run(time.monotonic())
+            self._wire_tempo(time.monotonic())
             self._sync_link_port()
             if self.up and not self._tempo_sent_up: self._tempo_sent_up = True; self._send_tempo("session up")
             elif not self.up: self._tempo_sent_up = False
