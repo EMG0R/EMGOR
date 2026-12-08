@@ -107,11 +107,11 @@ test('ledge grab has intangibility, hanging is capped', () => {
   S.fighters[1].x = 200; f.x = L0.x - 10; f.y = L0.y + 30; f.vy = 0.5; f.grounded = false; f.landed = false; f.state = 'air'; f.jumps = 0;
   for (let i = 0; i < 20 && f.state !== 'ledge'; i++) S.step([0, 0]); run(S, 5); assert.ok(f.inv > 0, 'ledge invuln'); run(S, 140); assert.notEqual(f.state, 'ledge', 'forced drop');
 });
-test('stage contract: main platform 12 H, soft platforms at 2.2 H, blast +-16 H / +14 H up / -7 H down', () => {
+test('stage contract: main platform 18 H (1.5x), soft platforms at 2.2 H, blast +-24 H / +14 H up / -7 H down', () => {
   const st = ringStage(SAMPLES, 'k'), s = st.solids[0];
-  assert.equal(s.x1 - s.x0, 12 * H); assert.equal(st.thin.length, 2);
+  assert.equal(s.x1 - s.x0, 18 * H); assert.equal(st.thin.length, 2);
   for (const t of st.thin) { assert.ok(Math.abs(t.y + 2.2 * H) < 0.01); assert.ok(t.x1 - t.x0 >= 2 * H); }
-  assert.deepEqual([st.blast.l, st.blast.r, st.blast.t, st.blast.b], [-16 * H, 16 * H, -14 * H, 7 * H]);
+  assert.deepEqual([st.blast.l, st.blast.r, st.blast.t, st.blast.b], [-24 * H, 24 * H, -14 * H, 7 * H]);
   const S = createMatch({ players: [{ fid: 'pilot', ctrl: 'net' }, { fid: 'swift', ctrl: 'net' }], stageDef: st, seed: 1 });
   assert.equal(S.stage.blast.b, 7 * H);
 });
@@ -138,5 +138,5 @@ test('knockback launches heavier fighters less far (same hit, same percent)', ()
   assert.ok(dist('hum') > dist('hauler') + 20, 'light ' + dist('hum') + ' heavy ' + dist('hauler'));
 });
 test('KO: leaving the blast zone costs a stock and respawns on the pad', () => {
-  const { S, f, v } = duel(300); const st = v.stocks; v.x = 600; run(S, 2); assert.equal(v.stocks, st - 1); assert.equal(v.state, 'dead'); run(S, 60); assert.equal(v.state, 'respawn');
+  const { S, f, v } = duel(300); const st = v.stocks; v.x = 900; run(S, 2); assert.equal(v.stocks, st - 1); assert.equal(v.state, 'dead'); run(S, 60); assert.equal(v.state, 'respawn');
 });

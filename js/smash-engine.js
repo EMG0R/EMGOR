@@ -24,13 +24,13 @@ export function hitPitch(d) { return d >= 20 ? 0.6 : d <= 2 ? 1.5 : 1.5 - (d - 2
 function wscale(w) { const x = 100 / w - 1; return 1 + 0.8 * x - 0.08 * x * x + 0.032 * x * x * x; } // (100/w)^0.8
 function mulberry(a) { return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-// ---- the ring: terrain stage rebuilt to the stage contract (main platform 12 H, two soft platforms at 2.2 H, blast +-16 H / +14 H up / -7 H down) ----
+// ---- the ring: terrain stage rebuilt to the stage contract (main platform 18 H (1.5x the old 12 H), two soft platforms at 2.2 H, blast +-24 H (same 8:3 blast : half-width ratio as before) / +14 H up / -7 H down) ----
 export function ringStage(samples, id) {
-  const base = terrainStage(samples, id), H = PHYS.H, half = 6 * H, fw = 3 * H, fx = half * 0.5, fy = -2.2 * H, k = half / 180;
+  const base = terrainStage(samples, id), H = PHYS.H, half = 9 * H, fw = 3 * H, fx = half * 0.5, fy = -2.2 * H, k = half / 180;
   const floats = [{ x0: -fx - fw / 2, x1: -fx + fw / 2, y: fy }, { x0: fx - fw / 2, x1: fx + fw / 2, y: fy }];
   return Object.assign({}, base, {
     half, solids: [{ x0: -half, x1: half, y0: 0, y1: 70 }], thin: floats, floats: floats.length,
-    blast: { l: -16 * H, r: 16 * H, t: -14 * H, b: 7 * H },
+    blast: { l: -24 * H, r: 24 * H, t: -14 * H, b: 7 * H },
     spawns: [-110, -40, 40, 110].map((x) => ({ x: x * k * 0.9, y: -3 * H })), start: [-90, 90, -30, 30].map((x) => ({ x: x * k * 0.9, y: 0 })),
   });
 }
@@ -303,7 +303,7 @@ function stepFighter(S, f) {
         if (f.bufA > 0 && !(f.inp & 15)) { /* pummel handled above */ }
         else if (f.inp & 4) th = T.u; else if (f.inp & 8) th = T.d; else if (d && d !== f.face) th = T.b; else if (d) th = T.f;
       }
-      if (th) { v.state = 'idle'; v.heldBy = -1; f.hold = -1; releaseHeld(v); hitFighter(S, f, v, th, f.face); f.state = 'idle'; f.st = 0; f.lag = 0; break; }
+      if (th) { v.state = 'idle'; v.heldBy = -1; v.inv = 0; f.hold = -1; releaseHeld(v); hitFighter(S, f, v, th, f.face); f.state = 'idle'; f.st = 0; f.lag = 0; break; }      // v.inv = 0: the hold keeps the victim at inv >= 2, which made every throw a no-damage miss
       if (f.holdT <= 0) { v.state = 'air'; v.heldBy = -1; v.inv = 20; f.hold = -1; f.state = 'idle'; f.st = 0; }
       break;
     }
@@ -897,15 +897,20 @@ function drawStatus(R, f, ix, iy, X, Y, z) {
 
 export function newView() { return { x: 0, y: -40, z: 1, shake: 0, flash: 0, fx: [], t: 0, debug: false, hold: 0, slow: 0, punch: 0 }; }
 
-const CAM_MARGIN = 1.5 * PHYS.H;      // width clamp + lerp rates come from the preset (PHYS.camMin / camMax / camPos / camZoom): FAST 5..12 H, zoom lerp 0.12
-export function updateView(view, S) {
+const CAM_MARGIN = 1.5 * PHYS.H;      // width clamp + lerp rates come from the preset (PHYS.camMin / camMax / camPos / camZoom): FAST 8.9..21 H, zoom lerp 0.12
+// pure camera fit: frames the live fighters with a 1.5 H margin; width clamped to [cmin, cmax]. Returns a pooled { cx, cy, w, z } (no per-frame allocation).
+const _fit = { cx: 0, cy: 0, w: 0, z: 1 };
+export function camFit(fighters, stage, cmin, cmax) {
   let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9, n = 0;
-  for (const f of S.fighters) { if (f.state === 'dead' || f.state === 'out') continue; n++; minx = Math.min(minx, f.x); maxx = Math.max(maxx, f.x); miny = Math.min(miny, f.y - 44); maxy = Math.max(maxy, f.y + 4); }
+  for (const f of fighters) { if (f.state === 'dead' || f.state === 'out') continue; n++; minx = Math.min(minx, f.x); maxx = Math.max(maxx, f.x); miny = Math.min(miny, f.y - 44); maxy = Math.max(maxy, f.y + 4); }
   if (!n) { minx = -60; maxx = 60; miny = -80; maxy = 20; }
-  // frame both fighters with 1.5 H margin; width clamps to 7..20 H; gentle zoom
-  const w = Math.max(maxx - minx + 2 * CAM_MARGIN, (maxy - miny + CAM_MARGIN) * 480 / 270), wc = clamp(w, view.cmin || PHYS.camMin, view.cmax || PHYS.camMax), z = 480 / wc;      // view.cmin/cmax: the in-world ring tightens the width clamp
-  const b = S.stage.blast; let cx = (minx + maxx) / 2, cy = (miny + maxy) / 2;
+  const w = Math.max(maxx - minx + 2 * CAM_MARGIN, (maxy - miny + CAM_MARGIN) * 480 / 270), wc = clamp(w, cmin || PHYS.camMin, cmax || PHYS.camMax), z = 480 / wc;
+  const b = stage.blast; let cx = (minx + maxx) / 2, cy = (miny + maxy) / 2;
   cx = clamp(cx, b.l + 240 / z, b.r - 240 / z); cy = clamp(cy, b.t + 135 / z, b.b - 135 / z);
+  _fit.cx = cx; _fit.cy = cy; _fit.w = wc; _fit.z = z; return _fit;
+}
+export function updateView(view, S) {
+  const F = camFit(S.fighters, S.stage, view.cmin, view.cmax), cx = F.cx, cy = F.cy, z = F.z;
   if (view.snap) { view.x = cx; view.y = cy; view.z = z; } else { view.x += (cx - view.x) * PHYS.camPos; view.y += (cy - view.y) * PHYS.camPos; view.z += (z - view.z) * PHYS.camZoom; }
   if (view.hold > 0) view.hold--; else { if (view.shake > 0) view.shake *= 0.85; if (view.shake < 0.1) view.shake = 0; }
   if (view.flash > 0) view.flash--; if (view.slow > 0) view.slow--;

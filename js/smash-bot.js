@@ -1,5 +1,5 @@
 // GOR BRAWL CPU: a utility-based planner with a 9-level difficulty ladder (L1-L9). Pure sim-side (no DOM), deterministic (seeded rng on the bot record).
-// It never reads anything a player could not: opponent state is a delayed copy (`react` frames old, 24 -> 1 across the ladder) and its output is an ordinary
+// It never reads anything a player could not: opponent state is a delayed copy (`react` frames old, 30 -> 6 across the ladder: 0.5 s at L1, 0.1 s at L9) and its output is an ordinary
 // input mask (press bits are edge-only, see out()).
 //
 // Every behaviour is a per-tier feature flag in BOT_TIERS (no `lvl === n` literals in the logic):
@@ -18,15 +18,15 @@ import { BRAWL_API as G } from './smash-geom.js';
 const L = 1, R = 2, U = 4, D = 8, A = 16, K = 32, SHD = 64, GR = 128, J = 256, CL = 512, CR = 1024, CU = 2048, CD = 4096;
 const T = (lvl, react, every, atk, miss, o) => Object.assign({ lvl, react, every, atk, miss }, o);
 export const BOT_TIERS = [null,
-  T(1, 24, 12, 0.15, 0.35, { shield: 0,    grab: 0, dodge: 0,    di: 0, tech: 0,    air: 0,    fh: 0,   spec: 0, punish: 0, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 0.8,  vary: 9 }),
-  T(2, 18, 8,  0.25, 0.20, { shield: 0.3,  grab: 0, dodge: 0,    di: 0, tech: 0,    air: 0,    fh: 0,   spec: 0, punish: 0, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 0.92, vary: 7 }),
-  T(3, 14, 5,  0.40, 0.12, { shield: 0.55, grab: 1, dodge: 0,    di: 0, tech: 0,    air: 0,    fh: 0,   spec: 0, punish: 0, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 5 }),
-  T(4, 10, 3,  0.55, 0.06, { shield: 0.7,  grab: 1, dodge: 0,    di: 1, tech: 0.5,  air: 0.35, fh: 0,   spec: 1, punish: 1, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 4 }),
-  T(5, 8,  2,  0.70, 0.03, { shield: 0.8,  grab: 1, dodge: 0.3,  di: 1, tech: 0.8,  air: 0.5,  fh: 0,   spec: 1, punish: 1, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 3.5 }),
-  T(6, 6,  1,  0.80, 0.01, { shield: 0.88, grab: 1, dodge: 0.5,  di: 2, tech: 1,    air: 0.6,  fh: 0.2, spec: 1, punish: 2, edge: 1, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 3 }),
-  T(7, 4,  1,  0.90, 0,    { shield: 0.93, grab: 1, dodge: 0.6,  di: 2, tech: 1,    air: 0.7,  fh: 0.4, spec: 1, punish: 2, edge: 1, kc: 0, ff: 1, dd: 0, adapt: 0, rec: 1,    vary: 2.5 }),
-  T(8, 2,  1,  0.95, 0,    { shield: 0.96, grab: 1, dodge: 0.7,  di: 2, tech: 1,    air: 0.8,  fh: 0.5, spec: 1, punish: 2, edge: 2, kc: 1, ff: 1, dd: 0, adapt: 0, rec: 1,    vary: 2 }),
-  T(9, 1,  1,  1.0,  0,    { shield: 0.98, grab: 1, dodge: 0.75, di: 2, tech: 1,    air: 0.85, fh: 0.6, spec: 1, punish: 2, edge: 2, kc: 2, ff: 1, dd: 1, adapt: 1, rec: 1,    vary: 1.5 })];
+  T(1, 30, 12, 0.15, 0.35, { shield: 0,    grab: 0, dodge: 0,    di: 0, tech: 0,    air: 0,    fh: 0,   spec: 0, punish: 0, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 0.8,  vary: 9 }),
+  T(2, 25, 8,  0.25, 0.20, { shield: 0.3,  grab: 0, dodge: 0,    di: 0, tech: 0,    air: 0,    fh: 0,   spec: 0, punish: 0, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 0.92, vary: 7 }),
+  T(3, 21, 5,  0.40, 0.12, { shield: 0.55, grab: 1, dodge: 0,    di: 0, tech: 0,    air: 0,    fh: 0,   spec: 0, punish: 0, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 5 }),
+  T(4, 17, 3,  0.55, 0.06, { shield: 0.7,  grab: 1, dodge: 0,    di: 1, tech: 0.5,  air: 0.35, fh: 0,   spec: 1, punish: 1, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 4 }),
+  T(5, 14, 2,  0.70, 0.03, { shield: 0.8,  grab: 1, dodge: 0.3,  di: 1, tech: 0.8,  air: 0.5,  fh: 0,   spec: 1, punish: 1, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 3.5 }),
+  T(6, 11, 1,  0.80, 0.01, { shield: 0.88, grab: 1, dodge: 0.5,  di: 2, tech: 1,    air: 0.6,  fh: 0.2, spec: 1, punish: 2, edge: 1, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 3 }),
+  T(7, 9,  1,  0.90, 0,    { shield: 0.93, grab: 1, dodge: 0.6,  di: 2, tech: 1,    air: 0.7,  fh: 0.4, spec: 1, punish: 2, edge: 1, kc: 0, ff: 1, dd: 0, adapt: 0, rec: 1,    vary: 2.5 }),
+  T(8, 7,  1,  0.95, 0,    { shield: 0.96, grab: 1, dodge: 0.7,  di: 2, tech: 1,    air: 0.8,  fh: 0.5, spec: 1, punish: 2, edge: 2, kc: 1, ff: 1, dd: 0, adapt: 0, rec: 1,    vary: 2 }),
+  T(9, 6,  1,  1.0,  0,    { shield: 0.98, grab: 1, dodge: 0.75, di: 2, tech: 1,    air: 0.85, fh: 0.6, spec: 1, punish: 2, edge: 2, kc: 2, ff: 1, dd: 1, adapt: 1, rec: 1,    vary: 1.5 })];
 export const BOT_LABELS = ['', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9'];
 
 const RING = 32, MASK = 31;
@@ -71,6 +71,16 @@ function snap(b, S) {
   }
 }
 const pastOf = (b, S, i, d) => b.ring[i][(S.frame - Math.min(d, RING - 1)) & MASK];
+// what the bot sees: actions / states / hitboxes are `d` frames old (the reaction time), but where the foe IS (position, velocity, facing) is tracked at a short fixed lag
+// (eyes follow a body continuously; only a change of action has to be noticed). Pooled copy: no per-frame allocation.
+const TRACK = 2;
+function seeOf(b, S, i, d) {
+  const o = pastOf(b, S, i, d); if (d <= TRACK) return o;
+  const n = pastOf(b, S, i, TRACK), v = b.vis || (b.vis = Object.assign({}, o));
+  for (const k in o) v[k] = o[k];
+  v.x = n.x; v.y = n.y; v.vx = n.vx; v.vy = n.vy; v.grounded = n.grounded; if (o.state === n.state) v.face = n.face;
+  return v;
+}
 
 // ---- stage helpers -------------------------------------------------------------------------------------------------------------------------
 function mainSolid(S) { let m = S.stage.solids[0]; for (const s of S.stage.solids) if (s.x1 - s.x0 > m.x1 - m.x0) m = s; return m; }
@@ -180,7 +190,7 @@ export function botInput(S, f) {
   let ei = -1, best = 1e9;
   for (let i = 0; i < S.fighters.length; i++) { if (i === f.i) continue; const o = S.fighters[i]; if (o.stocks <= 0 || o.state === 'dead' || o.state === 'out') continue; const d = Math.abs(o.x - f.x) + Math.abs(o.y - f.y) * 1.5; if (d < best) { best = d; ei = i; } }
   if (ei < 0) return out(b, 0, 0);
-  const E = pastOf(b, S, ei, react), live = S.fighters[ei];
+  const E = seeOf(b, S, ei, react), live = S.fighters[ei];
   const dx = E.x - f.x, dy = E.y - f.y, ad = Math.abs(dx), dirT = sgn(dx) || f.face, myThreatR = I.best;
   const eDef = live.def, eThreat = threatReach(eDef);
   const grounded = f.grounded;
@@ -201,7 +211,7 @@ export function botInput(S, f) {
 
   // --- offstage: recover (priority over everything unless an L8+ edgeguard excursion is under way)
   const offX = f.x < ms.x0 - 6 || f.x > ms.x1 + 6, underStage = f.y > ms.y0 + 4 && f.x > ms.x0 - 8 && f.x < ms.x1 + 8;
-  const guarding = b.egT > S.frame && f.jumps > 0 && !f.upUsed && f.y < ms.y0 + 50 && Math.abs(f.x - cx) < half + 80;
+  const guarding = b.egT > S.frame && f.jumps > 0 && !f.upUsed && f.y < ms.y0 + 8 && Math.abs(f.x - cx) < half + 60 && f.vy < 3;      // an edgeguard excursion ends before the bot sinks below the deck (a dair / fast fall from there cannot be recovered)
   if (!grounded && st !== 'ledge' && (offX || underStage) && !guarding) {
     if (lvl < 3 && R_() > tr.rec) return out(b, dm(toC), 0);
     if (st === 'airdodge' || f.helpless) { const side0 = f.x < cx ? -1 : 1; return out(b, dm(side0 < 0 ? ms.x0 - f.x : ms.x1 - f.x) | (f.y > ms.y0 + 20 ? 0 : 0), 0); }
@@ -251,6 +261,8 @@ export function botInput(S, f) {
   const roll = R_();
   const rl = R_;
 
+  // never start an aerial (or fast-fall) that carries it past the deck edge unless an L8+ edgeguard excursion is under way: the lag would sink it below recovery height
+  if (!grounded && st !== 'attack' && lvl >= 3 && b.egT <= S.frame && Math.abs(f.x - cx) > half - 40 && Math.abs(f.x + f.vx * 24 - cx) > half - 4) return out(b, dm(toC), f.jumps > 0 && f.vy > 1 && f.y > -30 && Math.abs(f.x - cx) > half ? J : 0);
   // 1. defend: a hit lands within a few frames (shield / spot dodge / roll / step back / jump out / air dodge)
   if (thr >= 0 && thr <= 14 && tr.shield > 0 && grounded && st !== 'attack') {
     if (roll < tr.shield * (1 + aAtk * 0.05)) {
@@ -295,13 +307,13 @@ export function botInput(S, f) {
 
   // 4. air game
   if (!grounded && st !== 'attack') {
-    const a = airPick(S, I, f, live, E, dx, dy, tr, b);
+    const a = Math.abs(f.x - cx) > half && f.y > ms.y0 - 40 ? null : airPick(S, I, f, live, E, dx, dy, tr, b);      // beyond the deck edge only a still-rising bot may swing (the aerial lag would sink it below recovery height)
     if (a && R_() < tr.atk * 0.7 + 0.25 && R_() >= tr.miss * 0.5) { remember(b, a.key); b.lastAtk = S.frame; return out(b, a.hold, a.tap); }
     let hold = dm(dirT), tap = 0;
     if (dy < -50 && f.jumps > 0 && f.vy > 0.3) tap = J;
     const lim = tr.edge >= 2 && b.egT > S.frame ? half + 60 : half - 10;
     if (Math.abs(f.x - cx) > lim && f.x * dirT > 0) hold = dm(toC);
-    if (tr.ff && f.vy > 0.5 && !f.ff && ad < 110 && dy > 0 && !(vu < 0 && E.state === 'attack' && thr >= 0)) hold |= D;      // fast-fall to the target / to land sooner
+    if (tr.ff && f.vy > 0.5 && !f.ff && Math.abs(f.x - cx) < half && ad < 110 && dy > 0 && !(vu < 0 && E.state === 'attack' && thr >= 0)) hold |= D;      // fast-fall to the target / to land sooner
     return out(b, hold, tap);
   }
   if (st === 'attack') return out(b, b.keepHold | 0, 0);
