@@ -598,6 +598,7 @@ export default function mount(engine) {
         o.visits = Math.max(0, o.visits | 0);             // Burger House visits (every 3rd offers a recruit)
         o.pens = Math.max(0, o.pens | 0);
         if (!o.dex || typeof o.dex !== 'object' || !o.dex.seen || typeof o.dex.seen !== 'object' || Array.isArray(o.dex.seen)) o.dex = { seen: {} };      // Q25: species seen (pokemans-dex.note)
+        if (!Array.isArray(o.dexDone)) o.dexDone = [];      // P03: planet labels whose DEX reached 100 % (reward paid once)
         if (!Array.isArray(o.pokemans)) o.pokemans = [];  // Q12: every caught mon (full data, js/pokemans-catch.js makeMon); party / pen hold their ids
         o.pokemans = o.pokemans.filter(function (m) { return m && typeof m === 'object' && typeof m.id === 'string' && m.sp && m.ind; }).slice(-PKC.PARTY_MAX);
         if (!Array.isArray(o.party)) o.party = [];       // POKEDEX roster: every caught mon id, unlimited; the ACTIVE one (activeMon) follows you
@@ -6983,8 +6984,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var el = dxL.querySelector('.dx-r.is-sel'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
     }
     function dexFill() {
-        var pf = ensureProfile(userName()), list = PDX.entries(pf), i, j, e, h = '', sig = String(iconsMod ? 1 : 0), gr, caught = 0;
+        var pf = ensureProfile(userName()), list = PDX.entries(pf), i, j, e, h = '', sig = String(iconsMod ? 1 : 0), gr, caught = 0, pr;
         for (i = 0; i < list.length; i++) { e = list[i]; if (e.caught) caught++; sig += '|' + e.id + (e.caught ? 'c' + e.count + ':' + e.best : '') + JSON.stringify(e.grafts); }
+        sig += '|r' + JSON.stringify((pf.dex && pf.dex.rosters) || 0).length;
         sig += '#' + DXS.sel; if (sig === DXS.sig) return; DXS.sig = sig;
         DXS.ids.length = 0; for (i = 0; i < list.length; i++) DXS.ids.push(list[i].id);
         if (DXS.sel && DXS.ids.indexOf(DXS.sel) < 0) DXS.sel = '';
@@ -6992,7 +6994,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         gr = PDX.groups(list);
         h = '<div class="dx-c">DEX · ' + list.length + ' SEEN · ' + caught + ' CAUGHT</div>';
         for (i = 0; i < gr.length; i++) {
-            h += '<div class="dx-h">' + qEsc(String(gr[i].planet).toUpperCase()) + '</div>';
+            pr = PDX.planetProgress(pf, gr[i].planet);
+            h += '<div class="dx-h">' + qEsc(String(gr[i].planet).toUpperCase()) + (pr ? ' \u00b7 ' + pr.caught + ' / ' + pr.total + (pr.done ? ' \u2713' : '') : '') + '</div>';
             for (j = 0; j < gr[i].list.length; j++) { e = gr[i].list[j]; h += '<div class="dx-r' + (e.id === DXS.sel ? ' is-sel' : '') + (e.caught ? '' : ' is-un') + '" data-dx="' + e.id + '"><img src="' + monIconUrl(e.rec, !e.caught) + '"><span>' + qEsc(e.name.toUpperCase()) + '</span><i>' + (e.caught ? '&#10003;' : '') + '</i></div>'; }
         }
         if (!list.length) h += '<div class="dx-h">NOTHING YET · scan or catch a creature</div>';
@@ -9413,13 +9416,28 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function ptSpeciesOf(node, kind, tier) {      // the one species recipe for a wild creature (catch + dex sighting both use it)
         var lk = ps && ps.lookOf ? ps.lookOf(node) : 'rocky', biome = { lush: 'lush', icy: 'icy', rocky: 'rocky', gas: 'gas', lava: 'lava', sea: 'sea' }[lk] || 'rocky';
-        return PKG.species(String(node.id), kind, { biome: biome, tier: Math.min(5, tier) });
+        var sp0 = specOf(node), fam = sp0 && sp0.pokemansFamily;
+        if (!fam) return PKG.species(String(node.id), kind, { biome: biome, tier: Math.min(5, tier) });
+        var ro = ptRoster(node); return JSON.parse(JSON.stringify(ro[hash25(String(node.id) + ':' + kind + ':' + Math.min(5, tier)) % ro.length]));      // P03 (cloned: gbMon rewrites bodyRecipe): wilds are drawn from the planet's roster (shared look + type pair)
+    }
+    var PT_RO = {};
+    function ptRoster(node) {      // P03: cached planetRoster for the active planet (n 6-10 by spec density)
+        var id = String(node.id), c = PT_RO[id], sp0 = specOf(node);
+        if (!c) c = PT_RO[id] = PKG.planetRoster(id, sp0.pokemansFamily, PKG.rosterSize(sp0.density));
+        return c;
+    }
+    function dexRoster(pf, node) { try { var sp0 = specOf(node); if (sp0 && sp0.pokemansFamily) PDX.noteRoster(pf, planetLabel(node), ptRoster(node)); } catch (e0) { warnOnce('dex.roster', e0); } }
+    function dexDoneCheck(pf) {      // P03: 100 % of a planet's roster caught -> one toast + gorCoin, once per planet (pf.dexDone)
+        var done = PDX.claimDone(pf), i;
+        for (i = 0; i < done.length; i++) { toast('DEX COMPLETE \u00b7 ' + done[i], 5000); addUnits(PDX.DEX_REWARD, hum.w, true); }
+        return done.length > 0;
     }
     var dxLast = '';
     function dexSight(node, g) {      // Q25: nearest scanned creature -> dex (cheap: skipped while it is the same one)
         var tier = 1 + (hash25(String(node.id) + ':' + g.id) % 2), kind = CR_NAMES[crKind(g)], key = node.id + ':' + g.id + ':' + kind;
         if (key === dxLast) return; dxLast = key;
         var pf = ensureProfile(userName()), sp = ptSpeciesOf(node, kind, tier);
+        dexRoster(pf, node);
         if (PDX.note(pf, sp, planetLabel(node))) { addRow('', '', 'DEX · ' + sp.name.toUpperCase() + ' seen', 'is-sys'); writeSave(); }
     }
     function gbMon(e, g) {      // the one wild-mon recipe (species / individual / level) for a creature record g or a guardian entity e; battle + catch both use it
@@ -9436,7 +9454,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var node = land.node, pid = String(node.id), sp = mon.sp, ind = mon.ind, lvl = mon.level, seed = hash25(mon.id), nid;
         mon.at = Date.now();
         for (nid = 0; pf.pokemans.some(function (m) { return m.id === mon.id + (nid ? '#' + nid : ''); }); nid++) { /* same species+size twice: suffix */ } if (nid) mon.id += '#' + nid;
-        PDX.note(pf, sp, planetLabel(node)); pf.pokemans.push(mon);
+        dexRoster(pf, node); PDX.note(pf, sp, planetLabel(node)); pf.pokemans.push(mon);
         pf.party.push(mon.id);      // POKEDEX roster: unlimited; the active one is whoever activeMon names (first living by default)
         PKP.trimMons(pf, PKC.PARTY_MAX);      // after the new mon is in party/pen, so a full roster can never evict the catch itself
         if (!pf.items.some(function (r) { return r.id === 'pokedex'; })) giveItem(ITM.POKEDEX, 1);      // the first catch hands over the POKEDEX (the only POKEMANS item in the pack)
@@ -9446,6 +9464,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         discClaim('creature', pid + ':' + sp.name, sp.name);
         ptGainXp(PKP.xpForCatch(sp.tier, lvl));
         addRow('', '', 'CAUGHT ' + sp.name.toUpperCase() + ' · L' + lvl + (ind.shiny ? ' · SHINY' : '') + ' · POKEDEX ' + pf.party.length, 'is-sys');
+        dexDoneCheck(pf);
         writeSave(); invFill();
     }
     window.addEventListener('pagehide', function () { try { if (ps && ps.creatSpriteDispose) ps.creatSpriteDispose(); } catch (e0) { /* ignore */ } });
