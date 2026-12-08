@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc 3.10" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Thesis Draft — Emory Smith</title>
+  <style>
+    /* Default styles provided by pandoc.
+    ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+    */
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      white-space: pre-wrap;
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #1a1a1a;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: 1.5em;}
+    div.column{flex: auto;}
+    @media screen {
+    div.columns{gap: min(4vw, 1.5em);}
+    div.column{overflow-x: auto;}
+    }
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <meta name="robots" content="noindex, nofollow"><style>body{background:#07010f;color:#f4ecff;font:300 18px/1.7 "Helvetica Neue",Helvetica,Arial,sans-serif;max-width:760px;margin:0 auto;padding:10vh 6vw 20vh}
+  h1{font-weight:800;font-size:2.6rem;line-height:1.05;letter-spacing:-.03em;text-transform:uppercase;margin:0 0 .4em}
+  h2{font-weight:700;font-size:1.5rem;margin:3.2em 0 .8em;padding-top:1em;border-top:1px solid rgba(168,85,247,.5)}
+  h3{font:12px/1 "SF Mono",Menlo,monospace;letter-spacing:4px;text-transform:uppercase;color:#f0abfc;margin:2em 0 1em}
+  strong{color:#d8b4fe;font-weight:700} a{color:#d8b4fe} em{color:rgba(244,236,255,.6)}
+  li{margin:.2em 0} header#title-block-header{display:none}</style>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Thesis Draft — Emory Smith</h1>
+</header>
+<h1
+id="digital-lutherie-and-expression-for-the-electronic-artist">Digital
+Lutherie and Expression for the Electronic Artist</h1>
+<p><em>A 2027 Retrospective and Prospectus</em> — Emory Smith</p>
+<h2 id="i.-historic-overview">I. Historic Overview</h2>
+<p>classical lutherie &gt; modern lutherie</p>
+<h3 id="workflow-of-a-modern-digital-luthier">Workflow of a Modern
+Digital Luthier</h3>
+<p><a href="papers/digital-luthier.pdf">Read the paper (PDF)</a></p>
+<p><strong>ABSTRACT</strong></p>
+<p>The parallel maturation of single-board computers, microcontrollers,
+audio-visual programming languages, fabrication techniques, and access
+to information has created an environment where form emerges as a
+coherent system rather than in sequential layers. This convergence
+enables individuals to rapidly develop self-contained interfaces where
+gesture, sound, graphics, and physical structure are implemented as
+direct extensions of artistic intention. The paper presents two case
+studies demonstrating this methodology — NEPTR, a handheld performance
+instrument with dense sensor input and synchronized audiovisual
+feedback, and BOUBA, a quadraphonic tactile sound object for therapeutic
+ambient synthesis — and argues that story-driven design across
+integrated domains produces coherent interactive identity.</p>
+<h2 id="ii.-critical-studies-in-reckless-digital-lutherie">II. Critical
+Studies in Reckless Digital Lutherie</h2>
+<p><strong>ABSTRACT</strong></p>
+<p>With the recent emergence of such powerful technology, digital
+luthiers would be wise to proceed with caution. We present several
+thoughtfully designed prototypes developed at a reckless speed. This
+work explores what it means to critically and efficiently fabricate
+digital and augmented instruments using the most effective tools
+commonly accessible in the year of 2026.</p>
+<p><strong>RELATED WORDS</strong></p>
+<p>Digital Instruments, Hyper Instruments, Artificial Intelligence,
+Fabrication</p>
+<p><strong>INTRO</strong></p>
+<p>The rising accessibility in digital lutherie that this community has
+fought for is allowing people to stray further from it’s founding
+tenants. In an age ripe with slop, what does it look like for a modern
+digital luthier to critically use the newest tools availible? This paper
+offers several prototypes thoughtfully designed and fabricated in modern
+fashion. They explore the notable benefits and pitfalls that modern
+software, hardware and generative AI offer. Through analyzing these
+modern prototypes, we offer valuable perspective into the results of
+leaning heavily into these new technologies.</p>
+<p><strong>NEPTR</strong></p>
+<p><strong>HYPERTRUMPET</strong></p>
+<p><strong>HYPERGUITAR</strong></p>
+<p><strong>WORKS CITED</strong></p>
+<p>the FM1</p>
+<h2 id="iii.-performance-system-of-a-modern-digital-luthier">III.
+Performance System of a Modern Digital Luthier</h2>
+<p><strong>ABSTRACT</strong></p>
+<p>The recent development of such powerful tools has resulted in a
+fundamentally different level of accessibility for modern musicians to
+design their own musical interfaces. We explore a few modern musicians’
+performance systems, composed of custom controllers and
+hyperinstruments. Through this performance system, we demonstrate the
+ways in which personal digital lutherie is developing.</p>
+<p><strong>RELATED WORDS</strong></p>
+<p>Digital Lutherie, Hardware Prototyping, Performance System,
+Artificial Intelligence</p>
+<p><strong>INTRO</strong></p>
+<p>Through the rising accessibility in digital lutherie, more musicians
+than ever are benefitting from highly techical systems. Though many</p>
+<p><strong>NEPTR</strong></p>
+<p>NEPTR is the center of the system. A Pi5 running a custom linux
+distro. It can be a centerpiece managing all instruments and controllers
+of larger setups, or function independently as a standalone instrument
+with its comprehensive suite of sensors. Integrated into it’s 3D-printed
+housing is</p>
+<ul>
+<li>7 rotary encoders</li>
+<li>8 push-buttons</li>
+<li>2 lidar sensors</li>
+<li>2 force sensitive resistors</li>
+<li>2 contact mics</li>
+<li>1 arcade button</li>
+<li>1 joystick</li>
+<li>1 motion sensor (9DoF)</li>
+<li>1 TRS expression pedal input</li>
+<li>1 touchscreen</li>
+<li>8in/8out 32bit/192khz audio hat</li>
+<li>3 USB ports</li>
+<li>1 HDMI port</li>
+<li>1 ethernet port</li>
+</ul>
+<p>This combination allows for rich hand-held or foot-controlled
+expression making it a powerful center piece. It’s current programming
+runs Csound on a rust backend and python frontend, but it has run every
+major audio programming language, tons of Norns scripts and a few
+classic arcade games.</p>
+<p><strong>HyperGuitar</strong></p>
+<p>The hyperGuitar uses a 6 channel pickup to process all 6 strings of
+the guitar individually through the bela gem multi in combination with 2
+standard guitar pickups and 2 piezo mics. Across these 10 isolated audio
+channels, It performs spatialization, modulation and high-end timbre and
+pitch transformation at low latency. The UI is made up of:</p>
+<ul>
+<li>4x4 neotrellis grid.</li>
+<li>1 encoder</li>
+<li>1 potentiometer</li>
+<li>1 joystick</li>
+<li>1 lidar sensor</li>
+<li>1 motion sensor (6DoF)</li>
+<li>1 TRS expression pedal input</li>
+</ul>
+<p>It outputs a TRS signal alongside a 6ch output for multichannel or
+stereo implementation. An attachable module exists that can be stuck to
+the side of any guitar, or hardware can be implemented directly into the
+guitar’s body. It communicates over OSC which allows for external UI or
+devices like NEPTR to control it. To our knowledge, this is the most
+powerful standalone guitar to date in terms of multi-channel DSP
+controlled by sensor interaction.</p>
+<p><strong>HyperTrumpet</strong></p>
+<p>The hyperTrumpet features custom-fitted 3D-printed housing that fits
+around any trumpet. Because the trumpet player has many free fingers on
+the left side of the instrument, the trumpet’s left side is augmented
+with:</p>
+<ul>
+<li>4x4 neotrellis grid</li>
+<li>3 faders</li>
+<li>2 potentiometers</li>
+<li>2 encoders</li>
+<li>1 joystick</li>
+<li>1 lidar sensor</li>
+<li>1 force sensitive resistor</li>
+<li>1 motion sensor (9DoF)</li>
+</ul>
+<p>Sensors and DSP are managed by a Bela Gem allowing for standard suite
+of trumpet effects at low latency. It communicates over OSC to allow for
+external UI or devices like NEPTR to control it. To our knowledge, this
+is the most powerful standalone trumpet to date in terms of intentional
+DSP controlled by sensor interaction.</p>
+<p><strong>PMOR</strong></p>
+<p>Put simply, PMOR is the successor to the teenage engineering pocket
+operator. It is a battery powered, portable instrument based on the
+Daisy Seed 3. It’s interface include:</p>
+<ul>
+<li>lidar sensor</li>
+<li>motion sensor (9DoF)</li>
+<li>microphone</li>
+<li>OLED display</li>
+<li>encoder</li>
+<li>joystick</li>
+<li>4x4 neotrellis grid</li>
+<li>sd card reader</li>
+<li>1/8th inch TRS i/o</li>
+</ul>
+<p>It features full charging management and 2 stereo speakers with all
+data and charging over one usb-c port (note: using a Teensy 4.1 would
+allow for audio over usb but Daisy Seed 3 was used to prioritize audio
+quality, sacrificing audio over usb while still allowing a
+lower-bandwidth of data transfer). It can use clock i/o on the right
+channel of it’s audio i/o ports or clock over usb to sync with devices
+like NEPTR, or teenage engineering products.</p>
+<p>It has onboard drums, synthesis and sampling that can be controlled
+manually or generatively, and over 64 performable effects making it a
+high-value drum machine, synth, sampler, sequencer and performable
+instrument. To our knowledge, this is the most powerful and versatile
+digital instrument of it’s form factor.</p>
+<p><strong>NeuralGrid</strong></p>
+<p>…</p>
+<p><strong>DUODECIMUS</strong></p>
+<p>midi controlled foot controller</p>
+<p><strong>We-Remote</strong></p>
+<p>direction, comparison, conclusion etc</p>
+<h2 id="iv.-analysis">IV. Analysis</h2>
+<h2 id="v.-conclusion">V. Conclusion</h2>
+</body>
+</html>
