@@ -3299,6 +3299,12 @@ export function createPlanetSurface(engine, L) {
         out.set(m[o + 12], m[o + 13], m[o + 14]).applyMatrix4(alloc.ride.matrix);
         return Math.max(Math.hypot(m[o], m[o + 1], m[o + 2]), Math.hypot(m[o + 4], m[o + 5], m[o + 6]), Math.hypot(m[o + 8], m[o + 9], m[o + 10]));
     }
+    // B-A16: planet-LOCAL centre (the ride group is the planet-local frame: position = anchor, quaternion = mesh) and radius, no matrix sync: the foot camera's nearest-rock cache reads this 4x / s
+    ps.rockLocal = function (i, out) {
+        if (!alloc || !node || i < 0 || i >= alloc.rocks.count) return -1;
+        var m = alloc.rocks.instanceMatrix.array, o = i * 16; out.set(m[o + 12], m[o + 13], m[o + 14]);
+        return Math.max(Math.hypot(m[o], m[o + 1], m[o + 2]), Math.hypot(m[o + 4], m[o + 5], m[o + 6]), Math.hypot(m[o + 8], m[o + 9], m[o + 10]));
+    };
     ps.rockAt = function (i, out) {
         if (!alloc || !node || i < 0 || i >= alloc.rocks.count) return -1;
         rideKey[0] = NaN; syncRide();

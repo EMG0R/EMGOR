@@ -1,7 +1,7 @@
 // ship-planet-tests.js — re-runnable checks for docs/ship-mode.md "Revision 18 — planet flight model (guaranteed)".
 //
 //   const t = await import('./js/ship-planet-tests.js');
-//   const res = await t.runAll(window.EMGOR_GALAXY.engine, window.EMGOR_SHIP);          // every guarantee (g1-g14, g16-g26, gP*, gC*, gH1, gE*, gW3)
+//   const res = await t.runAll(window.EMGOR_GALAXY.engine, window.EMGOR_SHIP);          // every guarantee (g1-g14, g16-g26, gP*, gC*, gH1, gE*, gW3, gW4)
 //   await t.runAll(engine, ship, { only: ['g2', 'g4'], minutes: 5, trials: 20 });
 // 2026-11-27 spine cut: g15 (mashup on foot) and gF1-gF3 (style feel) removed with the movement styles.
 // rev 19 (docs/ship-mode.md "Revision 19 -> A"): g8 every-planet landing sweep, g9 never-see-through (id-pass readback), g10 land/foot/board/lift-off on 3 sites,
@@ -1677,6 +1677,126 @@ async function gW3(T, o) {
     return out;
 }
 tests.gW3 = gW3;
+
+// ── gW4 (B-A16 / H01, 2026-12-08): the foot camera around and inside every structure kind the planet has (7/11, CVS, Burger House, a hut; the hub dungeon interior is hubFootStep in ship.js, not covered here).
+//   Per structure: 9 spiral stations from 6 L out to the centre x 3 pitches x 8 yaws = 216 poses (teleport, resolve out of solids, 12 frames of 0.05 s so the roof debounce + indoor blend settle). Every frame the REAL camera must:
+//   sit >= 0.39 H over max(terrain, structure slab); not be inside a structure solid, a pad plate or a rock bounding sphere; be >= 0.35 H clear of every opaque mesh in the structure groups that has no NEAR_FADE dither;
+//   and (settled, head inside the structure's wall footprint under a roof) have a boom <= 2.2 H + a lens under the roof. Plus: the indoor blend rises monotonically through a doorway and CAM.ROOF_ON + CAM.INDOOR_EASE <= 0.4 s. Sim-only. ──
+async function gW4(T, o) {
+    var C = await landStructs(T); if (C.err) return { pass: false, error: C.err, tries: C.tries };
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, foot = await import('./ship-foot.js'), node = ps.active, w = C.w, v = C.v;
+    var out = { planet: C.node.id.split('.').pop(), checked: C.S.map(function (s) { return s.name; }), poses: 0, frames: 0, headInSolid: 0, viol: { ground: 0, solid: 0, plate: 0, rock: 0, undither: 0, boom: 0, roof: 0, mono: 0 }, minH: 99, minBoomIn: 99, maxBoomIn: 0, rocks: 0, undithered: [], bad: [], ms: 0, perKind: {} };
+    var qi = new THREE.Quaternion(), cl = new THREE.Vector3(), a = new THREE.Vector3(), up = new THREE.Vector3(), tx = new THREE.Vector3(), tz = new THREE.Vector3(), dir = new THREE.Vector3(), P = new THREE.Vector3(), inv = new THREE.Matrix4(), q4 = new THREE.Vector3();
+    // ---- static audit: opaque structure meshes without the NEAR_FADE uniform (their world AABB, expanded 0.35 H, must never contain the lens) ----
+    var plain = [];
+    [w && w.group, v && v.group].forEach(function (g) { if (!g) return; g.updateMatrixWorld(true); g.traverse(function (m) {
+        if (!m.isMesh || m.isSkinnedMesh || m.isInstancedMesh || !m.visible || !m.material) return; var mt = Array.isArray(m.material) ? m.material[0] : m.material;
+        if (mt.transparent || mt.blending === THREE.AdditiveBlending || (mt.uniforms && mt.uniforms.uNear)) return;
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); plain.push({ n: (m.name || m.parent && m.parent.name || 'mesh'), m: m });
+    }); });
+    out.plainMeshes = plain.length; plain.slice(0, 6).forEach(function (p) { out.undithered.push(p.n); });
+    var rocks = [], n = ps.rockCount();      // all rocks, planet-local (the camera only knows the nearest 8; this is the independent truth)
+    function refreshRocks() { rocks.length = 0; qi.copy(node.mesh.quaternion).invert(); for (var i = 0; i < ps.rockCount(); i++) { var r = ps.rockAt(i, a); if (!(r > 0)) continue; rocks.push([a.clone().sub(node.anchor.position).applyQuaternion(qi), r]); } out.rocks = rocks.length; }
+    function segBoxPt(pt, m, boxes) {      // point in any store-local AABB
+        if (!boxes) return false; inv.copy(m).invert(); q4.copy(pt).applyMatrix4(inv);
+        for (var i = 0; i < boxes.length; i++) { var b = boxes[i]; if (b.min && b.max && q4.x >= b.min.x && q4.x <= b.max.x && q4.y >= b.min.y && q4.y <= b.max.y && q4.z >= b.min.z && q4.z <= b.max.z) return b.name || 'box'; }
+        return null;
+    }
+    function plateAt(q) { for (var i = 0; i < ps.outposts.length; i++) { var op = ps.outposts[i]; if (!op || !op.pad || !op.pad.parent || !(op.radius > 0)) continue; var rad = op.pad.position.length(), al = q.dot(op.dir); if (al > rad + 0.12 * H || al < rad - 0.03 * L) continue; if (q.lengthSq() - al * al <= op.radius * op.radius) return true; } return false; }
+    function allSolids(pt) {
+        var hit = null, i, sto = w.stores || [];
+        for (i = 0; i < sto.length && !hit; i++) if (sto[i].interior && sto[i].interior.walls) hit = segBoxPt(pt, sto[i].interior.matrix, [].concat(sto[i].interior.walls, sto[i].interior.aisles || []));
+        if (!hit && w.burgerHouse && w.burgerHouse.walls) hit = segBoxPt(pt, w.burgerHouse.matrix, w.burgerHouse.walls);
+        if (!hit && w.cvs && w.cvs.walls) hit = segBoxPt(pt, w.cvs.matrix, w.cvs.walls);
+        if (!hit && v && v.solid) hit = segBoxPt(pt, v.solid.m, v.walls);
+        return hit;
+    }
+    function footprint(S, pt) {      // head inside the union XZ box of the structure's wall boxes (shrunk 0.3 H) and under the highest wall top: the walled interior
+        var boxes = S.boxes; if (!boxes.length) return false; inv.copy(S.M).invert(); q4.copy(pt).applyMatrix4(inv);
+        var x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, i, b, m = 0.3 * H / Math.max(1e-6, (function () { var e = S.M.elements; return Math.hypot(e[0], e[1], e[2]); })());
+        for (i = 0; i < boxes.length; i++) { b = boxes[i]; if (!b.min || !b.max || b.max.y - b.min.y < 1.5) continue; x0 = Math.min(x0, b.min.x); x1 = Math.max(x1, b.max.x); z0 = Math.min(z0, b.min.z); z1 = Math.max(z1, b.max.z); }
+        return q4.x > x0 + m && q4.x < x1 - m && q4.z > z0 + m && q4.z < z1 - m;
+    }
+    var pInv = new THREE.Matrix4(), pV = new THREE.Vector3();
+    function plainNear(pl, wp) {      // is the world point within 0.35 H of a VERTEX of this non-dithered mesh? (box prefilter in mesh space, vertex scan only when the point is inside the padded box)
+        var m = pl.m, g = m.geometry, bb = g.boundingBox, e, sc, pad, pa, i, dx, dy, dz, lim;
+        m.updateWorldMatrix(true, false); e = m.matrixWorld.elements; sc = Math.max(Math.hypot(e[0], e[1], e[2]), 1e-9); pad = 0.35 * H / sc;
+        pInv.copy(m.matrixWorld).invert(); pV.copy(wp).applyMatrix4(pInv);
+        if (pV.x < bb.min.x - pad || pV.x > bb.max.x + pad || pV.y < bb.min.y - pad || pV.y > bb.max.y + pad || pV.z < bb.min.z - pad || pV.z > bb.max.z + pad) return false;
+        pa = g.attributes.position; lim = pad * pad;
+        for (i = 0; i < pa.count; i++) { dx = pa.getX(i) - pV.x; dy = pa.getY(i) - pV.y; dz = pa.getZ(i) - pV.z; if (dx * dx + dy * dy + dz * dz < lim) return true; }
+        return false;
+    }
+    function check(S, pose) {
+        var cam = T.engine.camera, head = foot.CAMDBG.head; if (!head) return;
+        if (allSolids(head)) { out.headInSolid++; return; }      // the walker itself stands inside a solid (teleported pose; objPush only resolves moving feet): not a camera case
+        qi.copy(node.mesh.quaternion).invert(); cl.copy(cam.position).sub(node.anchor.position).applyQuaternion(qi);
+        var f = out.viol, nb = out.bad.length < 12, why = null, gh = (cl.length() - ps.groundTruth(cl.x, cl.y, cl.z)) / H, mh = (cl.length() - ps.meshFloorLocal(cl.x, cl.y, cl.z)) / H, k, r;
+        out.frames++; if (Math.min(gh, mh) < out.minH) out.minH = Math.min(gh, mh);
+        if (Math.min(gh, mh) < 0.39) { f.ground++; why = why || 'ground ' + Math.min(gh, mh).toFixed(2); }
+        var sh = allSolids(cl); if (sh) { f.solid++; why = why || 'solid ' + sh; }
+        if (plateAt(cl)) { f.plate++; why = why || 'plate'; }
+        for (k = 0; k < rocks.length; k++) { r = rocks[k]; if (cl.distanceTo(r[0]) < r[1] * 0.92 && head.distanceTo(r[0]) > r[1]) { f.rock++; why = why || 'rock r=' + (r[1] / H).toFixed(1) + 'H'; break; } }
+        for (k = 0; k < plain.length; k++) { if (plainNear(plain[k], cam.position)) { f.undither++; why = why || 'undithered ' + plain[k].n; break; } }
+        if (pose.settled && footprint(S, head) && foot.CAMDBG.ceilH < 90) {
+            var boomH = cl.distanceTo(head) / H; out.perKind[S.name].indoor++;
+            if (foot.CAMDBG.boom > 2.2 + 0.02) { f.boom++; why = why || 'boom ' + foot.CAMDBG.boom.toFixed(2); }
+            if (boomH < out.minBoomIn) out.minBoomIn = boomH; if (boomH > out.maxBoomIn) out.maxBoomIn = boomH;
+            var lensH = (cl.length() - hum.hr) / H; if (lensH > foot.CAMDBG.ceilH - 0.2) { f.roof++; why = why || 'roof lens ' + lensH.toFixed(2) + ' ceil ' + foot.CAMDBG.ceilH; }
+        }
+        if (why && nb) out.bad.push({ s: S.name, why: why, pose: pose.id, pitch: pose.pitch });
+    }
+    refreshRocks();
+    var pitches = [-0.25, 0.3, 0.9], ids = 0, SK = foot.CAM;
+    out.constOk = SK.ROOF_ON + SK.INDOOR_EASE <= 0.4 + 1e-9 && SK.INDOOR_BOOM <= 2.2;
+    for (var si = 0; si < C.S.length; si++) {
+        var S = C.S[si], r0 = S.rects[0], cx = (r0.x0 + r0.x1) / 2, cz = (r0.z0 + r0.z1) / 2; out.perKind[S.name] = { poses: 0, indoor: 0 };
+        P.set(cx, r0.top, cz).applyMatrix4(S.M); var cd = P.clone().normalize(); up.copy(cd); tx.crossVectors(up, new THREE.Vector3(0.3, 1, 0.2)).normalize(); tz.crossVectors(up, tx).normalize();
+        for (var st = 0; st < 9; st++) {
+            var rad = 6 * L * (1 - st / 8), th = st * 0.95;
+            dir.copy(cd).multiplyScalar(ps.radius).addScaledVector(tx, Math.cos(th) * rad).addScaledVector(tz, Math.sin(th) * rad).normalize();
+            var gr = ps.groundTruth(dir.x, dir.y, dir.z); P.copy(dir).multiplyScalar(gr);
+            ship._g.objBegin(); for (var rp = 0; rp < 3; rp++) ship._g.objPush(P, H); var gr2 = ps.groundTruth(P.x / P.length(), P.y / P.length(), P.z / P.length()); if (P.length() < gr2) P.multiplyScalar(gr2 / P.length());
+            for (var yi = 0; yi < 8; yi++) for (var pi = 0; pi < 3; pi++) {
+                hum.pos.copy(P); hum.hr = hum.gr = hum.vh = P.length(); hum.air = false; hum.vv = 0; up.copy(P).normalize();
+                tx.crossVectors(up, new THREE.Vector3(0, 1, 0.01)).normalize(); hum.hf.copy(tx).applyAxisAngle(up, yi * Math.PI / 4); hum.face.copy(hum.hf); hum.pitch = pitches[pi];
+                var pose = { id: S.name + ':' + st + '/' + yi + '/' + pi, pitch: pitches[pi], settled: false };
+                for (var fr = 0; fr < 12; fr++) { T.step(1, 0.05); pose.settled = fr >= 9; if (fr >= 2) check(S, pose); }
+                out.poses++; out.perKind[S.name].poses++; ids++;
+            }
+        }
+    }
+    // rocks: the 6 largest rocks within 60 L of the pad; the walker stands (r + 1 H) from each centre, facing away on 8 yaws x 2 pitches, so the boom runs back through the rock
+    var rkS = rocks.filter(function (r) { return r[1] > 0.4 * H && r[1] < 6 * H; }).sort(function (x, y) { return y[1] - x[1]; }).slice(0, 6); out.rockPoses = 0; out.perKind.rocks = { poses: 0, indoor: 0 };
+    rkS.forEach(function (rk) {
+        up.copy(rk[0]).normalize(); tx.crossVectors(up, new THREE.Vector3(0.3, 1, 0.2)).normalize();
+        for (var yy = 0; yy < 8; yy++) for (var pq = 0; pq < 2; pq++) {
+            tz.copy(tx).applyAxisAngle(up, yy * Math.PI / 4);      // direction from the rock centre to the walker
+            dir.copy(rk[0]).addScaledVector(tz, rk[1] + 1.0 * H).normalize(); P.copy(dir).multiplyScalar(ps.groundTruth(dir.x, dir.y, dir.z));
+            hum.pos.copy(P); hum.hr = hum.gr = hum.vh = P.length(); hum.air = false; hum.vv = 0; up.copy(P).normalize();
+            tz.addScaledVector(up, -tz.dot(up)).normalize(); hum.hf.copy(tz); hum.face.copy(tz); hum.pitch = pq ? 0.5 : -0.1;      // facing along tz = away from the rock
+            var rp = { id: 'rock' + out.rockPoses + '/' + yy + '/' + pq, pitch: hum.pitch, settled: false };
+            for (var fr2 = 0; fr2 < 8; fr2++) { T.step(1, 0.05); if (fr2 >= 3) check({ name: 'rocks', boxes: [], M: new THREE.Matrix4() }, rp); }
+            out.rockPoses++; out.perKind.rocks.poses++; out.poses++;
+        }
+        up.copy(rk[0]).normalize();
+    });
+    // doorway ramp: the indoor blend (CAMDBG.ik) never falls while walking in through the first structure's door
+    var S0 = C.S[0], sto = w.stores && w.stores[0], mono = 0, last = -1;
+    if (sto && sto.interior) {
+        var I = sto.interior, hd = I.size.d / 2;
+        function gAt(x, z) { P.set(x, 0, z).applyMatrix4(I.matrix); P.normalize().multiplyScalar(ps.groundTruth(P.x / P.length(), P.y / P.length(), P.z / P.length())); return P; }
+        var s0 = gAt(0, hd + 8).clone(), s1 = gAt(0, 0).clone(); up.copy(s0).normalize(); hum.pos.copy(s0); hum.hr = hum.gr = hum.vh = s0.length(); hum.air = false; hum.vv = 0; hum.pitch = 0.3;
+        tx.copy(s1).sub(s0); tx.addScaledVector(up, -tx.dot(up)).normalize(); hum.hf.copy(tx); hum.face.copy(tx); T.step(30, 0.05);
+        for (var wf = 0; wf < 200; wf++) { T.kd('KeyW'); T.step(1, 0.016); var ik = foot.CAMDBG.ik || 0; if (ik < last - 1e-6) mono++; last = ik; }
+        T.ku('KeyW'); T.step(5); out.rampEnd = +(last || 0).toFixed(2);
+    }
+    out.viol.mono = mono; out.ms = foot.CAMDBG.msN ? +(foot.CAMDBG.ms / foot.CAMDBG.msN).toFixed(4) : 0;
+    var vt = 0; for (var kk in out.viol) vt += out.viol[kk]; out.violTotal = vt;
+    out.pass = vt === 0 && out.constOk && out.poses >= 200 * Math.min(1, C.S.length) && out.rockPoses > 0 && out.minH >= 0.39 && out.rampEnd > 0.9;
+    return out;
+}
+tests.gW4 = gW4;
 
 // ── B-A14 / B-A15 (2026-12-08): the ground guarantee for every structure. Shared setup: land on the first lush/rocky planet with a village and list the structures that planet really has
 //   (P02 gating: 7/11 + hut village always on the starter, Burger House / CVS only when the planet spec lists them; absent kinds are skipped and reported in `checked`). Sim-only, no pixels. ──
