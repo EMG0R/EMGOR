@@ -230,6 +230,7 @@ class Bridge:
         pool = self._find(self.cfg["pool_client"])
         if pool:                                             # neuralgrid-in:0 -> pool (idempotent)
             self._sub(Address(me, self.out_port.port_id), Address(pool.client_id, 0))
+            self._sub(Address(pool.client_id, 0), Address(me, self.tempo_port.port_id))   # pool -> tempo (only ch16 CC104 is used)
         clk = self._find(self.cfg["clock_client"])
         self.clock_id = clk.client_id if clk else None
         if clk:                                              # demiurge_clock:* -> neuralgrid-in:0 directly (never via the pool)
@@ -380,6 +381,10 @@ class Bridge:
         src = ev.source
         b = ev_to_bytes(ev)
         if b is None: return
+        if dst_port == self.tempo_port.port_id:
+            if len(b) == 3 and b[0] == 0xBF and b[1] == 104:
+                self.menu_bpm = 40.0 + b[2] * (260.0 / 127.0); self._send_tempo("menu")
+            return
         if dst_port == self.share_port.port_id:
             if not self.share or (src.client_id, src.port_id) not in self.shared_src or src.client_id in (self.client.client_id, self.pool_id) or not share_ok(b):
                 self.stats["share_rej"] += 1; return
@@ -391,6 +396,12 @@ class Bridge:
         else:
             self.stats["clock_rej"] += 1                     # port 0 accepts the demiurge_clock client's realtime and nothing else
 
+    def _send_tempo(self, why: str) -> None:
+        if self.menu_bpm is None or not (self.up and self.net): return
+        v = max(0, min(16383, int(round(self.menu_bpm * 10))))
+        ok = self.net.send(bytes((0xBF, 118, v >> 7))) and self.net.send(bytes((0xBF, 119, v & 127)))
+        self.log(f"netbridge: BPM menu -> grid {self.menu_bpm:.1f} ({why}){'' if ok else ' SEND FAILED'}")
+
     def run(self) -> None:
         """Single thread owns the seq handle: poll(seq fd, wake pipe), drain inbound events, drain the net->seq queue, rescan on a timer.
         (alsa-midi's asyncio client lost events here; the sync client + poll is exact and simple.)"""
@@ -399,6 +410,10 @@ class Bridge:
         self.out_port = self.client.create_port("out", PortCaps.READ | PortCaps.SUBS_READ | PortCaps.WRITE | PortCaps.SUBS_WRITE, PortType.MIDI_GENERIC | PortType.APPLICATION)
         self.share_port = self.client.create_port("share", PortCaps.WRITE | PortCaps.SUBS_WRITE, PortType.MIDI_GENERIC | PortType.APPLICATION)
         self.clock_port = self.client.create_port("clock", PortCaps.READ | PortCaps.SUBS_READ, PortType.MIDI_GENERIC | PortType.APPLICATION)   # emit-only
+        # NEPTR BPM menu -> grid (EMGOR 2026-12-07): the UI's master-BPM slider writes ch16 CC104 (40 + v*260/127 BPM) into the pool; we read it here and send the grid
+        # its tempo as ch16 CC118 (MSB) + CC119 (LSB) of BPM x10 over the RTP session only (the grid's wire; never into PRIME's pool, where 118/119 mean other things).
+        self.tempo_port = self.client.create_port("tempo", PortCaps.WRITE | PortCaps.SUBS_WRITE, PortType.MIDI_GENERIC | PortType.APPLICATION)
+        self.menu_bpm = None; self._tempo_sent_up = False
         self.clock_id = self.pool_id = None
         self.wake_r, self.wake_w = os.pipe(); os.set_blocking(self.wake_r, False)
         self.net = Initiator(parse_peers(cfg["peers"]), name=cfg["session_name"], local_port=int(cfg["local_port"]), bind=cfg["bind"],
@@ -432,6 +447,8 @@ class Bridge:
                 self._emit_clock(self.gate.tick(time.monotonic()))
                 if self.ride: self._free_run(time.monotonic())
             self._sync_link_port()
+            if self.up and not self._tempo_sent_up: self._tempo_sent_up = True; self._send_tempo("session up")
+            elif not self.up: self._tempo_sent_up = False
             if self.jit is not None and time.monotonic() >= self._jit_log_at:
                 if self._jit_log_at and self.jit.n: self.log("netbridge: " + self.jit.report(time.monotonic()))
                 self._jit_log_at = time.monotonic() + float(self.cfg["jitter_log_s"])
