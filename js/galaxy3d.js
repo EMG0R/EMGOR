@@ -2291,7 +2291,8 @@ import * as GL from './galaxy-layout.js';
         if (_tm !== lookTm) { lookTm = _tm; renderer.toneMapping = _tm ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = _tm ? 1.0 : 1.15; }
         if (lookTm) renderer.toneMappingExposure = 1.0 - 0.4 * lookNight * lookAmt;   // A14: night reads as night
         var _lon = lookAmt > 0.02; if (_lon !== lastLookOn) { lastLookOn = _lon; applyBloomSize(); if (!_lon && dynRes !== 1) { dynRes = 1; gpuRing.length = 0; resize(); } }
-        if (composer && bloomOn) {
+        if (window.EMGOR_NORENDER) { /* headless tests (tools/test-browser.mjs): sim runs, draw skipped */ }
+        else if (composer && bloomOn) {
             if (_lon) govRender(); else composer.render();
         }
         else renderer.render(scene, camera);
