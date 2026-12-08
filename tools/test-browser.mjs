@@ -20,7 +20,7 @@ const val = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv[
 const ONLY = val('only', null);
 const BATCH = Math.max(1, +val('batch', 4) || 4);
 const TIMEOUT_MS = (+val('timeout', 25) || 25) * 60000;
-const NEED_PIXELS = new Set(['g9', 'g25', 'g26', 'gH1']);
+const NEED_PIXELS = new Set(['g9', 'g26', 'gH1', 'subplanet']);
 const SMOKE = ['g1', 'g10', 'gW3', 'interior'];
 
 const MIME = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.glb': 'model/gltf-binary', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
@@ -142,7 +142,7 @@ let gpuFlags = [];
 // ---------- run ----------
 async function runBatch(ids, norender) {
   await ensureReady(norender);
-  const idsJ = JSON.stringify(ids.filter((i) => i !== 'interior'));
+  const idsJ = JSON.stringify(ids.filter((i) => i !== 'interior' && i !== 'subplanet'));
   const withInterior = ids.includes('interior');
   await evalJs(`(function(){ window.__gres = null; (async function(){
     var out = {};
@@ -151,6 +151,7 @@ async function runBatch(ids, norender) {
       for (var i = 0; i < ids.length; i++) { var _s = performance.now(); var r = await t.runAll(EMGOR_GALAXY.engine, EMGOR_SHIP, { only: [ids[i]] });   // one id per call: true per-test seconds
         out[ids[i]] = r[ids[i]] || { pass: false, error: 'id not run (unknown?)' }; out[ids[i]].seconds = +((performance.now() - _s) / 1000).toFixed(1); } }
     ${withInterior ? `var _t0 = performance.now(); var m = await import('./js/ship-interior-tests.js'); try { out.interior = await m.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.interior = { pass: false, error: String(e && e.stack || e) }; } out.interior.seconds = +((performance.now() - _t0) / 1000).toFixed(1);` : ''}
+    ${ids.includes('subplanet') ? `var _t1 = performance.now(); var ms = await import('./js/ship-subplanet-tests.js'); try { out.subplanet = await ms.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.subplanet = { pass: false, error: String(e && e.stack || e) }; } out.subplanet.seconds = +((performance.now() - _t1) / 1000).toFixed(1);` : ''}
     return out;
   })().then(function(r){ window.__gres = r; }, function(e){ window.__gres = { __error: String(e && e.stack || e) }; }); return 1; })()`, false);
   const t0 = Date.now();
