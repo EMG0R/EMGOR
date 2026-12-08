@@ -2,6 +2,7 @@
 // tools/test-browser.mjs - headless Chrome runner for js/ship-planet-tests.js + js/ship-interior-tests.js.
 // Zero npm deps: own static server + raw Chrome DevTools Protocol over node's global WebSocket.
 //   node tools/test-browser.mjs [--only g1,g2] [--full] [--smoke] [--render] [--batch N] [--timeout MIN] [--keep]
+//   node tools/test-browser.mjs --shots [--shots-out DIR]   rendering ON, 1280x720 DPR 1, 14 posed PNGs + index.html contact sheet (default ~/nmg-builder/shots/<ts>/)
 // Chrome: env NMG_CHROME, else /Applications/Google Chrome.app, else `chromium`/`google-chrome` on PATH.
 // Default (no flag) = --smoke. Rendering is skipped (window.EMGOR_NORENDER=1) except for ids that need pixels.
 // Full JSON -> ~/nmg-builder/browser-<ts>.json. Exit 1 on any hard FAIL.
@@ -61,7 +62,7 @@ function killChrome() {
 async function launch(extra) {
   killChrome();
   userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nmg-chrome-'));
-  const args = ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=960,540', '--remote-debugging-port=0', '--user-data-dir=' + userDir,
+  const args = ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=' + VIEW.w + ',' + VIEW.h, '--remote-debugging-port=0', '--user-data-dir=' + userDir,
     '--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     '--autoplay-policy=no-user-gesture-required', ...extra, 'about:blank'];
   chrome = spawn(findChrome(), args, { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -84,7 +85,7 @@ function send(method, params = {}, sessionId) {
     ws.send(JSON.stringify({ id, method, params, sessionId }));
   });
 }
-let sid = null, consoleErrors = [];
+let sid = null, consoleErrors = [], VIEW = { w: 960, h: 540 };
 const onEvent = (m) => {
   if (m.sessionId !== sid) return;
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') consoleErrors.push(m.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
@@ -98,7 +99,7 @@ async function newPage() {
   curTarget = targetId;
   ({ sessionId: sid } = await send('Target.attachToTarget', { targetId, flatten: true }));
   await send('Runtime.enable', {}, sid); await send('Page.enable', {}, sid);
-  await send('Emulation.setDeviceMetricsOverride', { width: 960, height: 540, deviceScaleFactor: 1, mobile: false }, sid);
+  await send('Emulation.setDeviceMetricsOverride', { width: VIEW.w, height: VIEW.h, deviceScaleFactor: 1, mobile: false }, sid);
 }
 async function evalJs(expr, awaitPromise = true) {
   const r = await send('Runtime.evaluate', { expression: expr, awaitPromise, returnByValue: true }, sid);
@@ -169,9 +170,177 @@ function verdict(res, id) {
   return { pass: !!r.pass, detail: clip(r, 300), secs: r.seconds };
 }
 
+
+// ---------- --shots: posed screenshots (rendering ON) ----------
+// Page-side poses live in window.__P (async fns, each returns { ok, why }); node captures after every pose.
+const SHOT_PAGE = String.raw`(function(){
+  var S = window.__S = {}, P = window.__P = {};
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function hideStart() { var bs = document.querySelectorAll('b'); for (var i = 0; i < bs.length; i++) if (bs[i].textContent === 'NO MANS GOR' && bs[i].parentNode && bs[i].parentNode !== document.body) bs[i].parentNode.style.display = 'none'; }      // start-card overlay covers every shot
+  async function settle(n) { var T = S.T; for (var i = 0; i < n; i += 10) { T.step(Math.min(10, n - i)); await T.pause(); } hideStart(); await sleep(120); T.step(2); hideStart(); await sleep(60); }
+  function face(tp) { var hum = S.ship._g.hum, up = hum.pos.clone().normalize(), d = tp.clone().sub(hum.pos); d.addScaledVector(up, -d.dot(up)); if (d.lengthSq() > 1e-14) { d.normalize(); hum.hf.copy(d); hum.face.copy(d); } }
+  async function landOn(node) {      // gpFoot for one node: land, step out
+    var T = S.T, ship = S.ship; await T.pause(); T.fly(); T.near(node);
+    var d = T.landDir(node); if (!d) return false;
+    T.hoverAt(node, d, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+    for (var i = 0; i < 700 && ship.gmode !== 'landed'; i++) T.step(1);
+    T.step(180); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+    return ship.gmode === 'foot';
+  }
+  P.init = async function () {
+    var t = await import('./js/ship-planet-tests.js'); S.t = t; var T = t.makeHarness(EMGOR_GALAXY.engine, EMGOR_SHIP, {}); await T.setup();
+    S.T = T; S.ship = EMGOR_SHIP; S.THREE = T.THREE; S.node = T.pick(); S.L = T.L(); S.H = S.ship._g.hOf(S.L);
+    return { ok: !!S.node, why: S.node ? '' : 'no planet' };
+  };
+  P.orbit = async function () { var T = S.T, n = S.node; T.fly(); T.place(n, 3, T.safeWorldDir(n, 3), 0); await settle(40); return { ok: true }; };
+  P.descent = async function () { var T = S.T, n = S.node; T.fly(); T.place(n, 1.2, T.safeWorldDir(n, 1.2), 0); await settle(60); return { ok: true }; };
+  P.noon = async function () {      // land on the first planet that has a village + store (fallback: first that lands), step out
+    var T = S.T, ship = S.ship, nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); }), first = null, n;
+    ship.ps.sunElev = 0.9;
+    for (var i = 0; i < nodes.length && i < 6; i++) {
+      n = nodes[i]; if (!(await landOn(n))) continue;
+      if (!first) first = n;
+      var hasV = false; try { hasV = !!ship.village.make(); } catch (e) {}
+      if (hasV && ship.world && ship.world.stores && ship.world.stores[0]) { S.node = n; S.hasVillage = true; break; }
+      T.fly();
+    }
+    if (ship.gmode !== 'foot') { if (!first || !(await landOn(first))) return { ok: false, why: 'could not land on foot' }; S.node = first; try { ship.village.make(); } catch (e) {} }
+    T.step(30); S.pad = ship._g.hum.pos.clone(); S.sPos = ship._g.land.sPos.clone();
+    var hum = ship._g.hum; face(S.sPos.clone().negate()); hum.pitch = 0.1;      // look away from the ship, over the pad
+    await settle(40); return { ok: true, why: S.node.id + (S.hasVillage ? ' (village)' : ' (no village)') };
+  };
+  P.beside = async function () {      // on foot 3 H from the ship, facing it
+    var ship = S.ship, hum = ship._g.hum, land = ship._g.land, up = hum.pos.clone().normalize(), sp = land.sPos.clone(), t = new S.THREE.Vector3().crossVectors(up, new S.THREE.Vector3(0.3, 1, 0.2)).normalize();
+    var p = sp.clone().addScaledVector(t, 3 * S.H).normalize().multiplyScalar(hum.hr);
+    hum.pos.copy(p); hum.air = false; hum.vv = 0; face(sp); hum.pitch = 0.15; await settle(60); return { ok: true };
+  };
+  P.dusk = async function () { S.ship.ps.sunElev = 0.05; await settle(50); return { ok: true }; };
+  P.night = async function () { S.ship.ps.sunElev = -0.6; await settle(50); return { ok: true }; };
+  P.village = async function () {
+    var ship = S.ship, T = S.T, hum = ship._g.hum; S.ship.ps.sunElev = 0.9;
+    if (!S.hasVillage || !ship.village.v) return { ok: false, why: 'no village on the landed planet' };
+    var v = ship.village.v; ship.village.goto(0, 11); T.step(40);
+    var c = new S.THREE.Vector3(); v.toParent(new S.THREE.Vector3(0, 0, 0), c); face(c); hum.pitch = 0.1; await settle(60);
+    return { ok: true, why: 'huts ' + v.huts.length };
+  };
+  P.seven = async function () {
+    var ship = S.ship, T = S.T, hum = ship._g.hum, sto = ship.world.stores[0], I = sto && sto.interior; if (!I) return { ok: false, why: 'no 7/11 interior' };
+    var ps = ship.ps, THREE = S.THREE, L = S.L;
+    function groundAt(v) { var d = v.clone().normalize(), r = ps.groundTruth(d.x, d.y, d.z); return d.multiplyScalar(r); }
+    var hd = I.size.d / 2, door = groundAt(new THREE.Vector3(0, 0, hd).applyMatrix4(I.matrix)), cnt = sto.counter.pos.clone(), dir = door.clone().sub(cnt), len = dir.length();
+    var pt = groundAt(cnt.clone().addScaledVector(dir.normalize(), Math.min(2 * L, 0.6 * len)));
+    hum.pos.copy(pt); hum.hr = hum.gr = hum.vh = pt.length(); hum.air = false; hum.vv = 0; T.step(30); face(cnt); hum.pitch = 0.1; await settle(60);
+    return { ok: true, why: 'inside=' + !!(I.inside && I.inside(hum.pos)) };
+  };
+  P.hut = async function () {
+    var ship = S.ship, T = S.T, hum = ship._g.hum, v = ship.village.v; if (!v || !v.huts.length) return { ok: false, why: 'no huts' };
+    var hut = v.huts.slice().sort(function (a, b) { return Math.hypot(a.center[0], a.center[1]) - Math.hypot(b.center[0], b.center[1]); })[0], f = hut.door.front, c = hut.center;
+    var x = f[0] + (c[0] - f[0]) * 0.6, z = f[1] + (c[1] - f[1]) * 0.6; ship.village.goto(x, z); T.step(40);
+    var cw = new S.THREE.Vector3(); v.toParent(new S.THREE.Vector3(c[0], 0, c[1]), cw); face(cw); hum.pitch = 0.1; await settle(60);
+    return { ok: true, why: hut.id };
+  };
+  P.hub = async function () {
+    var ship = S.ship, T = S.T, hb = ship.hub; if (!hb) return { ok: false, why: 'no ship.hub' };
+    var r = null; try { r = hb.enter(); } catch (e) { return { ok: false, why: 'enter threw ' + e.message }; }
+    for (var i = 0; i < 40 && !(hb.raw && hb.raw.in); i++) { await sleep(100); try { hb.enter(); } catch (e) {} T.step(2); }
+    if (!(hb.raw && hb.raw.in)) return { ok: false, why: 'hub not entered (no hub on this planet / module not loaded)' };
+    try { var rooms = hb.raw.hub.interior.rooms; if (rooms && rooms[0]) hb.goto(rooms[0].id); } catch (e) {}
+    await settle(60); S.inHub = true; return { ok: true };
+  };
+  P.hubExit = async function () { try { S.ship.hub.exit(); } catch (e) {} S.T.step(30); S.inHub = false; return { ok: S.ship.gmode === 'foot', why: S.ship.gmode }; };
+  P.brawl = async function () {
+    var ship = S.ship, T = S.T, hum = ship._g.hum; if (ship.gmode !== 'foot') return { ok: false, why: 'not on foot: ' + ship.gmode };
+    if (!S.hasVillage || !ship.village.v) return { ok: false, why: 'no village (villager NPC)' };
+    var vs = ship.village.info().villagers.filter(function (v) { return v.role !== 'elder' && v.role !== 'golum'; }); if (!vs.length) return { ok: false, why: 'no human villager' };
+    for (var a = 0; a < vs.length && ship.footTarget().kind !== 'villager'; a++) {
+      ship.village.goto(vs[a].x, vs[a].z - 6); T.step(30);
+      for (var i = 0; i < 14 && ship.footTarget().kind !== 'villager'; i++) { T.kd('KeyW'); T.step(10); T.ku('KeyW'); T.step(4); }
+    }
+    if (ship.footTarget().kind !== 'villager') return { ok: false, why: 'never faced a villager' };
+    T.kd('KeyF'); T.ku('KeyF'); T.step(10);
+    for (i = 0; i < 40 && !/AGAIN/.test((document.querySelector('.gor-prompt') || {}).textContent || ''); i++) { await sleep(100); T.step(2); }
+    T.kd('KeyF'); T.ku('KeyF');
+    for (i = 0; i < 400 && !document.body.classList.contains('sh-fight'); i++) { T.step(1); if (i % 20 === 0) await T.pause(); }
+    if (!document.body.classList.contains('sh-fight')) return { ok: false, why: 'fight never started' };
+    for (i = 0; i < 125; i++) { T.kd(i % 2 ? 'KeyJ' : 'KeyD'); T.step(1); T.ku(i % 2 ? 'KeyJ' : 'KeyD'); if (i % 10 === 0) await T.pause(); }      // ~2 s of fight
+    await sleep(100); T.step(2); return { ok: true };
+  };
+  P.brawlEnd = async function () {
+    var T = S.T; T.kd('Escape'); T.ku('Escape'); for (var i = 0; i < 30 && document.body.classList.contains('sh-fight'); i++) { T.step(10); await sleep(50); } T.step(60); return { ok: true };
+  };
+  P.station = async function () {
+    var ship = S.ship, T = S.T; T.fly(); await T.pause(); var r = ship.dbg.gotoStation(); if (!r) return { ok: false, why: 'gotoStation refused (station not visible here)' };
+    T.step(25); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+    for (var i = 0; i < 1500 && ship.gmode !== 'sfoot'; i++) T.step(1);
+    if (ship.gmode !== 'sfoot') return { ok: false, why: 'never docked: ' + ship.gmode }; await settle(60); return { ok: true };
+  };
+  P.stationEnd = async function () {
+    var ship = S.ship, T = S.T; if (ship.gmode === 'sfoot') { ship.dbg.gotoShip(); T.step(20); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3); for (var i = 0; i < 1500 && ship.gmode !== 'fly'; i++) T.step(1); }
+    return { ok: true, why: ship.gmode };
+  };
+  P.interior = async function () {
+    var ship = S.ship, T = S.T; try { ship.rev25.noInterior = false; } catch (e) {}
+    for (var w = 0; w < 100 && !ship.rev25.modReady; w++) await sleep(100);
+    if (!ship.rev25.modReady) return { ok: false, why: 'interior module never loaded' };
+    T.fly(); T.clearSpace(); T.step(2); T.kd('KeyW'); T.step(60); T.ku('KeyW'); T.clearKeys();
+    T.kd('KeyF'); T.ku('KeyF'); T.step(1); if (ship.gmode !== 'ifoot') return { ok: false, why: 'F did not enter the interior: ' + ship.gmode };
+    await settle(80); return { ok: true };
+  };
+  P.reset = async function () { try { S.ship.ps.sunElev = null; } catch (e) {} return { ok: true }; };
+})()`;
+
+async function runShots() {
+  VIEW = { w: 1280, h: 720 };
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
+  const dir = val('shots-out', path.join(os.homedir(), 'nmg-builder', 'shots', ts)).replace(/^~(?=$|\/)/, os.homedir());
+  fs.mkdirSync(dir, { recursive: true });
+  await ensureReady(false);   // rendering ON; falls back to swiftshader on its own
+  await evalJs(SHOT_PAGE, false);
+  const call = async (name) => {
+    try { return await evalJs(`window.__P.${name}()`); } catch (e) { return { ok: false, why: 'threw ' + String(e.message).split('\n')[0].slice(0, 160) }; }
+  };
+  const init = await call('init');
+  if (!init.ok) { console.log('SHOTS: 0 written to ' + dir + ' (init failed: ' + init.why + ')'); return 1; }
+  // [number, name, pose, post-step (restores state after the capture)]
+  const plan = [
+    [1, 'orbit', 'orbit'], [2, 'descent', 'descent'],
+    [3, 'landed-noon', 'noon'], [14, 'player-beside-ship', 'beside'], [4, 'dusk', 'dusk'], [5, 'night', 'night'],
+    [6, 'village', 'village'], [7, 'seven-eleven-inside', 'seven'], [9, 'hut-inside', 'hut'],
+    [10, 'hub-room', 'hub', 'hubExit'], [12, 'brawl', 'brawl', 'brawlEnd'],
+    [11, 'station-deck', 'station', 'stationEnd'], [13, 'interior', 'interior'],
+  ];
+  const rows = [{ n: 8, name: 'shore', skipped: 'skipped: needs sea-level search on a walkable shoreline, not worth the cost' }];
+  let written = 0;
+  for (const [n, name, pose, post] of plan) {
+    const r = await call(pose);
+    let row = { n, name };
+    if (r && r.ok) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png', fromSurface: true }, sid);
+      const buf = Buffer.from(data, 'base64'), nn = String(n).padStart(2, '0'), file = `${nn}-${name}.png`;
+      fs.writeFileSync(path.join(dir, file), buf); written++;
+      row.file = file; row.bytes = buf.length; row.note = r.why || '';
+      console.log(`shot ${nn} ${name} ${buf.length}`);
+    } else { row.skipped = (r && r.why) || 'pose failed'; console.log(`skip ${String(n).padStart(2, '0')} ${name}: ${row.skipped}`); }
+    rows.push(row);
+    if (post) await call(post);
+  }
+  await call('reset');
+  rows.sort((a, b) => a.n - b.n);
+  const esc = (x) => String(x).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  fs.writeFileSync(path.join(dir, 'index.html'), `<!doctype html><meta charset="utf-8"><title>shots ${ts}</title>
+<style>body{background:#12081c;color:#d8c8f0;font:14px/1.4 monospace;margin:16px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}figure{margin:0;background:#1d1030;padding:8px}img{width:100%;display:block}figcaption{padding-top:6px}.s{opacity:.6}</style>
+<h2>shots ${ts} (1280x720)</h2><div class="g">
+${rows.map((r) => r.file ? `<figure><a href="${r.file}"><img src="${r.file}" loading="lazy"></a><figcaption>${String(r.n).padStart(2, '0')} ${r.name} ${r.bytes}b ${esc(r.note)}</figcaption></figure>` : `<figure class="s"><figcaption>${String(r.n).padStart(2, '0')} ${r.name}: ${esc(r.skipped)}</figcaption></figure>`).join('\n')}
+</div>`);
+  console.log(`SHOTS: ${written} written to ${dir}`);
+  console.log(`errors: ${consoleErrors.length}` + consoleErrors.slice(0, 2).map((e) => '\n  ' + e.slice(0, 200)).join(''));
+  return 0;
+}
+
 async function main() {
   const t00 = Date.now();
   port = await listen();
+  if (flag('shots')) return runShots();
   // ids
   let all = null;
   if (flag('full')) {
