@@ -360,7 +360,7 @@ export function createVillage(engine, u, opts) {
     const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz); if (len < 0.1) return;
     const nx = -dz / len * w / 2, nz = dx / len * w / 2, n = Math.max(1, Math.round(len / 1.6));
     for (let i = 0; i < n; i++) {
-      const a = i / n, b = (i + 1) / n, ax = x0 + dx * a, az = z0 + dz * a, bx = x0 + dx * b, bz = z0 + dz * b, k = 0.88 + rng() * 0.2, o = 0.14;
+      const a = i / n, b = (i + 1) / n, ax = x0 + dx * a, az = z0 + dz * a, bx = x0 + dx * b, bz = z0 + dz * b, k = 0.88 + rng() * 0.2, o = 0.035;      // B-A14: decal 0.035 m (0.02 H) over the ground; was 0.14 m = a 0.08 H sheet the walker sank into (doorsteps included)
       quad(LP, LC, [ax + nx, groundAt(ax + nx, az + nz) + o, az + nz], [ax - nx, groundAt(ax - nx, az - nz) + o, az - nz], [bx - nx, groundAt(bx - nx, bz - nz) + o, bz - nz], [bx + nx, groundAt(bx + nx, bz + nz) + o, bz + nz], cc, [0, 1, 0], k);
     }
   }

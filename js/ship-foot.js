@@ -45,7 +45,10 @@ export const SEAT = { req: null, on: false, leave: false, armed: false, k: 0, po
 export function createFoot(ctx) {
     var S = ctx, THREE = ctx.THREE;
     var FOOT_SLIDE_A = ctx.FOOT_SLIDE_A, FOOT_SLIDE_K = ctx.FOOT_SLIDE_K, G_WALK = ctx.G_WALK, G_RUN = ctx.G_RUN, JET_HOLD = ctx.JET_HOLD, JET_UP = ctx.JET_UP, MOUSE_SENS = ctx.MOUSE_SENS;
-    var R27 = ctx.R27, X = ctx.X, aPlay = ctx.aPlay, clamp = ctx.clamp, damp = ctx.damp, fl = ctx.fl, footFloor = ctx.footFloor, footWind = ctx.footWind;
+    var R27 = ctx.R27, X = ctx.X, aPlay = ctx.aPlay, clamp = ctx.clamp, damp = ctx.damp, fl = ctx.fl, footFloor0 = ctx.footFloor, footWind = ctx.footWind, mFloorC = ctx.mFloor;
+    // B-A14: the footprint takes the highest of 5 samples (right for a real edge) but on a tilted floor plane (a store / hut plane is tangent at its own seat, up to ~3 deg off the local radial) the up-slope sample
+    // lifts the feet 0.014 H off the floor under their centre (measured 7/11 interior). A rise under 0.03 H over the centre sample is slope (0.0135 H) plus the 0.011 H tile-on-slab step, not an edge: stand on the centre. Real edges (slab lip 0.12 H, steps, walls) are untouched.
+    function footFloor(dir, H, ref) { var s = footFloor0(dir, H, ref), c = mFloorC(dir.x, dir.y, dir.z, ref); return s - c < 0.03 * H ? c : s; }
     var fsC = ctx.fsC, fsC2 = ctx.fsC2, fsT = ctx.fsT, gA = ctx.gA, gB = ctx.gB, gC = ctx.gC, gD = ctx.gD, gE = ctx.gE, gQ = ctx.gQ, gQi = ctx.gQi;
     var groundCam = ctx.groundCam, hum = ctx.hum, jetFx = ctx.jetFx, mFloor = ctx.mFloor, mM = ctx.mM, objBegin = ctx.objBegin, objPush = ctx.objPush;
     var upW = ctx.styUpW, wallO = { x: 0, z: 0 }, vTmp = ctx.vTmp;

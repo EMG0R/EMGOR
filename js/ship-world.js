@@ -513,7 +513,7 @@ function buildCvsGeoms(T) {
   const B = makeSoup(T), E = makeSoup(T), walls = [];
   const WH = TONES.wall, RED = 0xD21F2E, DARK = TONES.dark, CONC = mixHex(TONES.floor, TONES.wall, 0.3), CHROME = TONES.chrome, GRN = 0x39E58C;      // brand red / green + the ramp
   const wall = (name, w, h, d, cx, y0, cz, hex) => { B.box(w, h, d, cx, y0, cz, hex); walls.push({ name, min: [cx - w / 2, y0, cz - d / 2], max: [cx + w / 2, y0 + h, cz + d / 2] }); };
-  B.rbox(17, 2.4, 15, 0, -2.2, 2.6, ASPHALT, 0.7); B.rbox(16, 0.3, 14, 0, -0.1, 2.6, CONC, 0.14, 0, 1, 1);                    // foundation + concrete lot
+  B.rbox(17, 2.3, 15, 0, -2.2, 2.6, ASPHALT, 0.7); B.slab(0, 2.6, 16 + 2 * SL_B, 14 + 2 * SL_B, 0.2, SL_T, SL_B, 1.6, CONC, 1.6);                    // foundation (top 0.1, hidden) + concrete lot as a Q55 pill slab: its flat top (outline inset by SL_B) = the registered floor rect -8..8 x -4.4..9.6 at 0.2 (B-A14: the old rbox lot read 0.03 H under the registered floor)
   E.box(15.6, 0.02, 0.25, 0, 0.2, 9.2, RED, 0, 0.7);                                                       // painted kerb line
   wall('back', 10, 3.4, 0.3, 0, 0.2, -2.85, WH); wall('sideL', 0.3, 3.4, 6, -4.85, 0.2, 0, WH); wall('sideR', 0.3, 3.4, 6, 4.85, 0.2, 0, WH);
   wall('frontEdgeL', 0.85, 3.4, 0.3, -4.425, 0.2, 2.85, WH); wall('frontMid', 3.2, 3.4, 0.3, 0, 0.2, 2.85, WH); wall('frontEdgeR', 0.85, 3.4, 0.3, 4.425, 0.2, 2.85, WH);
@@ -1087,7 +1087,8 @@ export function createWorld(THREE, ps, L, mods) {
     for (const f of floors) {
       for (let a = 0; a <= 6; a++) for (let b = 0; b <= 6; b++) {      // 7x7 lattice over the rect (was 5 points: terrain between the corners and the centre rose above the plane at the CVS -+ corner)
         _sw.set(f.x0 + (f.x1 - f.x0) * a / 6, f.top, f.z0 + (f.z1 - f.z0) * b / 6).applyMatrix4(M); const l = _sw.length(); if (!(l > 0)) continue;
-        const fl = ps.floorLocal(_sw.x / l, _sw.y / l, _sw.z / l); if (!(fl > 0)) continue;
+        let fl = ps.floorLocal(_sw.x / l, _sw.y / l, _sw.z / l); if (!(fl > 0)) continue;
+        if (ps.meshFloorLocal) { const fm = ps.meshFloorLocal(_sw.x / l, _sw.y / l, _sw.z / l); if (fm > fl) fl = fm; }      // B-A14: ps.groundTruth = max(DRAWN terrain, slab): seat on the drawn mesh too, or the mesh pokes through the slab (CVS lot: up to 0.03 H)
         _sg.copy(_sw).multiplyScalar(fl / l);
         s = Math.max(s, _sn.dot(_sg) - _sn.dot(_sw));
       }
