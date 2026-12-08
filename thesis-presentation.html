@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#07010f">
+<title>Digital Lutherie and Expression for the Electronic Artist — Thesis Presentation</title>
+<style>
+  :root {
+    --void: #07010f; --ink: #f4ecff; --dim: rgba(244,236,255,.55); --faint: rgba(244,236,255,.18);
+    --violet: #a855f7; --lav: #d8b4fe; --hot: #f0abfc;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif; --mono: "SF Mono", Menlo, "Courier New", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--void); color: var(--ink); font-family: var(--sans); overflow: hidden; }
+
+  /* lava field: three slow blurred blobs, GPU-only */
+  .lava { position: fixed; inset: -20vmax; z-index: 0; filter: blur(90px) saturate(1.2); opacity: .75; }
+  .lava i { position: absolute; border-radius: 50%; mix-blend-mode: screen; will-change: transform; }
+  .lava i:nth-child(1) { width: 60vmax; height: 60vmax; left: 10%; top: 5%; background: radial-gradient(circle, #5b21b6, transparent 65%); animation: driftA 47s ease-in-out infinite alternate; }
+  .lava i:nth-child(2) { width: 52vmax; height: 52vmax; right: 5%; bottom: 0; background: radial-gradient(circle, #86198f, transparent 65%); animation: driftB 61s ease-in-out infinite alternate; }
+  .lava i:nth-child(3) { width: 40vmax; height: 40vmax; left: 40%; top: 40%; background: radial-gradient(circle, #312e81, transparent 65%); animation: driftC 53s ease-in-out infinite alternate; }
+  @keyframes driftA { to { transform: translate(28vmax, 18vmax) scale(1.25); } }
+  @keyframes driftB { to { transform: translate(-30vmax, -22vmax) scale(.8); } }
+  @keyframes driftC { to { transform: translate(-18vmax, 20vmax) scale(1.35); } }
+  .grain { position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: .07;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+  /* frame chrome */
+  .chrome { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+  .chrome .tl, .chrome .br { position: absolute; font: 11px/1 var(--mono); letter-spacing: 3px; text-transform: uppercase; color: var(--dim); }
+  .chrome .tl { top: 28px; left: 36px; }
+  .chrome .br { bottom: 28px; right: 36px; }
+  .bar { position: fixed; left: 0; bottom: 0; height: 2px; z-index: 3; background: linear-gradient(90deg, var(--violet), var(--hot)); transition: width .6s cubic-bezier(.2,.7,.1,1); box-shadow: 0 0 14px var(--violet); }
+
+  /* slides */
+  .deck { position: fixed; inset: 0; z-index: 2; }
+  .s { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); align-items: center;
+    padding: 9vh 7vw; opacity: 0; transform: translateY(4vh); filter: blur(6px); pointer-events: none;
+    transition: opacity .7s ease, transform .9s cubic-bezier(.2,.7,.1,1), filter .7s ease; }
+  .s.on { opacity: 1; transform: none; filter: none; pointer-events: auto; }
+  .s.past { transform: translateY(-4vh); }
+  .ghost { position: absolute; right: 4vw; bottom: 2vh; font: 700 34vh/0.8 var(--sans); letter-spacing: -1.5vh; color: transparent;
+    -webkit-text-stroke: 1px rgba(216,180,254,.16); user-select: none; }
+  .body { grid-column: 1 / 2; position: relative; }
+  .side { grid-column: 2 / 3; align-self: end; justify-self: end; text-align: right; font: 11px/1.9 var(--mono); letter-spacing: 3px; text-transform: uppercase; color: var(--dim); }
+
+  .k { font: 12px/1 var(--mono); letter-spacing: 5px; text-transform: uppercase; color: var(--lav); margin: 0 0 3.2vh; display: flex; align-items: center; gap: 16px; }
+  .k::before { content: ""; width: 44px; height: 1px; background: var(--violet); box-shadow: 0 0 8px var(--violet); }
+  h1 { font-weight: 800; font-size: clamp(2.6rem, 6.6vw, 7.4rem); line-height: .92; letter-spacing: -.035em; margin: 0; text-transform: uppercase; }
+  h1 .o { color: transparent; -webkit-text-stroke: 1.5px var(--lav); }
+  h2 { font-weight: 700; font-size: clamp(1.6rem, 3.3vw, 3.4rem); line-height: 1.06; letter-spacing: -.02em; margin: 0 0 2.4vh; max-width: 22ch; }
+  h2 + h2 { color: var(--lav); }
+  .venue { font: 13px/1.6 var(--mono); letter-spacing: 3px; text-transform: uppercase; color: var(--hot); margin: 4vh 0 0; }
+  .who { font: 13px/1.6 var(--mono); letter-spacing: 2px; color: var(--dim); margin: 1.2vh 0 0; }
+  .abs { font-size: clamp(1.1rem, 1.55vw, 1.65rem); line-height: 1.5; font-weight: 300; max-width: 46ch; margin: 0; }
+  .abs::first-letter { font-weight: 700; color: var(--lav); }
+  .tags { display: flex; flex-wrap: wrap; gap: 10px; margin: 4.4vh 0 0; padding: 0; list-style: none; }
+  .tags li { font: 12px/1 var(--mono); letter-spacing: 2px; text-transform: uppercase; padding: 10px 14px; border: 1px solid rgba(216,180,254,.35); border-radius: 999px; background: rgba(7,1,15,.35); backdrop-filter: blur(8px); }
+  .tags-k { font: 11px/1 var(--mono); letter-spacing: 4px; color: var(--dim); text-transform: uppercase; margin: 4.4vh 0 0; }
+  .tags-k + .tags { margin-top: 1.6vh; }
+
+  ul.pts { list-style: none; margin: 3.4vh 0 0; padding: 0; counter-reset: p; display: grid; gap: 1.6vh; max-width: 60ch; }
+  ul.pts > li { counter-increment: p; display: grid; grid-template-columns: 3.2em 1fr; font-size: clamp(1rem, 1.35vw, 1.4rem); line-height: 1.4; font-weight: 300; }
+  ul.pts > li::before { content: counter(p, decimal-leading-zero); font: 12px/2.2 var(--mono); color: var(--violet); letter-spacing: 2px; }
+  ul.pts strong { font-weight: 700; color: var(--lav); }
+  ul.sub { list-style: none; margin: 1vh 0 0; padding: 0 0 0 1em; border-left: 1px solid rgba(168,85,247,.45); }
+  ul.sub li { font-size: .86em; color: var(--dim); padding: .25em 0; }
+
+  .sys { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 4.4vh 0 0; max-width: 760px; }
+  .sys span { font: 12px/1 var(--mono); letter-spacing: 2px; text-transform: uppercase; padding: 16px 14px; border: 1px solid var(--faint); background: linear-gradient(160deg, rgba(168,85,247,.16), rgba(7,1,15,.4)); }
+
+  .chap { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+  .chap li { display: grid; grid-template-columns: 3.4em 1fr; align-items: baseline; font-weight: 700; font-size: clamp(1.3rem, 2.7vw, 2.8rem); letter-spacing: -.02em; line-height: 1.1; padding: 1.6vh 0; border-bottom: 1px solid var(--faint); }
+  .chap li span { font: 13px/1 var(--mono); letter-spacing: 3px; color: var(--violet); }
+  .chap li:nth-child(4), .chap li:nth-child(5) { color: var(--dim); }
+  .arc { font: 300 clamp(1.1rem, 2vw, 2rem)/1.2 var(--sans); color: var(--lav); margin: 0 0 4vh; letter-spacing: .02em; }
+  .arc b { color: var(--hot); font-weight: 400; padding: 0 .4em; }
+  h3 { font: 12px/1 var(--mono); letter-spacing: 4px; text-transform: uppercase; color: var(--hot); margin: 0 0 1.8vh; }
+  .abs.sm { font-size: clamp(.95rem, 1.15vw, 1.25rem); max-width: 64ch; }
+  .body.wide { grid-column: 1 / -1; }
+  h2.sm { font-size: clamp(1.2rem, 2vw, 2rem); margin-bottom: 1vh; }
+  .dia { width: 100%; max-height: 62vh; display: block; margin: 1vh auto 0; }
+  .dia text { font-family: var(--sans); fill: var(--ink); text-anchor: middle; }
+  .dia .t1 { font-size: 22px; font-weight: 700; letter-spacing: .5px; }
+  .dia .t2 { font-family: var(--mono); font-size: 15px; fill: var(--dim); letter-spacing: 1px; }
+  .dia .ln line { stroke: #c084fc; stroke-width: 1.5; opacity: .7; }
+  .dia .el text { font-family: var(--mono); font-size: 13px; fill: var(--hot); letter-spacing: 2px; }
+  .dia .node rect { fill: #0e0520; stroke: rgba(216,180,254,.45); }
+  .dia .hub rect { fill: #3b1a78; stroke: var(--lav); stroke-width: 2; filter: drop-shadow(0 0 18px rgba(168,85,247,.6)); }
+  .dia .hub .t1 { font-size: 34px; }
+  .dia .ln2 line { stroke: rgba(216,180,254,.4); stroke-width: 1.4; }
+  .dia .pn ellipse { fill: #0e0520; stroke: var(--lav); stroke-width: 1.6; }
+  .dia .pn text { font-size: 26px; font-weight: 700; }
+  .cap { font: 11px/1 var(--mono); letter-spacing: 3px; text-transform: uppercase; color: var(--dim); text-align: center; margin: 2vh 0 0; }
+  .papers3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 0 0 3vh; }
+  .papers3 > div { border-top: 2px solid var(--violet); padding: 14px 0 0; }
+  .papers3 h3 { color: var(--ink); font: 700 clamp(1rem, 1.4vw, 1.4rem)/1.2 var(--sans); letter-spacing: -.01em; text-transform: none; margin: 0 0 8px; }
+  .papers3 p { font: 11px/1 var(--mono); letter-spacing: 3px; text-transform: uppercase; color: var(--hot); margin: 0; }
+  .blank { height: 46vh; border: 1px dashed rgba(216,180,254,.3); border-radius: 4px; }
+  .big4 { list-style: none; margin: 0 0 3vh; padding: 0; display: grid; grid-template-columns: repeat(4, auto); gap: 14px; justify-content: start; }
+  .big4 li { font-weight: 800; font-size: clamp(1.3rem, 2.6vw, 2.6rem); letter-spacing: -.02em; padding: 18px 22px; border: 1px solid rgba(216,180,254,.4); background: linear-gradient(160deg, rgba(168,85,247,.22), rgba(7,1,15,.5)); }
+  .flow { position: relative; display: grid; grid-template-columns: 1fr auto 1fr auto 1fr auto 1fr auto 1fr; align-items: stretch; gap: 10px; padding-top: 2vh; }
+  .fc { border: 1px solid rgba(216,180,254,.45); background: rgba(7,1,15,.55); padding: 16px 14px; min-height: 30vh; }
+  .fc span { font: 12px/1 var(--mono); letter-spacing: 3px; color: var(--violet); }
+  .fc h4 { margin: 10px 0 12px; font-size: clamp(.95rem, 1.2vw, 1.25rem); line-height: 1.2; }
+  .fc p { margin: 0 0 8px; font-weight: 300; font-size: clamp(.8rem, .95vw, 1rem); line-height: 1.4; color: var(--lav); }
+  .fc p.d { font: 10px/1.5 var(--mono); letter-spacing: 2px; text-transform: uppercase; color: var(--hot); }
+  .fc.dimc { border-style: dashed; opacity: .7; }
+  .arw { align-self: center; color: var(--violet); font-size: 1.4rem; }
+  .bracket { position: absolute; top: 0; height: 5vh; border: 1px solid var(--violet); border-bottom: 0; font: 11px/1 var(--mono); letter-spacing: 2px; text-transform: uppercase; color: var(--lav); padding: 8px 10px; }
+  .bracket.b1 { left: 0; width: 58.5%; }
+  .bracket.b2 { right: 0; width: 38.5%; text-align: right; }
+  table.chk { width: 100%; border-collapse: collapse; font-size: clamp(.85rem, 1vw, 1.05rem); }
+  .chk th { font: 11px/1 var(--mono); letter-spacing: 3px; text-transform: uppercase; color: var(--dim); text-align: left; padding: 0 12px 12px; }
+  .chk td { border-top: 1px solid var(--faint); padding: 14px 12px; vertical-align: top; font-weight: 300; line-height: 1.4; }
+  .chk td:first-child { font-weight: 700; width: 30%; }
+  .chk td:first-child span { font: 11px/1 var(--mono); color: var(--violet); letter-spacing: 2px; display: inline-block; width: 2.6em; }
+  .chk td:nth-child(3) { color: var(--hot); }
+  .link { font: 14px/1 var(--mono); letter-spacing: 2px; color: var(--lav); margin: 3vh 0 0; }
+  h2.md { font-size: clamp(1.3rem, 2.4vw, 2.4rem); max-width: 34ch; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 5vw; align-items: start; }
+  .two .blank { height: 52vh; }
+  ul.stack { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  ul.stack li { font-weight: 800; font-size: clamp(1.3rem, 2.4vw, 2.4rem); letter-spacing: -.02em; padding: 16px 20px; border: 1px solid rgba(216,180,254,.4); background: linear-gradient(160deg, rgba(168,85,247,.22), rgba(7,1,15,.5)); }
+  ul.refs { list-style: none; margin: 0; padding: 0; }
+  ul.refs li { font-size: clamp(.8rem, .95vw, 1rem); line-height: 1.35; font-weight: 300; padding: 9px 0; border-bottom: 1px solid var(--faint); }
+  .fc { min-height: 22vh; }
+  ul.stack.row { grid-template-columns: repeat(2, 1fr); gap: 16px; margin-top: 4vh; max-width: 980px; }
+  ul.stack.row { grid-auto-rows: 1fr; }
+  ul.stack.row li { padding: 4vh 28px; font-size: clamp(1.5rem, 2.8vw, 3rem); display: flex; align-items: center; min-height: 20vh; }
+  ol.tl { list-style: none; margin: 0; padding: 0 0 0 22px; border-left: 2px solid var(--violet); display: grid; gap: 4vh; }
+  ol.tl li { position: relative; font-weight: 700; font-size: clamp(1.2rem, 2.2vw, 2.2rem); letter-spacing: -.02em; }
+  ol.tl li::before { content: ""; position: absolute; left: -30px; top: .45em; width: 14px; height: 14px; border-radius: 50%; background: var(--hot); box-shadow: 0 0 14px var(--hot); }
+  ol.tl b { display: block; font: 12px/1 var(--mono); letter-spacing: 4px; text-transform: uppercase; color: var(--hot); margin-bottom: 8px; }
+  .note { font: 13px/1.6 var(--mono); letter-spacing: 3px; text-transform: uppercase; color: var(--hot); margin: 3.4vh 0 0; }
+  .cd { display: grid; gap: 0; }
+  .cdh, .cdr { display: grid; grid-template-columns: 30% 1fr 1fr 5.5em; gap: 20px; align-items: center; }
+  .cdh span { font: 11px/1 var(--mono); letter-spacing: 3px; text-transform: uppercase; color: var(--dim); padding-bottom: 12px; }
+  .cdr { border-top: 1px solid var(--faint); padding: 2vh 0; }
+  .cdt { font-weight: 700; font-size: clamp(.95rem, 1.2vw, 1.25rem); line-height: 1.25; }
+  .cdt span { font: 11px/1 var(--mono); color: var(--violet); letter-spacing: 2px; display: inline-block; width: 3em; }
+  .cdr i { font-style: normal; display: inline-block; font: 11px/1 var(--mono); letter-spacing: 1.5px; text-transform: uppercase; padding: 7px 10px; margin: 3px 6px 3px 0; border-radius: 999px; }
+  .cdr i.ok { background: rgba(168,85,247,.3); border: 1px solid rgba(216,180,254,.5); }
+  .cdr i.todo { border: 1px dashed rgba(240,171,252,.6); color: var(--hot); }
+  .due { font: 700 13px/1 var(--mono); letter-spacing: 3px; text-transform: uppercase; color: var(--hot); text-align: right; }
+  .rs { max-width: 72ch; }
+  .rs h3 { margin: 0 0 1.6vh; }
+  .rs h3 ~ h3 { margin-top: 5vh; }
+  .rs p { font-weight: 300; font-size: clamp(1.1rem, 1.55vw, 1.65rem); line-height: 1.45; margin: 0 0 1.4vh; padding-left: 18px; border-left: 2px solid var(--purple-bright, #a855f7); }
+  h1.ttl { font-size: clamp(2.4rem, 5.6vw, 6.4rem); line-height: .95; letter-spacing: -.04em; max-width: 19ch;
+    background: linear-gradient(100deg, #ffffff 0%, #f4ecff 30%, #d8b4fe 60%, #f0abfc 85%, #c084fc 100%); background-size: 200% 100%;
+    -webkit-background-clip: text; background-clip: text; color: transparent; animation: sheen 14s ease-in-out infinite alternate;
+    filter: drop-shadow(0 0 28px rgba(168,85,247,.35)); }
+  @keyframes sheen { to { background-position: 100% 0; } }
+  .end { grid-column: 1 / -1; text-align: center; }
+  .end h1 { font-size: clamp(3rem, 11vw, 12rem); }
+  .end p { font: 14px/1 var(--mono); letter-spacing: 8px; text-transform: uppercase; color: var(--lav); margin: 4vh 0 0; }
+
+  .hint { position: fixed; bottom: 26px; left: 36px; z-index: 3; font: 10px/1 var(--mono); letter-spacing: 3px; color: var(--dim); text-transform: uppercase; transition: opacity 1s; }
+  @media (max-width: 760px) { .s { grid-template-columns: 1fr; padding: 12vh 7vw; } .side { display: none; } .ghost { font-size: 18vh; } }
+  @media (prefers-reduced-motion: reduce) { .lava i { animation: none; } .s { transition: opacity .3s; filter: none; transform: none; } }
+  @media print { html, body { overflow: visible; height: auto; } .lava, .grain, .chrome, .bar, .hint { display: none; }
+    .deck { position: static; } .s { position: relative; opacity: 1; transform: none; filter: none; height: 100vh; page-break-after: always; } }
+</style>
+</head>
+<body>
+<div class="lava"><i></i><i></i><i></i></div>
+<div class="grain"></div>
+<div class="chrome"><div class="tl">Emory Smith</div><div class="br" id="count">01 / 10</div></div>
+<div class="bar" id="bar"></div>
+<div class="hint" id="hint">&larr; &rarr;</div>
+
+<main class="deck" id="deck">
+
+  <section class="s">
+    <div class="body wide">
+      <p class="k">Working Project Title</p>
+      <h1 class="ttl">Digital Lutherie and Expression for the Electronic Artist</h1>
+      <p class="venue">A 2027 Retrospective and Prospectus</p>
+      <p class="who">Emory Smith &middot; CalArts Creative Computing &middot; practice-based research</p>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="body">
+      <p class="k">Preliminary Research Question</p>
+      <h2>How is the landscape of creating and playing digital instruments changing?</h2>
+      <h2>How does this connect to where it comes from and where it is going?</h2>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="body wide">
+      <p class="k">Work completed this semester</p>
+      <div class="papers3">
+        <div><h3>Workflow of a Modern Digital Luthier</h3><p>in submission</p></div>
+        <div><h3>Critical Studies in Reckless Digital Lutherie</h3></div>
+        <div><h3>Performance System of a Modern Digital Luthier</h3></div>
+      </div>
+      <div class="sys"><span>NEPTR</span><span>HyperGuitar</span><span>HyperTrumpet</span><span>PMOR</span><span>NeuralGrid</span><span>DUODECIMUS</span><span>We-Remote</span><span>Britney Hat</span><span>DemiurgeOS</span></div>
+      <p class="note">All prototypes are completed in a refinement stage</p>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="body">
+      <p class="k">What I have learned</p>
+      <h2 class="md">My workflow is reckless and rushed, but I can use this to my advantage to explore what it means to create at this speed after decades of slow and deeply thought-out work.</h2>
+      <p class="abs">This offers an opportunity to explore where the craft lies in digital lutherie when so many aspects can be abstracted.</p>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="body wide">
+      <p class="k">Research</p>
+      <div class="rs">
+        <h3>Trial group</h3>
+        <p>Winter session digital lutherie class serves as trial group for exposing this type of workflow to a varied group of musicians and technologists.</p>
+        <p>Each student has the option to fill out a google form after providing feedback and notes to be used in research.</p>
+        <h3>Practice-based</h3>
+        <p>Draw data from my personal practice</p>
+        <p>Connect my data to where it applies for others</p>
+        <p>Cross-reference with empirical research</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="body wide">
+      <p class="k">System design &middot; Performance System of a Modern Digital Luthier</p>
+      <svg class="dia" viewBox="0 0 1000 520" aria-label="NEPTR performance system">
+        <g class="ln">
+          <line x1="500" y1="260" x2="180" y2="90"/><line x1="500" y1="260" x2="820" y2="90"/>
+          <line x1="500" y1="260" x2="130" y2="270"/><line x1="500" y1="260" x2="870" y2="270"/>
+          <line x1="500" y1="260" x2="200" y2="450"/><line x1="500" y1="260" x2="800" y2="450"/><line x1="500" y1="260" x2="500" y2="450"/>
+        </g>
+        <g class="hub"><rect x="390" y="205" width="220" height="110" rx="6"/><text x="500" y="262" class="t1">NEPTR</text><text x="500" y="292" class="t2">Pi5</text></g>
+        <g class="node"><rect x="80"  y="50"  width="200" height="80" rx="4"/><text x="180" y="86" class="t1">HyperGuitar</text><text x="180" y="112" class="t2">OSC</text></g>
+        <g class="node"><rect x="720" y="50"  width="200" height="80" rx="4"/><text x="820" y="86" class="t1">HyperTrumpet</text><text x="820" y="112" class="t2">OSC</text></g>
+        <g class="node"><rect x="30"  y="230" width="200" height="80" rx="4"/><text x="130" y="266" class="t1">PMOR</text><text x="130" y="292" class="t2">clock over usb</text></g>
+        <g class="node"><rect x="770" y="230" width="200" height="80" rx="4"/><text x="870" y="266" class="t1">DUODECIMUS</text><text x="870" y="292" class="t2">midi</text></g>
+        <g class="node"><rect x="100" y="415" width="200" height="70" rx="4"/><text x="200" y="458" class="t1">NeuralGrid</text></g>
+        <g class="node"><rect x="700" y="415" width="200" height="70" rx="4"/><text x="800" y="458" class="t1">We-Remote</text></g>
+        <g class="node"><rect x="400" y="415" width="200" height="70" rx="4"/><text x="500" y="458" class="t1">Britney Hat</text></g>
+      </svg>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="body wide">
+      <p class="k">System design &middot; Integrated Approach to Form</p>
+      <svg class="dia" viewBox="0 0 1000 560" aria-label="Integrated Approach to Form">
+        <g class="ln2">
+          <line x1="500" y1="80" x2="190" y2="250"/><line x1="500" y1="80" x2="810" y2="250"/><line x1="500" y1="80" x2="300" y2="480"/><line x1="500" y1="80" x2="700" y2="480"/>
+          <line x1="190" y1="250" x2="810" y2="250"/><line x1="190" y1="250" x2="300" y2="480"/><line x1="190" y1="250" x2="700" y2="480"/>
+          <line x1="810" y1="250" x2="300" y2="480"/><line x1="810" y1="250" x2="700" y2="480"/><line x1="300" y1="480" x2="700" y2="480"/>
+        </g>
+        <g class="pn"><ellipse cx="500" cy="80" rx="190" ry="48"/><text x="500" y="89">Conceptualization</text></g>
+        <g class="pn"><ellipse cx="190" cy="250" rx="160" ry="44"/><text x="190" y="259">Engineering</text></g>
+        <g class="pn"><ellipse cx="810" cy="250" rx="160" ry="44"/><text x="810" y="259">Programming</text></g>
+        <g class="pn"><ellipse cx="300" cy="480" rx="160" ry="44"/><text x="300" y="489">Fabrication</text></g>
+        <g class="pn"><ellipse cx="700" cy="480" rx="160" ry="44"/><text x="700" y="489">Integration</text></g>
+      </svg>
+      <p class="cap">Workflow of a Modern Digital Luthier &mdash; Figure 1</p>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="body wide">
+      <p class="k">Results and comparisons &middot; Next steps for the project</p>
+      <ul class="stack row"><li>Installation</li><li>NIME</li><li>ICMC</li><li>Linux Audio Conference</li></ul>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="body wide">
+      <p class="k">Paragraph structure</p>
+      <div class="flow">
+        <div class="fc"><span>I</span><h4>Historic Overview</h4><p>classical lutherie &gt; modern lutherie</p></div>
+        <div class="arw">&rarr;</div>
+        <div class="fc"><span>II</span><h4>Critical Studies in Reckless Digital Lutherie</h4></div>
+        <div class="arw">&rarr;</div>
+        <div class="fc"><span>III</span><h4>Performance System of a Modern Digital Luthier</h4></div>
+        <div class="arw">&rarr;</div>
+        <div class="fc dimc"><span>IV</span><h4>Analysis</h4></div>
+        <div class="arw">&rarr;</div>
+        <div class="fc dimc"><span>V</span><h4>Conclusion</h4></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="body wide">
+      <p class="k">Current draft</p>
+      <div class="cd"><div class="cdh"><span></span><span>drafted</span><span>needs work</span><span></span></div><div class="cdr"><div class="cdt"><span>I</span>Historic Overview</div><div><i class="ok">Workflow of a Modern Digital Luthier</i></div><div></div><div class="due"></div></div><div class="cdr"><div class="cdt"><span>II</span>Critical Studies in Reckless Digital Lutherie</div><div><i class="ok">Abstract</i><i class="ok">Intro</i></div><div><i class="todo">Body</i><i class="todo">Analysis</i></div><div class="due">March</div></div><div class="cdr"><div class="cdt"><span>III</span>Performance System of a Modern Digital Luthier</div><div><i class="ok">Abstract</i><i class="ok">NEPTR</i><i class="ok">HyperGuitar</i><i class="ok">HyperTrumpet</i><i class="ok">PMOR</i></div><div><i class="todo">Body</i><i class="todo">Analysis</i></div><div class="due">Jan</div></div><div class="cdr"><div class="cdt"><span>IV</span>Analysis</div><div></div><div><i class="todo">&#9675;</i></div><div class="due">May</div></div><div class="cdr"><div class="cdt"><span>V</span>Conclusion</div><div></div><div><i class="todo">&#9675;</i></div><div class="due">May</div></div></div>
+      <p class="link">emgor.online/thesis-draft.html</p>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="body wide">
+      <div class="two">
+        <div><p class="k">Plan to complete the thesis</p>
+          <ol class="tl"><li><b>Jan</b>Finish ICMC component</li><li><b>March</b>Finish NIME component</li><li><b>May</b>Wrap into thesis</li></ol></div>
+        <div><p class="k">Related work</p>
+          <ul class="refs">
+            <li>Jordà (2004) &mdash; Instruments and players: Some thoughts on digital lutherie</li>
+            <li>Fels (2004) &mdash; Designing for intimacy</li>
+            <li>Hunt &amp; Wanderley (2002) &mdash; Mapping performer parameters to synthesis engines</li>
+            <li>Cook (2001) &mdash; Principles for designing computer music controllers</li>
+            <li>O'Modhrain (2011) &mdash; A framework for the evaluation of digital musical instruments</li>
+            <li>Zappi &amp; McPherson (2014) &mdash; Dimensionality and appropriation in digital musical instrument design</li>
+            <li>Morreale &amp; McPherson (2017) &mdash; Design for longevity</li>
+            <li>Berdahl &amp; Ju (2011) &mdash; Satellite CCRMA</li>
+            <li>Magnusson (2019) &mdash; Sonic writing</li>
+          </ul></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="s">
+    <div class="end">
+      <h1>Type <span class="o">shit</span></h1>
+      <p>Thank you</p>
+    </div>
+  </section>
+
+</main>
+
+<script>
+(function () {
+  var S = [].slice.call(document.querySelectorAll('.s')), n = S.length, i = 0;
+  var bar = document.getElementById('bar'), count = document.getElementById('count'), hint = document.getElementById('hint');
+  function pad(x) { return (x < 10 ? '0' : '') + x; }
+  S.forEach(function (s, j) { var g = s.querySelector('.ghost'); if (g) g.textContent = pad(j + 1); });
+  function go(k) {
+    i = Math.max(0, Math.min(n - 1, k));
+    S.forEach(function (s, j) { s.classList.toggle('on', j === i); s.classList.toggle('past', j < i); });
+    bar.style.width = ((i + 1) / n * 100) + '%';
+    count.textContent = pad(i + 1) + ' / ' + pad(n);
+    history.replaceState(null, '', '#' + (i + 1));
+    if (i > 0) hint.style.opacity = 0;
+  }
+  addEventListener('keydown', function (e) {
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].indexOf(e.key) >= 0) { go(i + 1); e.preventDefault(); }
+    else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].indexOf(e.key) >= 0) { go(i - 1); e.preventDefault(); }
+    else if (e.key === 'Home') go(0); else if (e.key === 'End') go(n - 1);
+    else if (e.key === 'f') { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); }
+  });
+  addEventListener('click', function (e) { go(e.clientX > innerWidth / 3 ? i + 1 : i - 1); });
+  var wl = 0; addEventListener('wheel', function (e) { var t = Date.now(); if (t - wl < 700 || Math.abs(e.deltaY) < 20) return; wl = t; go(i + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
+  var ty = null; addEventListener('touchstart', function (e) { ty = e.touches[0].clientX; }, { passive: true });
+  addEventListener('touchend', function (e) { if (ty === null) return; var d = e.changedTouches[0].clientX - ty; if (Math.abs(d) > 40) go(i + (d < 0 ? 1 : -1)); ty = null; });
+  go((parseInt(location.hash.slice(1), 10) || 1) - 1);
+})();
+</script>
+</body>
+</html>
