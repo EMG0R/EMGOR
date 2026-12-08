@@ -9,6 +9,7 @@ import { pushBoxes } from './ship-pushout.js';
 import { createFx } from './ship-fx.js';
 import { H_RATIO, GM_PER_L, hOf } from './ship-scale.js';
 import * as ITM from './ship-items.js';
+import * as RNG from './ship-range.js';
 import * as LNG from './ship-lingo.js';
 import * as ENM from './ship-enemies.js';
 import * as CRF from './ship-craft.js';
@@ -574,6 +575,7 @@ export default function mount(engine) {
         if (!Array.isArray(o.shards.ids)) o.shards.ids = [];
         if (!o.tstock || typeof o.tstock !== 'object' || Array.isArray(o.tstock) || typeof o.tstock.day !== 'string' || !o.tstock.m || typeof o.tstock.m !== 'object') o.tstock = { day: '', m: {} };      // consistency: station / convoy stock persists per UTC day like the village's
         o.shieldTier = clamp(o.shieldTier | 0, 0, 3); o.engineTier = clamp(o.engineTier | 0, 0, 3);
+        o.range = clamp(o.range | 0, 0, RNG.MAX_TIER);      // P04: ship RANGE tier bought at the 7/11 (0 = starter system only); old saves load as 0
         o.style = (typeof o.style === 'string' && /^[a-z0-9_-]{1,16}$/i.test(o.style)) ? o.style : '';      // rev 30: character style id ('' = PILOT)
         if (!o.hubs || typeof o.hubs !== 'object' || Array.isArray(o.hubs)) o.hubs = {};      // mob hub state per planet id (hub.serialize())
         if (!o.vill || typeof o.vill !== 'object' || Array.isArray(o.vill)) o.vill = {};      // village trade stock per planet id (village.serialize())
@@ -906,8 +908,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (pulsing !== cPulsing) { cPulsing = pulsing; hud.classList.toggle('is-pulsing', pulsing); }
         var ts = '';
         if (cTargetEnemy) ts = cTargetEnemy;
-        else if (target) ts = (target.node.title || target.node.id || '').toUpperCase() + '  ·  ' + fmtDist(target.dist) + '';
-        if (ts !== cTarget) { cTarget = ts; elTarget.textContent = ts; }
+        else if (target) ts = (target.node.title || target.node.id || '').toUpperCase() + '  ·  ' + fmtDist(target.dist) + (rangeOk(target.node) ? '' : '  ·  ' + RNG.OUT_OF_RANGE_MSG);
+        if (ts !== cTarget) { cTarget = ts; elTarget.textContent = ts; elTarget.style.opacity = ts.indexOf('OUT OF RANGE') >= 0 ? '0.45' : ''; }      // P04: out-of-range body = dimmed label
         // combat readouts
         var h = Math.max(0, Math.round(hp));
         if (h !== cHp) {
@@ -2518,6 +2520,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function doScan() {
         if (scanCd > 0 || dead || cmdOpen || state !== 'piloting' || boarding || exiting) return false;
         scanT = SCAN_T; scanCd = SCAN_CD;
+        if (target && gmode === 'fly') rangeRefuse(target.node);      // P04: scanning a body beyond range names the upgrade
         elScan.classList.remove('is-on'); void elScan.offsetWidth; elScan.classList.add('is-on');
         aPlay('scan', { vel: 1 });
         questScan();
@@ -8454,6 +8457,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             else shopRows.push({ k: '-', tag: 'SH', name: 'SHIELD CELL', sub: 'MAXED · ' + (HP_MAX) + ' SHIELD', price: null });
             if (en <= 3 && inv.upgrades.engine[en - 1]) { var eu = inv.upgrades.engine[en - 1]; shopRows.push({ k: 'e', tag: 'DR', name: eu.name, sub: 'CRUISE + BOOST +10 % · TIER ' + en + '/3', price: eu.price }); }
             else shopRows.push({ k: '-', tag: 'DR', name: 'DRIVE TUNE', sub: 'MAXED · +' + Math.round((engMul - 1) * 100) + ' %', price: null });
+            var rn = RNG.nextTierOf(pf.range | 0);      // P04: RANGE drive rows, tiers bought in order
+            if (rn > 0) { var ru = ITM.RANGE_UPGRADES[rn - 1]; shopRows.push({ k: 'r', tag: 'RG', name: ru.name, sub: 'REACH ' + ru.range.toLocaleString('en-US') + ' L · TIER ' + rn + '/' + RNG.MAX_TIER, price: ru.price, rt: rn }); }
+            else shopRows.push({ k: '-', tag: 'RG', name: 'RANGE DRIVE', sub: 'MAXED · WHOLE GALAXY', price: null });
             if (inv.snack) shopRows.push({ k: 'f', tag: 'FD', name: inv.snack.name, sub: 'FULL SHIELD', price: inv.snack.price });
             suitRows(pf);
         } else if (tab === 3) {
@@ -8587,6 +8593,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             equipWeapon(copy);
             aPlay('buy'); shopMsg('BOUGHT ' + w.name); shopFill(); return;
         }
+        if (row.k === 'r') { rangeBuy(row.rt); return; }
         if ((pf.gor | 0) < row.price) { shopMsg('NOT ENOUGH gorCoin', true); aPlay('ui', { vel: 0.3, pitch: 0.6 }); return; }
         pf.gor -= row.price;
         if (row.k === 's') { pf.shieldTier = clamp((pf.shieldTier | 0) + 1, 0, 3); applyUpgrades(); hp = Math.min(HP_MAX, hp + 20); shopMsg('SHIELD TIER ' + pf.shieldTier + ' · MAX ' + HP_MAX); }
@@ -8594,6 +8601,17 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         else if (row.k === 'f') { hp = HP_MAX; sinceHit = 99; shopMsg('SHIELD FULL'); }
         else if (row.k === 'u') { pf.suit[row.slot] = clamp((pf.suit[row.slot] | 0) + 1, 0, 3); suitSync(true); shopMsg('SUIT ' + row.slot.toUpperCase() + ' TIER ' + pf.suit[row.slot]); }
         aPlay('buy'); writeSave(); shopFill();
+    }
+    // P04: RANGE helpers. Planets beyond range are dimmed on the target readout; the assisted-travel guard refuses them with the toast (free flight is never blocked).
+    function planetsInReach(tier) { var pl = [], d = engine.drawOrder || [], i, n, c = shipRoot.position; for (i = 0; i < d.length; i++) { n = d[i]; if (n && n.anchor && n.mesh && !n.isSun && n.id != null) pl.push({ id: String(n.id), x: n.anchor.position.x, y: n.anchor.position.y, z: n.anchor.position.z }); } return RNG.reachable(c, tier, pl, L); }
+    function rangeOk(nd) { if (!nd || !nd.anchor) return true; var pf = curProfile(); return RNG.withinRange(shipRoot.position.distanceTo(nd.anchor.position), pf ? pf.range | 0 : 0, L); }
+    function rangeRefuse(nd) { if (rangeOk(nd)) return false; toast(RNG.OUT_OF_RANGE_MSG, 2200); return true; }
+    function rangeBuy(t) {
+        var pf = curProfile(); if (!pf) return false;
+        var r = RNG.buy(pf, t);
+        if (!r.ok) { shopMsg(r.why === 'coin' ? 'NOT ENOUGH gorCoin' : 'BUY THE NEXT RANGE TIER FIRST', true); aPlay('ui', { vel: 0.3, pitch: 0.6 }); return false; }
+        pf.gor = r.coin; pf.range = r.tier; var msg = RNG.announceText(r.tier, planetsInReach(r.tier).length);
+        shopMsg(msg); toast(msg, 3000); aPlay('buy'); writeSave(); shopFill(); return true;
     }
     function storeKey(e) {
         if (DLG.open) { dlgKey(e); return; }
@@ -10722,7 +10740,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         get sk() { return { mode: sk.mode, pad: sk.pad, t: sk.t, T: sk.T, len: sk.len, hp: sk.hp.toArray(), shipL: sk.shipL.toArray(), nl: sk.nl, cd: sk.cd, yaw: sk.yaw }; },
         get store() { return { open: storeOpen, rows: shopRows.map(function (r) { return r.name + ' ' + r.price; }), sell: shopSell }; },
         skPlace: function (x, z, yaw) { sk.hp.x = x; sk.hp.z = z; if (yaw !== undefined) sk.yaw = yaw; },
-        resetUpgrades: function () { var pf = ensureProfile(userName()); pf.shieldTier = 0; pf.engineTier = 0; pf.weapon = null; applyUpgrades(); writeSave(); return [HP_MAX, engMul]; },
+        rangeBuy: rangeBuy, rangeOk: rangeOk, planetsInReach: planetsInReach,
+        resetUpgrades: function () { var pf = ensureProfile(userName()); pf.shieldTier = 0; pf.engineTier = 0; pf.range = RNG.MAX_TIER; pf.weapon = null; applyUpgrades(); writeSave(); return [HP_MAX, engMul]; },
         openStore: openStore, closeStore: closeStore, openDealer: openDealer, openBurger: openBurger, openInv: openInv, closeInv: closeInv, toggleInv: toggleInv, eatSlot: eatSlot, giveItem: giveItem, itemOf: itemOf, fxStart: fxStart, fxReset: fxReset, footTarget: footTarget, shopTab: function (i) { shopSetTab(i); }, get shopRows() { return shopRows; }, get shopTopRow() { return shopTop; }, get fxActive() { return fxAct; }, get fxMods() { return { speed: fxSpeed, jump: fxJump, wob: fxWob }; }, get glowOn() { return glowOn; }, get invIsOpen() { return invOpen; }, get storeIsOpen() { return storeOpen; }, learnWords: learnWords, knownFor: knownFor, shopPick: shopPick, stationE: stationE, beginDock: beginDock, counterNear: counterNear, grantShard: grantShard,
         get meleeLog() { return meleeLog; },
         get melee() { var b = api.boss; return b ? { name: b.title, plan: b.plan, ms: b.ms, mv: b.mv ? b.mv.name : '', moves: b.cr && b.cr.moves ? b.cr.moves.map(function (m) { return m.name + ' t' + m.tele + ' d' + m.dmg + ' cd' + m.cd; }) : [], att: b.cr && b.cr.att ? JSON.stringify(b.cr.att) : '', len: b.len / L, escT: b.escT, thrCd: b.thrCd } : null; },
