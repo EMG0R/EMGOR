@@ -171,7 +171,7 @@ export function createVillage(engine, u, opts) {
 
   // ── layout ──
   const wellY = Math.max(groundAt(-1.5 * BIG, -1.5 * BIG), groundAt(1.5 * BIG, -1.5 * BIG), groundAt(-1.5 * BIG, 1.5 * BIG), groundAt(1.5 * BIG, 1.5 * BIG), groundAt(0, 0));
-  const nHuts = 5 + Math.floor(rng() * 5);
+  const nHuts0 = 5 + Math.floor(rng() * 5), nHuts = opts.density > 0 ? Math.max(4, Math.round(nHuts0 * Math.max(0.4, Math.min(1.6, opts.density)))) : nHuts0;      // P02: planetSpec.density scales the hut count (0.4..1.6 x); floor 4 because the village returns null under 4 huts; rng draw count unchanged
   const huts = [], occupied = [{ x0: -RP - 1, x1: RP + 1, z0: -RP - 1, z1: RP + 1 }];
   const hit = (a, b, pad) => a.x0 - pad < b.x1 && a.x1 + pad > b.x0 && a.z0 - pad < b.z1 && a.z1 + pad > b.z0;
   for (let i = 0; i < nHuts; i++) {

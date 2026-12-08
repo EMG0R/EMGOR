@@ -117,3 +117,31 @@ export function describeSpec(spec) {
   const s = (n ? n + (n === 1 ? ' structure' : ' structures') : 'no structures') + ' · ' + accentName(spec.materials ? spec.materials.accent : NEUTRAL_ACCENT) + ' accent · ' + kinds + ' nights';
   return s.toLowerCase().slice(0, 80);
 }
+
+// ── P02 wiring helpers (pure) ──
+// applySpecRules(spec, planetId, isStarter) -> new spec; the starter planet always lists store711 + village (first-steps chain), other kinds fill the rest up to MAX_STRUCTURES.
+export function applySpecRules(spec, planetId, isStarter) {
+  if (!spec) return spec;
+  const out = Object.assign({}, spec, { structures: (spec.structures || []).slice() });
+  if (isStarter) {
+    const forced = ['store711', 'village'], rest = out.structures.filter((k) => forced.indexOf(k) < 0);
+    out.structures = forced.concat(rest).slice(0, MAX_STRUCTURES);
+    out.forced = forced.slice();
+  }
+  return out;
+}
+// hasStructure(spec, kind): CVS rides on store711 (a planet with a 7/11 always has a CVS); a missing spec lists everything (old behaviour).
+export function hasStructure(spec, kind) {
+  if (!spec || !spec.structures) return true;
+  const s = spec.structures;
+  if (kind === 'cvs') return s.indexOf('cvs') >= 0 || s.indexOf('store711') >= 0;
+  return s.indexOf(kind) >= 0;
+}
+// scaledHutCount(base, density): 0.4..1.6 x the unscaled count. Floor 4 (ship-village returns null below 4 huts; the queue asked for 3).
+export function scaledHutCount(base, density) {
+  const d = Math.max(0.4, Math.min(1.6, +density || 1));
+  return Math.max(4, Math.round(base * d));
+}
+// unbuilt kinds in a spec (P02b builds them)
+export const UNBUILT_KINDS = ['shrine', 'tower', 'well'];
+export const unbuiltIn = (spec) => (spec && spec.structures ? spec.structures.filter((k) => UNBUILT_KINDS.indexOf(k) >= 0) : []);

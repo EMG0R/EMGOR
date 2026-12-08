@@ -14,6 +14,7 @@ import * as ENM from './ship-enemies.js';
 import * as CRF from './ship-craft.js';
 import * as QST from './ship-quests.js';
 import * as OB from './ship-onboard.js';
+import * as PGEN from './ship-planet-gen.js';
 import * as PKG from './pokemans-gen.js';
 import * as PKC from './pokemans-catch.js';
 import * as PKP from './pokemans-party.js';
@@ -1844,6 +1845,21 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         gdShown = ni;
     }
     // ─── 2026-10-14: structure sites of the active planet, known from 3 R (before the village / hub are built): sky beacon columns + HUD markers ───
+    // P02: planetSpec for the active planet; the starter planet is forced to list store711 + village (first-steps chain). Cached per node id + starter flag.
+    var SPEC = { cache: {} };
+    function specOf(node) {
+        if (!node) return null;
+        var nid = String(node.id), st = false, sn;
+        try { st = /metagor$/.test(nid); if (!st) { sn = starterPick(); st = !!(sn && String(sn.id) === nid); } } catch (e0) { st = false; }
+        var key = nid + '|' + (st ? 1 : 0), c = SPEC.cache[key];
+        if (c) return c;
+        try {
+            var look = { biome: ps && ps.lookOf ? ps.lookOf(node) : 'rocky', palette: node.pal };
+            c = PGEN.applySpecRules(PGEN.planetSpec(nid, look), nid, st);
+        } catch (e1) { warnOnce('planetSpec', e1); return null; }
+        SPEC.cache[key] = c; return c;
+    }
+    function specHas(node, kind) { return PGEN.hasStructure(specOf(node), kind); }
     var SITE = { cache: {}, nid: '', R: 0, vill: null, villPos: new THREE.Vector3(), hubPos: new THREE.Vector3(), hubOk: false, prefer: new THREE.Vector3(), cvsOk: false, cvsTried: false, cvsDir: new THREE.Vector3(), cvsPos: new THREE.Vector3() };
     function siteRadOk(r) { var pr = ps.radius; return r > 0 && pr > 0 && Math.abs(r / pr - 1) < 0.004; }      // 2026-11-05: same 0.4 % tolerance ship-planet uses for a rescaled planet (strict equality re-ran the search on float noise)
     function fnv(s0) { var h = 2166136261, s = String(s0); for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }      // = ship-hub hashStr (its seed for hubSpot)
@@ -1878,14 +1894,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             sitePads(); cvsEnsure(node); gdT = 0; return;
         }
         try {
-            if (villMod.villageSite) {
+            if (villMod.villageSite && specHas(node, 'village')) {
                 var pn = villagePn(node); pn.site = null;
                 SITE.vill = villMod.villageSite(engine, GM * L, pn, L);
                 if (SITE.vill) SITE.villPos.copy(SITE.vill.d).multiplyScalar(SITE.vill.r0);
             }
         } catch (e0) { SITE.vill = null; }
         try {
-            var hd = hubSpot(fnv(nid));
+            var hd = specHas(node, 'hub') ? hubSpot(fnv(nid)) : null;
             if (hd) { SITE.hubPos.set(hd.x, hd.y, hd.z).normalize(); var hr = ps.floorLocal(SITE.hubPos.x, SITE.hubPos.y, SITE.hubPos.z); if (hr > 0) { SITE.hubPos.multiplyScalar(hr); SITE.hubOk = true; } }
         } catch (e1) { SITE.hubOk = false; }
         SITE.cache[ck] = { vill: SITE.vill, hubOk: SITE.hubOk, villPos: SITE.villPos.clone(), hubPos: SITE.hubPos.clone() };
@@ -1898,6 +1914,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function cvsEnsure(node) {
         if (SITE.cvsTried || !ps.outposts || !ps.outposts.length || !ps.outposts[0].dir || !world) return;
         SITE.cvsTried = true;
+        if (!specHas(node, 'cvs')) return;      // P02: CVS = spec cvs OR spec store711
         var look = 'rocky'; try { look = ps.lookOf ? ps.lookOf(node) : 'rocky'; } catch (e0) { look = 'rocky'; }
         if (look === 'icy') return;
         var d0 = ps.outposts[0].dir.clone().normalize(), R = ps.radius, e1 = (Math.abs(d0.y) < 0.9 ? new THREE.Vector3(d0.z, 0, -d0.x) : new THREE.Vector3(0, -d0.z, d0.y)).normalize(), e2 = new THREE.Vector3().crossVectors(d0, e1).normalize();
@@ -6298,7 +6315,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!ps || !worldMod) return;
         try {
             if (world) { try { world.dispose(); } catch (e0) { /* ignore */ } world = null; }
-            world = worldMod.createWorld(THREE, ps, L, { parts: partsMod, weapons: wpnMod });
+            world = worldMod.createWorld(THREE, ps, L, { parts: partsMod, weapons: wpnMod, structuresFor: function (nd) { var sp = specOf(nd); return sp && sp.structures ? sp.structures : PGEN.STRUCTURE_KINDS; } });
             world.onShard = grantShard; world.onBusted = r28Busted; world.onCopSay = r28CopSay; wShardsRef = null; knownSet = null; knownFor();
             ps.attachWorld(world);
         } catch (e) { console.info('[ship] world unavailable', e); world = null; }
@@ -7359,6 +7376,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function hubMake() {
         var node = land.node, rg = world && world.group && world.group.parent;
         if (!hubMod || !rg || !node) return;
+        if (!specHas(node, 'hub')) { HB.fail = true; return; }      // P02: planetSpec does not list a hub here
         try {
             var pid = String(node.id), hb = hubMod.createHub(engine, GM * L, { seed: pid, planetNode: { id: pid, name: pid, radius: ps.radius, biome: ps.lookOf ? ps.lookOf(node) : 'rocky', hubSpot: function (sd) { if (SITE.hubOk && SITE.nid === pid && siteRadOk(SITE.R)) { var hl = SITE.hubPos.length() || 1; return { x: SITE.hubPos.x / hl, y: SITE.hubPos.y / hl, z: SITE.hubPos.z / hl }; } return hubSpot(sd); }, heightLocal: function (d) { return ps.floorLocal(d.x, d.y, d.z); } }, sync: ps.sync });
             rg.add(hb.group); hb.group.updateMatrixWorld(true);
@@ -7634,9 +7652,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function villageMake() {
         var node = land.node, rg = world && world.group && world.group.parent;
         if (!villMod || !rg || !node) return;
+        if (!specHas(node, 'village')) { VG.fail = true; return; }      // P02: planetSpec does not list a village here
         try {
             var pid = String(node.id);
-            var vg = villMod.createVillage(engine, GM * L, { L: L, planetNode: villagePn(node), sync: ps.sync });      // 2026-10-14: same planetNode as the site prediction (sitesTick): prefer = approach dir, cached site
+            var vg = villMod.createVillage(engine, GM * L, { L: L, planetNode: villagePn(node), sync: ps.sync, density: (specOf(node) || {}).density });      // 2026-10-14: same planetNode as the site prediction (sitesTick): prefer = approach dir, cached site
             VG.node = node; VG.nid = pid; VG.L = L; VG.q0 = ps.quality; VG.R = ps.radius; VG.qT = 0;
             if (!vg) { VG.fail = true; return; }
             rg.add(vg.group); vg.group.updateMatrixWorld(true); VG.v = vg;
@@ -10707,7 +10726,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         get scale() { return { L: L, refR: refR, refR0: refR0, live: readRefR() }; },
         get ps() { return ps; },
         get lf() { return lf; },
-        dbg: { gotoStation: function () {      // Q45: ship 40 L out in front of the dock mouth, nose at it, matching the station's drift
+        dbg: { planetSpec: function () { var nd = (ps && ps.active) || (land && land.node); var sp = specOf(nd); return sp ? { id: nd ? String(nd.id) : '', spec: sp, line: PGEN.describeSpec(sp), unbuilt: PGEN.unbuiltIn(sp) } : null; }, gotoStation: function () {      // Q45: ship 40 L out in front of the dock mouth, nose at it, matching the station's drift
             if (!station || !station.mouth || !station.group.visible || gmode !== 'fly' || sk.mode) return false;
             if (lf.on) lfOff();      // a ship left hovering in a planet's local frame (after g18/g19) would be re-anchored to the planet next frame and the teleport would not stick; same exit placeAtDock() uses
             station.group.updateMatrixWorld(true);

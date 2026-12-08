@@ -1352,7 +1352,7 @@ export function createWorld(THREE, ps, L, mods) {
         world.stores.push(store);
       });
       // Burger House (first outpost only)
-      buildBurger(sites[0]);
+      if (!(mods && mods.structuresFor) || mods.structuresFor(world.node).indexOf('burger') >= 0) buildBurger(sites[0]);      // P02: planetSpec lists 'burger'; no hook = old behaviour
       if (world.stores[0]) world.stores[0].burgerHouse = world.burgerHouse;
       // shard records
       world.shards = [];
