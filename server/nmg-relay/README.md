@@ -117,7 +117,7 @@ Room traffic (`sm.in`, `sm.snap`, `pl.snap`, `pl.ev`) uses its own bucket (150/s
 
 | Client sends | Relay does |
 |---|---|
-| `hi` / `{t:'hi', id, name, color, hs, style, pet, crew}` | `style` <= 16 printable chars, `pet`/`crew` ints 0-99. All three appear on each ship in `roster`. |
+| `hi` / `{t:'hi', id, gen, name, color, hs, style, pet, crew}` | B-A18: `gen` = page-load ms stamp; a `hi` with an older `gen` than the id's live socket is closed `4005 stale` (the live one is kept), otherwise the newest socket wins and the old one gets `4000 replaced`.  `style` <= 16 printable chars, `pet`/`crew` ints 0-99. All three appear on each ship in `roster`. |
 | `pos` | `st` now `& 31`: bit 16 = in a fight. |
 | `pos` | 2026-10-14: optional `frame:'planet'` + `pid` + `lx ly lz` (planet-local, ship lengths) + `lqx lqy lqz lqw` (local quaternion) for landed / on-foot poses; passed through. x/y/z stay world. NOT live on gorcave until the relay is redeployed (old relay drops the fields; clients fall back to world poses). |
 | `{t:'sm.challenge', to}` (2/s) | To `to`: `{t:'sm.challenge', from, name}` (valid 30 s). Unknown `to`: `{t:'sm.no', why:'gone'}`. |
