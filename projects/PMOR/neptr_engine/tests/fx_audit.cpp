@@ -130,6 +130,8 @@ static int selftest(const char* self) {
         CHECK(memcmp(x.data(), dry.data(), x.size() * 4) == 0, "%s: CC at 64 is bit-identical to dry for the whole render", mname[k]);
         snprintf(a, sizeof a, "macro %d 127", k); x = sub(self, a, tmp); long n = exactAfter(x, dry, T_OFF);
         CHECK(n >= 0 && n <= N_BLOCKS, "%s: 127 -> back to 64 is bit-dry %ld blocks after the release (limit %d)", mname[k], n, N_BLOCKS);
+        { float pk = 0.f; for (int v : {0, 127}) { snprintf(a, sizeof a, "macro %d %d", k, v); std::vector<float> y = sub(self, a, tmp); for (float f : y) pk = std::max(pk, fabsf(f)); }
+          CHECK(pk < 1.0f, "%s: output peak at CC 0 and 127 = %.3f < 1.0 (no digital clip on the bus; CC114 high measured 1.133 before the x0.9 make-up)", mname[k], pk); }
         snprintf(a, sizeof a, "macro %d 0", k); x = sub(self, a, tmp); n = exactAfter(x, dry, T_OFF);
         CHECK(n >= 0 && n <= N_BLOCKS, "%s: 0 -> back to 64 is bit-dry %ld blocks after the release (limit %d)", mname[k], n, N_BLOCKS);
         // no clicks around the 64 boundary: the wet-minus-dry signal for CC 62..66 must have a tiny max sample step (the wet law starts from exactly 0)
@@ -222,6 +224,7 @@ int main(int argc, char** argv) {
         std::vector<Msg> m; const std::string k = argv[2];
         if (k == "dry") { musical(m); return render(m, argv[3]); }
         if (k == "slot") { musical(m); int s = atoi(argv[3]); m.push_back({T_ON, 0xBE, s, 127}); m.push_back({T_OFF, 0xBE, s, 0}); return render(m, argv[4]); }
+        if (k == "slotf") { musical(m); int s = atoi(argv[3]); m.push_back({T_ON - 1 < 0 ? 0 : T_ON - 1, 0xBE, 64, atoi(argv[4])}); m.push_back({T_ON, 0xBE, s, 127}); m.push_back({T_OFF, 0xBE, s, 0}); return render(m, argv[5]); }   // slotf SLOT FSR OUT: CC64 sent before the press (FSR-gated pads at a chosen strength)
         if (k == "macro") { musical(m); int c = 112 + atoi(argv[3]); m.push_back({T_ON, 0xBE, c, atoi(argv[4])}); m.push_back({T_OFF, 0xBE, c, 64}); return render(m, argv[5]); }
         if (k == "stress") {                                      // 14 notes (> poly 8 > 12 voices), staggered offs (half as note-on vel 0), re-strike without off, another source on the same notes, then silence
             m.push_back({0, 0xCA, atoi(argv[3]), 0});

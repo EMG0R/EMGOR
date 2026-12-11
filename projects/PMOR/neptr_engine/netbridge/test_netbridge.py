@@ -167,6 +167,7 @@ g.rcv.clear(); peer.srv.out._emit(M(0x9A, 60, 100)); peer.srv.out._emit(M(0xBE, 
 peer.srv.session._send(nm.build_exchange("BY", 0, 1, None), ("127.0.0.2", P2))
 want_rel = list(br.Bridge.RELEASE)
 check("link lost (BY): release set reaches the pool: CC123 ch11, CC0 on 64 ch15 slots, macros 64, CC64 0", wait(lambda: len(g.rcv) >= len(want_rel), 4) and (time.sleep(0.2) or g.rcv[:len(want_rel)] == want_rel), (len(g.rcv), g.rcv[:4]))
+check("link lost: release set carries TIME WARP neutral (ch15 CC116 = 64) for csound's looper", bytes([0xBE, 116, 64]) in want_rel)
 check("link lost: release uses only ch9/11/15 messages the inbound filter allows", all(br.inbound_ok(m) for m in want_rel))
 check("link lost: re-invite brings the link back, no second release while merely reconnecting", wait(lambda: b.net.connected, 6) and (time.sleep(0.3) or b.stats.get("release") == 1), b.stats)
 stop_bridge(b, box, th); g.close(); peer.stop()

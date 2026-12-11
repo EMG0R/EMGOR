@@ -113,6 +113,18 @@ int main(int argc, char** argv) {
         for (int b = 0; b < 113; b++) { feed(); r.block(); }                    // 113*64 = 7232 samples = 150 ms
         started += core.post().stStartCount() - s0 >= 1; n++; core.queue(EX_PAD, 0, 0.f); for (int b = 0; b < 20; b++) { feed(); r.block(); } }
       CHECK(started == n, "ST4 started within 150 ms of the press at every phase (%d/%d)", started, n); }
+    { // press -> first looped sample: bounded by one block (snap-back) or the 20 ms arm window, at every phase, ST4/ST8/ST16, 90/120/174 BPM (audit 2026-12-10)
+      double worstMs = 0; int n = 0;
+      for (int pi = 0; pi < 3; pi++) for (float bpm : {90.f, 120.f, 174.f}) for (int t = 0; t < 24; t++) {
+        core.boot(true); core.queue(EX_BPM, 0, bpm); core.queue(EX_START, 0, 0.f); Run r; r.c = &core;
+        size_t nh = 0; auto feed = [&]() { if (r.pos() >= nh) { core.queue(pmorhc::HE_DRUM, (uint16_t)((nh / 6000) % 4), 1.0f); nh += 6000; } };
+        while (r.pos() < (size_t)(3.0 * 48000) + (size_t)t * 1531) { feed(); r.block(); }
+        const uint32_t s0 = core.post().stStartCount(); core.queue(EX_PAD, (uint16_t)pi, 1.f);
+        int b = 0; for (; b < 400 && core.post().stStartCount() == s0; b++) { feed(); r.block(); }
+        // lastStartSample is the loop's first sample (the catch path reports the boundary it snapped back to, i.e. before the press): the audible onset is the block the start was decided in
+        const double ms = (double)b * 64.0 * 1000.0 / 48000.0; if (ms > worstMs) worstMs = ms; n++;
+        core.queue(EX_PAD, (uint16_t)pi, 0.f); for (int k = 0; k < 20; k++) { feed(); r.block(); } }
+      CHECK(worstMs <= 22.0, "press -> loop audible: worst %.1f ms over %d presses (ST4/8/16 x 90/120/174 BPM x 24 phases); limit 22 ms = 20 ms arm window + a block", worstMs, n); }
     printf("%d trials, %d failed\n", trials, fails);
     return fails ? 1 : 0;
 }

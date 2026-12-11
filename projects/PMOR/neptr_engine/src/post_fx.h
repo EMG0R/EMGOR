@@ -6,7 +6,7 @@
 //   macro k (value v, d = distance from 64 scaled to 0..1 at both ends):
 //     112 stutter    d = wet of an audio stutter (last N steps captured at engage, looped); v<64 repeats slower (4/2 steps), v>64 faster (1/0.5 step), the length steps with d, the wet fades
 //     113 slow/chorus v<64: wet of a half-speed tape shifter (progressive slow-down), v>64: wet of a stereo chorus
-//     114 crush/dist  v<64: wet of a bit/rate crusher, v>64: wet of a tanh distortion
+//     114 crush/dist  v<64: wet of a bit/rate crusher, v>64: wet of a tanh distortion (x0.9: the 1.2 make-up peaked at 1.13 = digital clip on the bus, measured 2026-12-10)
 //     115 speed       continuous rate 2^((v-64)/64) in [0.5, 2] (passes 2/3 and 3/2 with a +-0.03 detent), wet = d (crossfade from 64)
 //   pad effects (EX_PAD, momentary): stutter ST4/ST8/ST16/ST32/BZZ (mul 4/2/1/0.5/0.5), HALF (rate 0.5), DBL (2), STOP (0.06), LOOP (last 16*(0.25+0.75*FSR) steps looped): wet 1 while held, 0 on release.
 #pragma once
@@ -109,7 +109,7 @@ public:
                     holdN_ = (holdN_ + 1) % 3;
                     ol += wk * (holdL_ - dl); or_ += wk * (holdR_ - dr);
                 }
-                if (wd > 0.f) { ol += wd * (fxDistSample(DIST_TANH_ASYM, dl, 8.f) * 1.2f - dl); or_ += wd * (fxDistSample(DIST_TANH_ASYM, dr, 8.f) * 1.2f - dr); }
+                if (wd > 0.f) { ol += wd * (fxDistSample(DIST_TANH_ASYM, dl, 8.f) * 0.9f - dl); or_ += wd * (fxDistSample(DIST_TANH_ASYM, dr, 8.f) * 0.9f - dr); }
             }
             w_++; if (filled_ < RING) filled_++; L[i] = ol; R[i] = or_;
         }

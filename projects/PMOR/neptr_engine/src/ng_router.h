@@ -233,7 +233,9 @@ private:
         for (int i = 0; i < 128; i++) if (want[i] != applied_[i]) { applied_[i] = want[i]; out_.ev(want[i] ? pmorhc::HE_FX_ON : pmorhc::HE_FX_OFF, (uint16_t)i, 0.f); }
         // pads whose core effect scales with the FSR amount (s = max(FSR, bank amt) in fx_v2.cpp) are inert at FSR 0: a pad press with no CC64 squeeze did nothing (ISO-LO/MD/HI, OCT+/-, SHUF, FREEZ).
         // While one is held the engine floors the FSR at 0.6; neuralgrid's own CC64 (when higher) wins. DRONE mixes by the LIDAR value: held = lidar 0.7.
-        const bool needF = ids[24] || ids[25] || ids[26] || ids[48] || ids[49] || ids[66] || ids[85] || ids[95], drone = ids[84];
+        // 2026-12-10 audit (fx_audit slotf, diff vs dry at CC64 = 0 / 127): DSTRY 0.003 / 0.449 (a bit-crush at s = 0 is 8-bit: inert), LPF 0.09 / 0.40 (cutoff stays open), HAAS 0.11 / 0.28, PONG 0.25 / 0.75, DIST 0.39 / 0.76,
+        // CRUSH, VIBRA, WASH likewise weak without a squeeze: same floor as the pads above.
+        const bool needF = ids[24] || ids[25] || ids[26] || ids[48] || ids[49] || ids[66] || ids[85] || ids[95] || ids[50] || ids[72] || ids[39] || ids[34] || ids[14] || ids[7] || ids[40] || ids[13], drone = ids[84];
         if (needF != needFsr_) { needFsr_ = needF; fsrSync(); }
         if (drone != drone_) { drone_ = drone; out_.ev(pmorhc::HE_CTL, 2, drone ? 0.7f : 0.f); }
         for (int c = 0; c < 9; c++) if (eng[c] != engApplied_[c]) { engApplied_[c] = eng[c]; out_.ev(EX_PAD, (uint16_t)c, eng[c] ? 1.f : 0.f); }

@@ -288,8 +288,8 @@ class Bridge:
 
     # -- link loss: what a vanished neuralgrid left held must be released. The seq client `neuralgrid-in` stays in the graph while the LINK is down, so the engine's
     # own presence scan (client left the graph) never fires: a ch11 note held at the moment the WiFi dropped sounded until the peer returned, and a held FX slot stayed engaged.
-    # On a real UP -> DOWN edge the bridge injects the same release the peer sends on (re)connect: CC123 on ch11/ch9, CC0 on ch15 slots 0-63, macros CC112-115 = 64 (neutral), CC64 = 0.
-    RELEASE = ([bytes([0xBA, 123, 0]), bytes([0xB8, 123, 0])] + [bytes([0xBE, s, 0]) for s in range(64)] + [bytes([0xBE, c, 64]) for c in range(112, 116)] + [bytes([0xBE, 64, 0])])
+    # On a real UP -> DOWN edge the bridge injects the same release the peer sends on (re)connect: CC123 on ch11/ch9, CC0 on ch15 slots 0-63, macros CC112-115 = 64 (neutral), CC64 = 0, CC116 = 64 (TIME WARP neutral: csound's looper has no presence logic, a REV/HALF/DBL held when the link dropped stayed warped forever; the engine resets it itself via sourceGone).
+    RELEASE = ([bytes([0xBA, 123, 0]), bytes([0xB8, 123, 0])] + [bytes([0xBE, s, 0]) for s in range(64)] + [bytes([0xBE, c, 64]) for c in range(112, 116)] + [bytes([0xBE, 64, 0]), bytes([0xBE, 116, 64])])
 
     def _net_state(self, st: str, peer) -> None:               # net thread
         self.up = (st == "connected")
