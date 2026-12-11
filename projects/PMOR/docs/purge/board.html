@@ -27,7 +27,7 @@ h1 { font-family: var(--display); font-weight: 700; font-size: 28px; letter-spac
 .tally { font-family: var(--mono); font-size: 13px; color: var(--mute); display: flex; gap: 14px; flex-wrap: wrap; font-variant-numeric: tabular-nums }
 .tally b { color: var(--ink); font-weight: 500 }
 .tabs { display: flex; gap: 6px; flex-wrap: wrap }
-.tabs button { font: 500 13px var(--body); padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer }
+.tabs button { font: 500 13px var(--body); min-height: 44px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer }
 .tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
 .tabs .n { font-family: var(--mono); opacity: .7; margin-left: 4px }
 .filters { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--mute) }
@@ -53,7 +53,7 @@ textarea { width: 100%; min-height: 64px; font: 14px var(--body); color: var(--i
 .status { font-size: 13px; color: var(--mute); min-height: 1.5em }
 .ledger { display: grid; gap: 2px }
 .ledger h3 { font: 700 14px var(--display); letter-spacing: .1em; text-transform: uppercase; margin: 12px 0 6px; color: var(--mute) }
-.row { display: grid; grid-template-columns: 4.5em minmax(0,1fr) 5em; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent }
+.row { display: grid; grid-template-columns: 4.5em minmax(0,1fr) 5em; gap: 10px; align-items: center; min-height: 44px; padding: 6px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent }
 .row:hover, .row:focus-visible { border-color: var(--line); background: var(--panel); outline: none }
 .row.cur { border-color: var(--accent) }
 .row .id { font-family: var(--mono); font-size: 12px; color: var(--mute) }
@@ -96,6 +96,8 @@ async function boot() {
     const r = await fetch("catalogue.json");
     const cat = await r.json();
     items = (cat.items || cat).filter((x) => x && x.id);
+    // drums first (EMGOR: judge drums, then every FX over the kept drums)
+    items.forEach((x) => { if (!x.section) x.section = x.kind === "drum" ? "Drums · " + x.group_or_bank : "FX · " + x.group_or_bank; });
   } catch (e) { $("deck").replaceChildren(el("div", "empty", "The catalogue file didn't load. Ask Claude to republish the page.")); return; }
   sections = [...new Set(items.map((x) => x.section))];
   section = sections[0];
