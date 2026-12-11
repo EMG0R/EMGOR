@@ -1,0 +1,227 @@
+<title>PMOR Purge</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one-at-a-time judging deck on top (the job), compact ledger of every item below. */
+:root {
+  --bg: #f3f1f6; --panel: #ffffff; --ink: #1c1724; --mute: #6b6478; --line: #ddd8e5;
+  --accent: #6b3fd4; --accent-ink: #ffffff;
+  --keep: #1f8a5b; --fix: #b7791f; --kill: #c2362f;
+  --display: "Chakra Petch", "Arial Narrow", sans-serif;
+  --body: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #120f18; --panel: #1c1824; --ink: #ece8f3; --mute: #9c94ab; --line: #2e2839;
+  --accent: #a184ff; --accent-ink: #120f18; --keep: #3fc488; --fix: #e0a83f; --kill: #f0675f; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #120f18; --panel: #1c1824; --ink: #ece8f3; --mute: #9c94ab; --line: #2e2839;
+  --accent: #a184ff; --accent-ink: #120f18; --keep: #3fc488; --fix: #e0a83f; --kill: #f0675f; color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 16px 48px; }
+.wrap { max-width: 860px; margin: 0 auto; display: grid; gap: 20px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px }
+h1 { font-family: var(--display); font-weight: 700; font-size: 28px; letter-spacing: .04em; margin: 0; text-transform: uppercase }
+.tally { font-family: var(--mono); font-size: 13px; color: var(--mute); display: flex; gap: 14px; flex-wrap: wrap; font-variant-numeric: tabular-nums }
+.tally b { color: var(--ink); font-weight: 500 }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap }
+.tabs button { font: 500 13px var(--body); padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
+.tabs .n { font-family: var(--mono); opacity: .7; margin-left: 4px }
+.filters { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--mute) }
+.filters label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer }
+.deck { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; display: grid; gap: 16px }
+.deck .meta { font-family: var(--mono); font-size: 12px; color: var(--mute); letter-spacing: .06em; text-transform: uppercase; display: flex; gap: 12px; flex-wrap: wrap }
+.deck h2 { font-family: var(--display); font-size: 40px; line-height: 1.05; margin: 0; letter-spacing: .02em; text-wrap: balance; overflow-wrap: anywhere }
+.deck .notes { color: var(--mute); margin: 0; max-width: 65ch }
+.plays { display: flex; flex-wrap: wrap; gap: 8px }
+.plays button { font: 500 14px var(--body); padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; min-width: 110px }
+.plays button.on { border-color: var(--accent); color: var(--accent); }
+.verdicts { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px }
+.verdicts button { font: 700 17px var(--display); letter-spacing: .08em; text-transform: uppercase; padding: 16px 8px; border-radius: 12px; cursor: pointer; border: 2px solid currentColor; background: transparent }
+.v-keep { color: var(--keep) } .v-fix { color: var(--fix) } .v-kill { color: var(--kill) }
+.verdicts button[aria-pressed="true"] { color: var(--accent-ink); }
+.verdicts .v-keep[aria-pressed="true"] { background: var(--keep); border-color: var(--keep) }
+.verdicts .v-fix[aria-pressed="true"] { background: var(--fix); border-color: var(--fix) }
+.verdicts .v-kill[aria-pressed="true"] { background: var(--kill); border-color: var(--kill) }
+.verdicts kbd { font: 400 11px var(--mono); opacity: .7; display: block; margin-top: 2px }
+textarea { width: 100%; min-height: 64px; font: 14px var(--body); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; resize: vertical }
+.nav { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-family: var(--mono); font-size: 13px; color: var(--mute) }
+.nav button { font: 500 14px var(--body); padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer }
+.status { font-size: 13px; color: var(--mute); min-height: 1.5em }
+.ledger { display: grid; gap: 2px }
+.ledger h3 { font: 700 14px var(--display); letter-spacing: .1em; text-transform: uppercase; margin: 12px 0 6px; color: var(--mute) }
+.row { display: grid; grid-template-columns: 4.5em minmax(0,1fr) 5em; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent }
+.row:hover, .row:focus-visible { border-color: var(--line); background: var(--panel); outline: none }
+.row.cur { border-color: var(--accent) }
+.row .id { font-family: var(--mono); font-size: 12px; color: var(--mute) }
+.row .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.pill { font: 500 11px var(--mono); text-transform: uppercase; text-align: center; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--mute) }
+.pill.keep { color: var(--keep); border-color: var(--keep) } .pill.fix { color: var(--fix); border-color: var(--fix) } .pill.kill { color: var(--kill); border-color: var(--kill) }
+.empty { padding: 32px; text-align: center; color: var(--mute) }
+button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+@media (max-width: 520px) { .deck h2 { font-size: 30px } .verdicts button { font-size: 15px; padding: 14px 4px } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>PMOR Purge</h1>
+    <div class="tally" id="tally"><span>loading…</span></div>
+  </header>
+  <div class="tabs" id="tabs" role="toolbar" aria-label="Sections"></div>
+  <div class="filters">
+    <label><input type="checkbox" id="onlyOpen" checked> Unjudged only</label>
+    <span>Keys: <b>1</b> keep · <b>2</b> fix · <b>3</b> kill · <b>space</b> play · <b>←/→</b> move</span>
+  </div>
+
+  <section class="deck" id="deck" aria-live="polite">
+    <div class="empty">Loading the catalogue…</div>
+  </section>
+
+  <section class="ledger" id="ledger" aria-label="All items"></section>
+</div>
+
+<script>
+const VERDICTS = ["keep", "fix", "kill"];
+const LABEL = { oneshot: "One-shot", context: "In a groove", fsr0: "Plain press", fsr127: "Full pressure", dry: "Dry", wav: "Play", mid: "Play" };
+let items = [], sections = [], verdicts = {}, section = null, cur = 0, db = null, audio = null, playing = null;
+
+const $ = (id) => document.getElementById(id);
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+async function boot() {
+  try {
+    const r = await fetch("catalogue.json");
+    const cat = await r.json();
+    items = (cat.items || cat).filter((x) => x && x.id);
+  } catch (e) { $("deck").replaceChildren(el("div", "empty", "The catalogue file didn't load. Ask Claude to republish the page.")); return; }
+  sections = [...new Set(items.map((x) => x.section))];
+  section = sections[0];
+  render();
+  try {
+    db = await claude.use("db");
+    if (db) db.collection("verdicts").onSnapshot((s) => {
+      verdicts = {};
+      s.docs.forEach((d) => { verdicts[d.id] = d.data(); });
+      render();
+    }, () => status("Verdicts can't be loaded right now. Choices still play; refresh to retry saving."));
+    else status("Sign in to claude.ai to save verdicts. You can still listen.");
+  } catch (e) { status("Verdict storage isn't available in this view. You can still listen."); }
+}
+
+function pool() {
+  const all = items.filter((x) => x.section === section);
+  return $("onlyOpen").checked ? all.filter((x) => !verdicts[x.id] || x.id === (current() && current().id)) : all;
+}
+let curId = null;
+function current() { return items.find((x) => x.id === curId) || null; }
+
+function render() {
+  // tally
+  const t = { keep: 0, fix: 0, kill: 0 };
+  items.forEach((x) => { const v = verdicts[x.id]; if (v && t[v.verdict] != null) t[v.verdict]++; });
+  const judged = t.keep + t.fix + t.kill;
+  const tally = $("tally"); tally.replaceChildren();
+  [["judged", `${judged}/${items.length}`], ["keep", t.keep], ["fix", t.fix], ["kill", t.kill]].forEach(([k, v]) => {
+    const s = el("span"); s.append(k + " "); s.append(el("b", null, String(v))); tally.append(s);
+  });
+  // tabs
+  const tabs = $("tabs"); tabs.replaceChildren();
+  sections.forEach((sec) => {
+    const all = items.filter((x) => x.section === sec), open = all.filter((x) => !verdicts[x.id]).length;
+    const b = el("button", null, sec); b.append(el("span", "n", `${open}`));
+    b.setAttribute("aria-pressed", sec === section ? "true" : "false");
+    b.onclick = () => { section = sec; curId = null; render(); };
+    tabs.append(b);
+  });
+  // deck
+  const p = pool();
+  if (!curId || !p.find((x) => x.id === curId)) curId = p[0] ? p[0].id : null;
+  const it = current();
+  const deck = $("deck"); deck.replaceChildren();
+  if (!it) { deck.append(el("div", "empty", "Everything in this section has a verdict. Untick “Unjudged only” to revisit.")); }
+  else {
+    const meta = el("div", "meta");
+    [it.group_or_bank, it.slot != null ? `slot ${it.slot}` : null, it.kind, it.id].filter(Boolean).forEach((m) => meta.append(el("span", null, String(m))));
+    deck.append(meta, el("h2", null, it.name || it.id));
+    if (it.notes) deck.append(el("p", "notes", it.notes));
+    const plays = el("div", "plays");
+    Object.entries(it.files || {}).forEach(([k, f]) => {
+      const b = el("button", null, "▶ " + (LABEL[k] || k)); b.dataset.k = k;
+      if (playing === f) b.classList.add("on");
+      b.onclick = () => play(f); plays.append(b);
+    });
+    deck.append(plays);
+    const v = verdicts[it.id] || {};
+    const vd = el("div", "verdicts");
+    VERDICTS.forEach((name, i) => {
+      const b = el("button", "v-" + name, name); b.append(el("kbd", null, String(i + 1)));
+      b.setAttribute("aria-pressed", v.verdict === name ? "true" : "false");
+      b.onclick = () => judge(name); vd.append(b);
+    });
+    deck.append(vd);
+    const ta = el("textarea"); ta.id = "note"; ta.placeholder = "What's wrong / what it should be (optional)";
+    ta.value = v.note || (pendingNote[it.id] || "");
+    ta.oninput = () => { pendingNote[it.id] = ta.value; };
+    deck.append(ta);
+    const nav = el("div", "nav");
+    const idx = p.findIndex((x) => x.id === it.id);
+    const prev = el("button", null, "← Prev"), next = el("button", null, "Next →");
+    prev.onclick = () => move(-1); next.onclick = () => move(1);
+    nav.append(prev, el("span", null, `${idx + 1} of ${p.length}`), next);
+    deck.append(nav, el("div", "status")).lastChild.id = "status";
+  }
+  // ledger
+  const led = $("ledger"); led.replaceChildren(el("h3", null, section));
+  items.filter((x) => x.section === section).forEach((x) => {
+    const r = el("div", "row" + (x.id === curId ? " cur" : "")); r.tabIndex = 0;
+    const vv = verdicts[x.id];
+    r.append(el("span", "id", x.slot != null ? "#" + x.slot : x.id), el("span", "nm", x.name || x.id), el("span", "pill" + (vv ? " " + vv.verdict : ""), vv ? vv.verdict : "open"));
+    r.onclick = r.onkeydown = (e) => { if (e.type === "keydown" && e.key !== "Enter") return; curId = x.id; $("onlyOpen").checked = false; render(); };
+    led.append(r);
+  });
+}
+const pendingNote = {};
+
+function status(msg) { const s = $("status"); if (s) s.textContent = msg; }
+
+function play(f) {
+  if (audio) { audio.pause(); }
+  if (playing === f) { playing = null; render(); return; }
+  audio = new Audio(f); playing = f;
+  audio.onended = () => { playing = null; render(); };
+  audio.play().catch(() => status("That file didn't play. It may still be rendering."));
+  render();
+}
+
+async function judge(name) {
+  const it = current(); if (!it) return;
+  const note = ($("note") && $("note").value) || "";
+  if (!db) { status("Not saved: sign in to claude.ai to record verdicts."); return; }
+  try {
+    await db.collection("verdicts").doc(it.id).set({ verdict: name, note, name: it.name || "", section: it.section, at: Date.now() });
+    delete pendingNote[it.id];
+    if (audio) { audio.pause(); playing = null; }
+    move(1, true);
+  } catch (e) { status("Not saved (" + (e.code || "error") + "). Try again."); }
+}
+
+function move(d, afterJudge) {
+  const p = pool(); const i = p.findIndex((x) => x.id === curId);
+  const n = p[i + d] || (afterJudge ? p.find((x) => !verdicts[x.id] && x.id !== curId) : null);
+  if (n) curId = n.id;
+  render();
+}
+
+$("onlyOpen").onchange = () => render();
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "TEXTAREA") return;
+  if (e.key === "1" || e.key === "2" || e.key === "3") judge(VERDICTS[+e.key - 1]);
+  else if (e.key === "ArrowRight") move(1);
+  else if (e.key === "ArrowLeft") move(-1);
+  else if (e.key === " ") { e.preventDefault(); const it = current(); const f = it && Object.values(it.files || {})[0]; if (f) play(f); }
+});
+boot();
+</script>

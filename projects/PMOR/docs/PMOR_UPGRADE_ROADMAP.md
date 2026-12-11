@@ -131,6 +131,21 @@ The rules for running the ladder:
 - **Daisy:** a subset build, with a CPU table on the Seed.
 - **M4L:** an external wrapping the core.
 
+## Next milestone: PRIME playable demo (EMGOR 2026-12-10)
+
+EMGOR: "on prime full neuralgrid sequencer and fx remove octonoid for now just all 4 primary engines w thief upgrades".
+
+The demo contains:
+
+- The neuralgrid sequencer as it is today, plus the 4 drum voices (kick, snare, closed hat, open hat) with the club/hard bank.
+- THIEF with the S3 filter models, and ACID on Program Change 8.
+- The fixed centre 16 (S2), plus the 48 new NEPTR pads (S1).
+- OCTANOID hidden from the grid menu, which the neuralgrid agent will do.
+
+Each piece deploys to PRIME as soon as it passes G1. EMGOR allowed live restarts for this, 2026-12-10.
+
+Purge order, which waits for EMGOR's go: **drum sounds first**, then every FX judged over the kept drums. The board is `docs/purge/board.html`.
+
 ## Status (single source of truth)
 
 | section | G0 | G1 | G2 | G3 | G4 | note |
