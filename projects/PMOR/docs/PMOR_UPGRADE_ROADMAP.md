@@ -146,6 +146,36 @@ Each piece deploys to PRIME as soon as it passes G1. EMGOR allowed live restarts
 
 Purge order, which waits for EMGOR's go: **drum sounds first**, then every FX judged over the kept drums. The board is `docs/purge/board.html`.
 
+## Critic 01 rulings (2026-12-10, `docs/critic/2026-12-10_critic_01.md`)
+
+**Order changed: improvisation before breadth.** After the demo, the build order is:
+
+1. **S5-lite:** sequencer with conditions, ratchets, length per track, Euclid and seeded generative.
+2. **S8-lite:** scenes and quantized recall.
+3. **S9-lite:** transforms as gestures.
+4. **S1b:** FX as operator × target × record.
+   - Operator: a pad. A second tap latches it.
+   - Target: a softpot picks kick, perc, synth or all. This needs drum and synth stems from pmor-engine to NEPTR.
+   - Record: a held gesture records into a 1–8 bar FX lane that replays and mutates by seed.
+5. **S6:** the Cell voice.
+
+**Accepted fixes:**
+
+- **Press gate.** The "press = big" gate is replaced by a perceptual metric. A bare delay scores 1.54 on the current gate, so the gate can be gamed. Listening packs render at Int 0, the plain press.
+- **Effect fix pass.**
+  - OTT becomes a real 3-band upward/downward compressor.
+  - GABBER keeps its lows and is allowed to be louder.
+  - JUNO gets a BBD model, and its plain press lands in mode I+II.
+  - SUBDROP gets a real sub.
+  - KARPLUS and HARMONY follow the global key and scale.
+- **Stage safety.** A panic gesture (ch15 CC123/120) releases all pads and cuts tails within 50 ms. Link-loss release time is measured at deploy.
+- **Purge board.** Tap targets of at least 44 px, dry/FX A/B playback, and auditioning works without signing in.
+
+**Not accepted:**
+
+- The bus filter and drive pads do not duplicate S3/S4. They are momentary throws over the whole bus, a different job.
+- Duplicates among the reverbs and delays are left to EMGOR's purge rather than pre-cut.
+
 ## Status (single source of truth)
 
 | section | G0 | G1 | G2 | G3 | G4 | note |
