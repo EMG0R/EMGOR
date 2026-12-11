@@ -146,6 +146,12 @@ Each piece deploys to PRIME as soon as it passes G1. EMGOR allowed live restarts
 
 Purge order, which waits for EMGOR's go: **drum sounds first**, then every FX judged over the kept drums. The purge lives in the PMOR web UI (:8092) when EMGOR starts it, not a separate page. Prototype `docs/purge/board.html` and `catalogue.json` (448 renders) are the source.
 
+## Voice and performance design rules (EMGOR 2026-12-10)
+
+- **One integrated voice.** Every pad uses the same macros. An engine selector is allowed where the synthesis truly differs. There are no kick, snare or hat preset lists; the only snapshots are kits (`machinelab1`, `club1`).
+- **Everything is mappable and generative.** Every parameter, engine position included, takes base + per-hit variation (seeded) + drift + step lane + synced LFO. Any of these can be driven by the grid, FSR or lidar, and engines blend as it plays. The first test is a fully generative hat.
+- **Live-coding-able and chill.** Macros are mapped per beat with lanes that can be recorded while performing: hold and twist, as on Elektron. A text pattern layer (mini-notation, e.g. `hat.metal <.2 .8>*4`) sits on top in S5 and S9. Everything defaults to off, so defaults sound good and nothing demands attention.
+
 ## Critic 01 rulings (2026-12-10, `docs/critic/2026-12-10_critic_01.md`)
 
 **Order changed: improvisation before breadth.** After the demo, the build order is:
