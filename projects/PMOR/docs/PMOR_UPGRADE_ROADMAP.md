@@ -144,7 +144,7 @@ The demo contains:
 
 Each piece deploys to PRIME as soon as it passes G1. EMGOR allowed live restarts for this, 2026-12-10.
 
-Purge order, which waits for EMGOR's go: **drum sounds first**, then every FX judged over the kept drums. The board is `docs/purge/board.html`.
+Purge order, which waits for EMGOR's go: **drum sounds first**, then every FX judged over the kept drums. The purge lives in the PMOR web UI (:8092) when EMGOR starts it, not a separate page. Prototype `docs/purge/board.html` and `catalogue.json` (448 renders) are the source.
 
 ## Critic 01 rulings (2026-12-10, `docs/critic/2026-12-10_critic_01.md`)
 
