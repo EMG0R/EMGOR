@@ -33,7 +33,7 @@
 //     walk to a spot beside their hut's bed (drawn only while you are inside that hut).
 //   village.setNight(n)  dims the day mesh / brightens windows.  Draw calls: 2 merged meshes (+2 per live human within 40 L, +5 per golum).
 import { createHuman } from './ship-human.js';
-import { softMat, unlitMat, bevelTemplate, TONES, mixHex } from './ship-look.js';
+import { softMat, roofMat, roofStep, unlitMat, bevelTemplate, TONES, mixHex } from './ship-look.js';
 import { compose, makeMaterials, mergeLit, mulberry as pmul } from './ship-parts.js';
 import { storeMenu, resourceItem, RESOURCE_BASE } from './ship-items.js';
 import * as lingo from './ship-lingo.js';
@@ -144,7 +144,7 @@ export function createVillage(engine, u, opts) {
   }
 
   // ── geometry buffers (vertex-coloured, flat shaded by baked normals) ──
-  const LP = [], LC = [], EP = [], EC = [];
+  const LP = [], LC = [], EP = [], EC = [], RP = [], RC = [], RF = [], RY = [];      // RP/RC = the roof group (B-A13 cutaway); RF = per-vertex hut footprint (cx, cz, hx, hz), RY = head must be under this y
   const LDIR = vec(-0.45, 0.8, 0.35).normalize(), col = new T.Color();
   const lush = biome === 'lush';
   const rgb = (hex) => { col.set(hex); return [col.r, col.g, col.b]; };      // ship-look.js TONES (the violet-anchored ramp): a hut is wall + roof + one accent (the wood), nothing else
@@ -164,7 +164,7 @@ export function createVillage(engine, u, opts) {
   }
   function rboxG(P, C, x0, y0, z0, x1, y1, z1, cc, rad, m) { pushBox(P, C, x0, y0, z0, x1, y1, z1, cc, rad, m, 0.94 + rng() * 0.1); }
   function quad(P, C, a, b, c, d, cc, n, k) { tri(P, C, a, b, c, cc, n[0], n[1], n[2], k); tri(P, C, a, c, d, cc, n[0], n[1], n[2], k); }
-  function boxG(P, C, x0, y0, z0, x1, y1, z1, cc, bottom) { rboxG(P, C, x0, y0, z0, x1, y1, z1, cc); }
+  function boxG(P, C, x0, y0, z0, x1, y1, z1, cc, bottom, m) { rboxG(P, C, x0, y0, z0, x1, y1, z1, cc, undefined, m); }
   const mkBox = (name, x0, y0, z0, x1, y1, z1) => ({ name, min: vec(x0, y0, z0), max: vec(x1, y1, z1), solid: true, indestructible: true });
   const tint = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
   const walls = [], floorRects = [];
@@ -268,7 +268,7 @@ export function createVillage(engine, u, opts) {
     const yb = Math.max(h.hi, groundAt(dr.front[0], dr.front[1]), groundAt(cx, cz)), y0 = yb - FOUND, y1 = yb + tm.h, wc = tint(WALL, 0.9 + rng() * 0.2);
     h.yb = yb; h.door = dr;
     const hw = [];
-    const wb = (nm, x0, z0, x1, z1, ya, yc) => { const b = mkBox('hut' + h.idx + '-' + nm, x0, ya == null ? y0 : ya, z0, x1, yc == null ? y1 : yc, z1); hw.push(b); walls.push(b); boxG(LP, LC, x0, b.min.y, z0, x1, b.max.y, z1, wc); return b; };
+    const wb = (nm, x0, z0, x1, z1, ya, yc) => { const b = mkBox('hut' + h.idx + '-' + nm, x0, ya == null ? y0 : ya, z0, x1, yc == null ? y1 : yc, z1); hw.push(b); walls.push(b); boxG(LP, LC, x0, b.min.y, z0, x1, b.max.y, z1, wc, null, nm.length > 1 ? 1 : 2); return b; };      // B-A13 budget: full walls m=2, the door-side pieces (a / b / l) m=1
     const doorOn = (s) => h.side === s;
     // z walls (full width) and x walls (between them); the door side is split around the gap + a lintel
     const zWall = (nm, zA, zB, isDoor) => {
@@ -298,15 +298,16 @@ export function createVillage(engine, u, opts) {
     const pt = (a, b, y) => (ax ? [cx + a, y, cz + b] : [cx + b, y, cz + a]);
     const rn = (p0, p1, p2) => { const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2], vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; const mx = (p0[0] + p1[0] + p2[0]) / 3 - cx, mz = (p0[2] + p1[2] + p2[2]) / 3 - cz; if (nx * mx + nz * mz + ny * 0.2 < 0) { nx = -nx; ny = -ny; nz = -nz; } return [nx, ny, nz]; };
     const rq = (p0, p1, p2, p3, k) => { quad(LP, LC, p0, p1, p2, p3, rc, rn(p0, p1, p2), k); };
-    { const rh2 = Math.min(hb * 0.62, tm.roof === 'pyramid' ? hb * 0.9 : hb * 0.62);      // look rev 28: a soft loaf / dome roof with curved eaves instead of a pitched box
-      rboxG(LP, LC, cx - (ax ? ha : hb), yR - 0.3 * rh2, cz - (ax ? hb : ha), cx + (ax ? ha : hb), yR + 1.3 * rh2, cz + (ax ? hb : ha), rc, 0.78 * rh2, 3); }
+    { const rh2 = Math.min(hb * 0.62, tm.roof === 'pyramid' ? hb * 0.9 : hb * 0.62), r0 = RP.length;      // look rev 28: a soft loaf / dome roof with curved eaves instead of a pitched box
+      rboxG(RP, RC, cx - (ax ? ha : hb), yR - 0.3 * rh2, cz - (ax ? hb : ha), cx + (ax ? ha : hb), yR + 1.3 * rh2, cz + (ax ? hb : ha), rc, 0.78 * rh2, 2);
+      for (let i = r0; i < RP.length; i += 3) { RF.push(cx, cz, hx - TW / 2, hz - TW / 2); RY.push(y1); } }
     // 2026-11-05: the hut FLOOR is a drawn slab (top = yb) AND the foot collision surface (village.solid.floors -> ship.js mFloor): inside the walls plus a doorstep out to door.front,
     // so the visible floor and the walkable floor are the same numbers and the sill is flush (yb = the highest ground under the hut, the terrain never pokes through).
     { const fx0 = cx - hx + TW, fx1 = cx + hx - TW, fz0 = cz - hz + TW, fz1 = cz + hz - TW, fy = yb - 0.3, pc = tint(ROOF, 1.3);
-      boxG(LP, LC, fx0, fy, fz0, fx1, yb, fz1, pc); floorRects.push({ x0: fx0, x1: fx1, z0: fz0, z1: fz1, top: yb });
+      rng(); fbox(LP, LC, fx0, fy, fz0, fx1, yb, fz1, pc); floorRects.push({ x0: fx0, x1: fx1, z0: fz0, z1: fz1, top: yb });
       const dx0 = Math.min(dr.c[0], dr.front[0]), dx1 = Math.max(dr.c[0], dr.front[0]), dz0 = Math.min(dr.c[1], dr.front[1]), dz1 = Math.max(dr.c[1], dr.front[1]), sw = DOOR_W / 2 + 0.1;
       const sx0 = dr.d[0] !== 0 ? dx0 - TW : dx0 - sw, sx1 = dr.d[0] !== 0 ? dx1 + TW : dx1 + sw, sz0 = dr.d[1] !== 0 ? dz0 - TW : dz0 - sw, sz1 = dr.d[1] !== 0 ? dz1 + TW : dz1 + sw;
-      boxG(LP, LC, sx0, fy, sz0, sx1, yb, sz1, pc); floorRects.push({ x0: sx0, x1: sx1, z0: sz0, z1: sz1, top: yb }); }
+      rng(); fbox(LP, LC, sx0, fy, sz0, sx1, yb, sz1, pc); floorRects.push({ x0: sx0, x1: sx1, z0: sz0, z1: sz1, top: yb }); }
     furnish(h, dr, yb, y1);
     h.walls = hw;
     h.boxOut = { min: [cx - hx, y0, cz - hz], max: [cx + hx, y1 + 0.35, cz + hz] };
@@ -371,12 +372,14 @@ export function createVillage(engine, u, opts) {
   // ── meshes: ONE lit (day) + ONE emissive (windows / stall lamps, night-bright) ──
   function mkGeo(P, C) { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('color', new T.Float32BufferAttribute(C, 3)); if (P.N && P.N.length === P.length) g.setAttribute('normal', new T.Float32BufferAttribute(P.N, 3)); g.computeBoundingSphere(); return g; }
   const litMat = softMat(T), emiMat = unlitMat(T, { vertexColors: true, side: T.DoubleSide, toneMapped: false });
+  const roofM = roofMat(T), roofGeo = mkGeo(RP, RC); roofGeo.setAttribute('aRf', new T.Float32BufferAttribute(RF, 4)); roofGeo.setAttribute('aRy', new T.Float32BufferAttribute(RY, 1));
+  const roofMesh = new T.Mesh(roofGeo, roofM); roofMesh.name = 'village-roof'; roofMesh.frustumCulled = false;
   const litMesh = new T.Mesh(mkGeo(LP, LC), litMat), emiMesh = new T.Mesh(mkGeo(EP, EC), emiMat);
   litMesh.name = 'village-day'; emiMesh.name = 'village-glow'; litMesh.frustumCulled = false; emiMesh.frustumCulled = false; emiMesh.renderOrder = 1;
   const syncFn = typeof opts.sync === 'function' ? opts.sync : null;      // 2026-11-05: ps.sync at render time (no one-frame spin slip of the ride group)
   const hookRide = (root) => { if (syncFn) root.traverse((o) => { if (o.isMesh) o.onBeforeRender = syncFn; }); };
-  litMesh.onBeforeRender = emiMesh.onBeforeRender = syncFn || litMesh.onBeforeRender;
-  group.add(litMesh); group.add(emiMesh);
+  litMesh.onBeforeRender = emiMesh.onBeforeRender = roofMesh.onBeforeRender = syncFn || litMesh.onBeforeRender;
+  group.add(litMesh); group.add(emiMesh); group.add(roofMesh);
   // ── animated parts (own small meshes on the shared lit material): a hinged leaf per hut, the swinging bell, the well splash ──
   const aP = [], aC = [], one = [1, 1, 1];
   const leaf = (P, C, x0, y0, z0, x1, y1, z1, cc, rad) => pushBox(P, C, x0, y0, z0, x1, y1, z1, cc, rad, 1, 1);
@@ -402,7 +405,7 @@ export function createVillage(engine, u, opts) {
     const bm = mkMesh(P, C, 'bell'); bellG.add(bm); group.add(bellG); }
   let bellT = 99, splash = null, splashT = 99;
   const waterItem = resourceItem('ice', pn.name || pid);
-  const tris = (LP.length + EP.length) / 9;
+  const tris = (LP.length + EP.length + RP.length) / 9;
   let nightV = -1;
   function setNight(n) {
     n = Math.max(0, Math.min(1, n)); if (Math.abs(n - nightV) < 0.01) return; nightV = n;
@@ -412,7 +415,7 @@ export function createVillage(engine, u, opts) {
 
   // ── villagers ──
   const vname = lingo.name(seed ^ 0x5151);
-  if (huts.length < 4) { litMat.dispose(); emiMat.dispose(); litMesh.geometry.dispose(); emiMesh.geometry.dispose(); return null; }
+  if (huts.length < 4) { litMat.dispose(); emiMat.dispose(); roofM.dispose(); roofGeo.dispose(); litMesh.geometry.dispose(); emiMesh.geometry.dispose(); return null; }
   const nVill = 6 + Math.floor(rng() * 5);      // 2026-10-14: 6-10 villagers (several share a hut), always out and about by day
   const roleOrder = ['elder', 'trader', 'farmer', 'farmer', 'kid', 'farmer', 'kid', 'farmer', 'elder', 'kid'];
   const villagers = [];
@@ -546,7 +549,7 @@ export function createVillage(engine, u, opts) {
   const events = [];
   const village = {
     id: pid, name: vname, group, anchor, radius: 44 * BIG, huts: null, walls, well: { pos: [0, wellY, 0], box: wellBoxes }, bell, plots, stall, torches, villagers, golums, threat: null, events,
-    scanColor: 0xFFC060, lastMarket: null, stats: { tris, draws: 2 }, night: 0, near: null,
+    roofMat: roofM, scanColor: 0xFFC060, lastMarket: null, stats: { tris, draws: 3 }, night: 0, near: null,
     toParent, toLocal, groundAt, market, setNight, stockOf: () => stock,
     solid: null, poi: null,
   };
@@ -643,6 +646,8 @@ export function createVillage(engine, u, opts) {
     const tm = ctx.t != null ? ctx.t : Date.now() / 1000, haveP = !!ctx.player;
     let px = 0, pz = 0, py = 0, pd = 1e12;
     if (haveP) { toLocal(ctx.player, vLocal); px = vLocal.x; py = vLocal.y; pz = vLocal.z; pd = anchor.pos.distanceTo(ctx.player); }
+    { let ins = false; if (haveP) for (const h of huts) if (Math.abs(px - h.cx) < h.hx - TW / 2 && Math.abs(pz - h.cz) < h.hz - TW / 2 && py + 1.3 < h.yb + h.tm.h) { ins = true; break; }      // B-A13 cutaway: head (feet + 1.3 m) inside a hut footprint under its ceiling
+      roofStep(roofM, dt, px, haveP ? py + 1.3 : -1e9, pz, ins); }
     bellT += dt; bellG.rotation.x = bellT < 9 ? 0.6 * Math.exp(-bellT * 0.8) * Math.sin(bellT * 8.4) : 0;      // the bell swings out over ~9 s
     stepSplash(dt);
     const act = pd < VILL_ACT_L * Lw + 60 * u;
@@ -783,7 +788,7 @@ export function createVillage(engine, u, opts) {
     for (const v of villagers) if (v.human) { try { v.human.dispose(); } catch (e) { /* ignore */ } }
     for (const g of golums) if (g.M) g.M.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     doorGeo.dispose(); bellG.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); if (splash) { splash.geo.dispose(); splash.mat.dispose(); }
-    litMesh.geometry.dispose(); emiMesh.geometry.dispose(); litMat.dispose(); emiMat.dispose();
+    litMesh.geometry.dispose(); emiMesh.geometry.dispose(); roofGeo.dispose(); litMat.dispose(); emiMat.dispose(); roofM.dispose();
     if (group.parent) group.parent.remove(group);
   };
   return village;

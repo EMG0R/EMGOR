@@ -84,6 +84,9 @@ function makeSoup(T) {
         nv.subVectors(t[1], t[0]).cross(v.subVectors(t[2], t[0])).normalize(); for (let k = 0; k < 3; k++) nrm.push(nv.x, nv.y, nv.z);
       }
     },
+    smooth(P, N, hex, br = 1) {                  // B-A13: raw triangles with the caller's smooth normals (fillets / coves)
+      c.set(hex); for (let i = 0; i < P.length; i += 3) { pos.push(P[i], P[i + 1], P[i + 2]); nrm.push(N[i], N[i + 1], N[i + 2]); col.push(c.r * br, c.g * br, c.b * br); }
+    },
     // centre box with optional Euler rotation
     cbox(w, h, d, cx, cy, cz, hex, br = 1, rx = 0, ry = 0, rz = 0) {
       e.set(rx, ry, rz); q.setFromEuler(e); p.set(cx, cy, cz);
@@ -296,31 +299,38 @@ export function createStation(engine, L, opts) {
     // ── hangar shell ──
     B.bx(-WO, WO, -1.0, 0, zR - 1, zF, C.floor, 0.8);                           // floor slab (walkable top)
     B.bx(-WO, -HW, 0, HH + 1, zR - 1, zF, C.wall); B.bx(HW, WO, 0, HH + 1, zR - 1, zF, C.wall);
-    B.bx(-WO, WO, HH, HH + 1, zR - 1, zF, C.hull2);                              // ceiling
+    B.bx(-WO, WO, HH, HH + 1, zR - 1, zF, C.wall, 0.8);                              // ceiling (B-A13: the hangar is two tones, wall + floor, plus the accent)
     B.bx(-HW, HW, 0, HH, zR - 1, zR, C.wall, 0.9);                               // back wall
+    // B-A13 rounded shell: a concave R 0.6 L cove where each side wall and the back wall meet the ceiling (smooth normals, 8 segments). Walls / floor rects unchanged (visual only).
+    { const R = 0.6, SG = 8, P = [], N = [], arc = (i) => i / SG * Math.PI / 2;
+      for (const sx of [-1, 1]) for (let i = 0; i < SG; i++) { const a0 = arc(i), a1 = arc(i + 1), q = (a, z) => [[sx * (HW - R + R * Math.cos(a)), HH - R + R * Math.sin(a), z], [-sx * Math.cos(a), -Math.sin(a), 0]];
+        const A = q(a0, zR), Bq = q(a0, zF), Cq = q(a1, zF), Dq = q(a1, zR); for (const t of [[A, Bq, Cq], [A, Cq, Dq]]) for (const v of t) { P.push(...v[0]); N.push(...v[1]); } }
+      for (let i = 0; i < SG; i++) { const a0 = arc(i), a1 = arc(i + 1), q = (a, x) => [[x, HH - R + R * Math.sin(a), zR + R - R * Math.cos(a)], [0, -Math.sin(a), Math.cos(a)]];
+        const A = q(a0, -HW + R), Bq = q(a0, HW - R), Cq = q(a1, HW - R), Dq = q(a1, -HW + R); for (const t of [[A, Bq, Cq], [A, Cq, Dq]]) for (const v of t) { P.push(...v[0]); N.push(...v[1]); } }
+      B.smooth(P, N, C.wall, 0.8); }
     // mouth bezel: heavy frame
     B.bx(-WO - 0.6, -HW, -1.4, HH + 1.4, zF - 1.2, zF + 0.4, C.hull3); B.bx(HW, WO + 0.6, -1.4, HH + 1.4, zF - 1.2, zF + 0.4, C.hull3);
     B.bx(-WO - 0.6, WO + 0.6, HH, HH + 1.4, zF - 1.2, zF + 0.4, C.hull3);
     B.bx(-WO - 0.6, WO + 0.6, -1.4, -1.0, zF - 1.2, zF + 0.4, C.hull3);
-    E.bx(-HW - 0.12, -HW + 0.02, 0, HH, zF + 0.41, zF + 0.5, C.violet); E.bx(HW - 0.02, HW + 0.12, 0, HH, zF + 0.41, zF + 0.5, C.violet);
-    E.bx(-HW, HW, HH - 0.14, HH, zF + 0.41, zF + 0.5, C.violet); E.bx(-HW, HW, 0, 0.14, zF + 0.41, zF + 0.5, C.cyan);
+    E.bx(-HW - 0.12, -HW + 0.02, 0, HH, zF + 0.41, zF + 0.5, C.mag); E.bx(HW - 0.02, HW + 0.12, 0, HH, zF + 0.41, zF + 0.5, C.mag);
+    E.bx(-HW, HW, HH - 0.14, HH, zF + 0.41, zF + 0.5, C.mag); E.bx(-HW, HW, 0, 0.14, zF + 0.41, zF + 0.5, C.mag);
     // apron lip + landing guide beams
     B.bx(-HW - 0.4, HW + 0.4, -0.5, 0, zF + 0.4, zF + 8, C.hull2);
-    E.bx(-HW, -HW + 0.18, 0.0, 0.05, zF + 0.4, zF + 8, C.cyan); E.bx(HW - 0.18, HW, 0.0, 0.05, zF + 0.4, zF + 8, C.cyan);
+    E.bx(-HW, -HW + 0.18, 0.0, 0.05, zF + 0.4, zF + 8, C.mag); E.bx(HW - 0.18, HW, 0.0, 0.05, zF + 0.4, zF + 8, C.mag);
     E.bx(-0.08, 0.08, 0.0, 0.05, zF + 0.4, zF + 8, C.mag);
     // ceiling light panels, floor lane lines, pad rings
-    for (let z = zR + 2; z < zF - 1; z += 4.2) { E.bx(-1.1, 1.1, HH - 0.06, HH, z, z + 1.6, C.white, 0.9); E.bx(-3.5, -2.4, HH - 0.06, HH, z, z + 1.0, C.cyan, 0.5); E.bx(2.4, 3.5, HH - 0.06, HH, z, z + 1.0, C.cyan, 0.5); }
-    E.bx(-HW + 0.3, -HW + 0.38, 0.0, 0.04, zR + 0.5, zF - 0.3, C.violet, 0.8); E.bx(HW - 0.38, HW - 0.3, 0.0, 0.04, zR + 0.5, zF - 0.3, C.violet, 0.8);
+    for (let z = zR + 2; z < zF - 1; z += 4.2) { E.bx(-1.1, 1.1, HH - 0.06, HH, z, z + 1.6, C.white, 0.9); }      // one white panel row (the cyan side panels are gone)
+    E.bx(-HW + 0.3, -HW + 0.38, 0.0, 0.04, zR + 0.5, zF - 0.3, C.mag, 0.8); E.bx(HW - 0.38, HW - 0.3, 0.0, 0.04, zR + 0.5, zF - 0.3, C.mag, 0.8);
     E.bx(-0.06, 0.06, 0.0, 0.04, zR + 0.5, zF - 0.3, C.mag, 0.6);
-    for (let z = zR + 1; z < zF; z += 2.2) { E.bx(-HW + 0.05, -HW + 0.16, 0.4, 0.5, z, z + 0.9, C.cyan, 0.5); E.bx(HW - 0.16, HW - 0.05, 0.4, 0.5, z, z + 0.9, C.cyan, 0.5); }
+    
     // pads
     padLocal = [new T.Vector3(-1.7, 0.25, zF - 8), new T.Vector3(1.7, 0.25, zF - 8), new T.Vector3(-1.7, 0.25, zF - 16), new T.Vector3(1.7, 0.25, zF - 16)];
     padLocal.forEach((p) => {
-      B.shape(new T.CylinderGeometry(1.15, 1.25, 0.12, 18), C.hull2, new T.Matrix4().makeTranslation(p.x, 0.06, p.z));
+      B.shape(new T.CylinderGeometry(1.15, 1.25, 0.12, 18), C.wall,  new T.Matrix4().makeTranslation(p.x, 0.06, p.z));
       const tm = new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(p.x, 0.14, p.z));
-      E.shape(new T.TorusGeometry(1.0, 0.05, 5, 24), C.cyan, tm);
+      E.shape(new T.TorusGeometry(1.0, 0.05, 5, 24), C.mag, tm);
       E.bx(p.x - 0.5, p.x + 0.5, 0.12, 0.15, p.z - 0.03, p.z + 0.03, C.mag, 0.8); E.bx(p.x - 0.03, p.x + 0.03, 0.12, 0.15, p.z - 0.5, p.z + 0.5, C.mag, 0.8);
-      for (let k = 0; k < 8; k++) { const a = k / 8 * 6.2832 + 0.39; lt(p.x + Math.cos(a) * 1.1, 0.22, p.z + Math.sin(a) * 1.1, 0.07, k % 2 ? C.violet : C.cyan, 4, k / 8, 0.5); }
+      for (let k = 0; k < 8; k++) { const a = k / 8 * 6.2832 + 0.39; lt(p.x + Math.cos(a) * 1.1, 0.22, p.z + Math.sin(a) * 1.1, 0.07, C.mag, 4, k / 8, 0.5); }
     });
     // ── store zone (left wall), map pedestal (right wall), clerk ──
     const cz = zF - 11;
@@ -341,14 +351,14 @@ export function createStation(engine, L, opts) {
     // ── shipyard alcove (back wall): two display pads + sign; bounties screen ──
     const yx = [-2.8, 2.8], yz = zR + 3.2;
     yx.forEach((px, i) => {
-      B.shape(new T.CylinderGeometry(1.5, 1.6, 0.18, 20), C.hull2, new T.Matrix4().makeTranslation(px, 0.09, yz));
-      E.shape(new T.TorusGeometry(1.35, 0.05, 5, 28), i ? C.violet : C.cyan, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(px, 0.2, yz)));
+      B.shape(new T.CylinderGeometry(1.5, 1.6, 0.18, 20), C.wall, new T.Matrix4().makeTranslation(px, 0.09, yz));
+      E.shape(new T.TorusGeometry(1.35, 0.05, 5, 28), C.mag, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(px, 0.2, yz)));
       B.bx(px - 1.5, px + 1.5, 0, 3.2, zR + 0.01, zR + 0.06, C.hull3);
       E.bx(px - 1.5, px + 1.5, 3.2, 3.26, zR + 0.06, zR + 0.1, C.cyan, 0.8);
-      lt(px, 0.24, yz + 1.4, 0.09, i ? C.violet : C.cyan, 4, i * 0.5, 0.5);
+      lt(px, 0.24, yz + 1.4, 0.09, C.mag, 4, i * 0.5, 0.5);
       lay.yard[i].set(px, 1.6, yz); yardHulls[i].position.copy(lay.yard[i]);
     });
-    yardSign.scale.set(5, 0.78, 1); yardSign.position.set(0, 4.4, zR + 0.12);
+    yardSign.scale.set(5, 0.78, 1); yardSign.position.set(0, 3.9, zR + 0.12);      // B-A13: clear of the back cove (starts at y 4.2)
     const qz = cz - 8;
     B.bx(HW - 0.1, HW - 0.04, 0.5, 2.5, qz - 0.95, qz + 0.95, C.hull3); E.bx(HW - 0.14, HW - 0.1, 2.5, 2.56, qz - 0.95, qz + 0.95, C.mag, 0.9);
     questMesh.scale.set(1.8, 2.0, 1); questMesh.position.set(HW - 0.16, 1.5, qz); lay.quest.set(HW - 0.16, 1.5, qz);
@@ -468,8 +478,8 @@ export function createStation(engine, L, opts) {
     // window frames (emissive)
     st.interior.windows.forEach((w) => {
       const t = 0.07;
-      if (w.nx !== 0) { const x0 = w.pos.x - (w.nx > 0 ? 0 : 0.08), x1 = x0 + 0.08; E.bx(x0, x1, w.pos.y + w.h / 2, w.pos.y + w.h / 2 + t, w.pos.z - w.w / 2 - t, w.pos.z + w.w / 2 + t, C.violet, 0.8); E.bx(x0, x1, w.pos.y - w.h / 2 - t, w.pos.y - w.h / 2, w.pos.z - w.w / 2 - t, w.pos.z + w.w / 2 + t, C.violet, 0.8); }
-      else { E.bx(-w.w / 2 - t, w.w / 2 + t, w.pos.y + w.h / 2, w.pos.y + w.h / 2 + t, zR + 0.02, zR + 0.1, C.violet, 0.8); E.bx(-w.w / 2 - t, w.w / 2 + t, w.pos.y - w.h / 2 - t, w.pos.y - w.h / 2, zR + 0.02, zR + 0.1, C.violet, 0.8); }
+      if (w.nx !== 0) { const x0 = w.pos.x - (w.nx > 0 ? 0 : 0.08), x1 = x0 + 0.08; E.bx(x0, x1, w.pos.y + w.h / 2, w.pos.y + w.h / 2 + t, w.pos.z - w.w / 2 - t, w.pos.z + w.w / 2 + t, C.mag, 0.8); E.bx(x0, x1, w.pos.y - w.h / 2 - t, w.pos.y - w.h / 2, w.pos.z - w.w / 2 - t, w.pos.z + w.w / 2 + t, C.mag, 0.8); }
+      else { E.bx(-w.w / 2 - t, w.w / 2 + t, w.pos.y + w.h / 2, w.pos.y + w.h / 2 + t, zR + 0.02, zR + 0.1, C.mag, 0.8); E.bx(-w.w / 2 - t, w.w / 2 + t, w.pos.y - w.h / 2 - t, w.pos.y - w.h / 2, zR + 0.02, zR + 0.1, C.mag, 0.8); }
     });
     const sg = new T.BufferGeometry(); sg.setAttribute('position', new T.Float32BufferAttribute(sp, 3)); sg.setAttribute('uv', new T.Float32BufferAttribute(su, 2)); sg.computeBoundingSphere();
     // sign backlight halo lights

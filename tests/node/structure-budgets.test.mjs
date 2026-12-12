@@ -22,9 +22,9 @@ if (real) {
   // hut: marginal tris per added hut (same planet id, density 0.4 -> 4 huts vs 1.6 -> 8 huts); includes the furnished interior (bed, chest, table, stools, shelf, rug, lamp) + door leaf
   const vil = (d) => V.createVillage(engine, 1, { planetNode: { id: 'c', biome: 'lush', radius: 1e6, floor: () => 1e6 }, L: 20, density: d });
   const lo = vil(0.4), hi = vil(1.6), per = Math.round((hi.stats.tris - lo.stats.tris) / (hi.huts.length - lo.huts.length));
-  budget('hut (marginal per hut, furnished)', per, 1500, 'js/ship-village.js:210 hut interior props (bed/chest/table/stools/shelf/rug/lamp) push a hut to ~2.5k tris');
+  budget('hut (marginal per hut, furnished)', per, 1500);      // B-A13: 2516 -> 1456 (roof m=2, door-side wall pieces m=1, flat floor slabs)
   const hub = Hb.createHub(engine, 1, { planetNode: { id: 'p1', biome: 'lush', radius: 100 } });
-  budget('hub', hub.stats.tris, 16000, 'js/ship-hub.js:313 hub total is 16014, 14 over');
+  budget('hub', hub.stats.tris, 15500);      // B-A13: 16014 -> 15062 (bones / skulls / cobwebs removed, ceiling coves + R 0.5 skirting in every room)
   const rig = HM.createHuman(THREE, { color: 0x8FD06A, role: 'farmer', lod: 'villager' });
   budget('villager LOD rig', rig.group.userData.tris, 800, 'js/ship-human.js:484 villager LOD is 1216 tris against the 800 target (VILLAGER_TRI_BUDGET is 1800)');
   test(`villager LOD under VILLAGER_TRI_BUDGET (${rig.group.userData.tris} <= ${GC.VILLAGER_TRI_BUDGET})`, () => assert.ok(rig.group.userData.tris <= GC.VILLAGER_TRI_BUDGET));

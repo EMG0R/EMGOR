@@ -142,7 +142,7 @@ let gpuFlags = [];
 // ---------- run ----------
 async function runBatch(ids, norender) {
   await ensureReady(norender);
-  const idsJ = JSON.stringify(ids.filter((i) => i !== 'interior' && i !== 'subplanet' && i !== 'catch' && i !== 'hud'));
+  const idsJ = JSON.stringify(ids.filter((i) => i !== 'interior' && i !== 'subplanet' && i !== 'catch' && i !== 'hud' && i !== 'npc' && i !== 'roof' && i !== 'station'));
   const withInterior = ids.includes('interior');
   await evalJs(`(function(){ window.__gres = null; (async function(){
     var out = {};
@@ -153,7 +153,10 @@ async function runBatch(ids, norender) {
     ${withInterior ? `var _t0 = performance.now(); var m = await import('./js/ship-interior-tests.js'); try { out.interior = await m.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.interior = { pass: false, error: String(e && e.stack || e) }; } out.interior.seconds = +((performance.now() - _t0) / 1000).toFixed(1);` : ''}
     ${ids.includes('catch') ? `var _t2 = performance.now(); var mc = await import('./js/ship-catch-tests.js'); try { out.catch = await mc.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.catch = { pass: false, error: String(e && e.stack || e) }; } out.catch.seconds = +((performance.now() - _t2) / 1000).toFixed(1);` : ''}
     ${ids.includes('subplanet') ? `var _t1 = performance.now(); var ms = await import('./js/ship-subplanet-tests.js'); try { out.subplanet = await ms.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.subplanet = { pass: false, error: String(e && e.stack || e) }; } out.subplanet.seconds = +((performance.now() - _t1) / 1000).toFixed(1);` : ''}
+    ${ids.includes('npc') ? `var _t4 = performance.now(); var mn = await import('./js/ship-npc-tests.js'); try { out.npc = await mn.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.npc = { pass: false, error: String(e && e.stack || e) }; } out.npc.seconds = +((performance.now() - _t4) / 1000).toFixed(1);` : ''}
     ${ids.includes('hud') ? `var _t3 = performance.now(); var mh = await import('./js/ship-hud-tests.js'); try { out.hud = await mh.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.hud = { pass: false, error: String(e && e.stack || e) }; } out.hud.seconds = +((performance.now() - _t3) / 1000).toFixed(1);` : ''}
+    ${ids.includes('roof') ? `var _t5 = performance.now(); var mr = await import('./js/ship-roof-tests.js'); try { out.roof = await mr.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.roof = { pass: false, error: String(e && e.stack || e) }; } out.roof.seconds = +((performance.now() - _t5) / 1000).toFixed(1);` : ''}
+    ${ids.includes('station') ? `var _t6 = performance.now(); var mst = await import('./js/ship-station-tests.js'); try { out.station = await mst.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.station = { pass: false, error: String(e && e.stack || e) }; } out.station.seconds = +((performance.now() - _t6) / 1000).toFixed(1);` : ''}
     return out;
   })().then(function(r){ window.__gres = r; }, function(e){ window.__gres = { __error: String(e && e.stack || e) }; }); return 1; })()`, false);
   const t0 = Date.now();
@@ -355,12 +358,15 @@ async function main() {
   let ids = ONLY ? ONLY.split(',').map((s) => s.trim()).filter(Boolean) : flag('full') ? all : SMOKE;
   const forceRender = flag('render');
   const groups = [];   // [{render, ids}]
-  const nr = ids.filter((i) => i !== 'catch' && i !== 'hud' && !forceRender && !NEED_PIXELS.has(i)), rn = ids.filter((i) => i !== 'interior' && (forceRender || NEED_PIXELS.has(i)));
+  const nr = ids.filter((i) => i !== 'catch' && i !== 'hud' && i !== 'npc' && i !== 'roof' && i !== 'station' && !forceRender && !NEED_PIXELS.has(i)), rn = ids.filter((i) => i !== 'interior' && (forceRender || NEED_PIXELS.has(i)));
   const inter = ids.includes('interior'); nr.splice(nr.indexOf('interior') >= 0 ? nr.indexOf('interior') : nr.length, nr.indexOf('interior') >= 0 ? 1 : 0);
   for (let i = 0; i < nr.length; i += BATCH) groups.push({ render: false, ids: nr.slice(i, i + BATCH) });
   for (let i = 0; i < rn.length; i += BATCH) groups.push({ render: true, ids: rn.slice(i, i + BATCH) });
   if (ids.includes('catch')) groups.push({ render: false, ids: ['catch'] });   // B-A07: real-input catch loop on a clean page
+  if (ids.includes('npc')) groups.push({ render: false, ids: ['npc'] });   // B-A12: NPC talk / fight / reward with real keys on a clean page
   if (ids.includes('hud')) groups.push({ render: false, ids: ['hud'] });   // B-A21: HUD skin / one-instruction scenario on a clean page (fresh profile)
+  if (ids.includes('roof')) groups.push({ render: false, ids: ['roof'] });   // B-A13: cutaway roofs (gR1) on a clean page
+  if (ids.includes('station')) groups.push({ render: false, ids: ['station'] });   // B-A25 station scenario, now a runner id
   if (inter) groups.push({ render: false, ids: ['interior'] });   // interior scenario needs a clean page (state from g-tests breaks its flight checks)
 
   const report = { started: new Date().toISOString(), ids, tests: {} };

@@ -11,6 +11,11 @@
 //                                 4-step soft toon ramp on the key and a faint view rim. opts.flat = true derives normals per pixel (geometry with no normal attribute), opts.ambient = the flat ambient floor (0.22; the station hangar uses a brighter one).
 //                                 Binds to ps.shared (uLightDir, uUpW, uFogCol, uFogK, uNight) or globalThis.EMGOR_SKY_UNIFORMS.
 //     NEAR_FADE                   { value } shared uniform: surfaces (not up-facing) closer than value world units to the camera dissolve to ~15 % coverage. ship-foot.js drives it (1.2 H on foot).
+//     roofMat(T, ps, opts)        softMat for a ROOF group (B-A13 cutaway roofs): vertices carry aRf (cx,cz,hx,hz = the footprint, mesh-local metres) + aRy (head must be below this y). While the head is inside the footprint
+//                                 (+ROOF.MARGIN) the whole roof screen-door-dithers to uRoofA (<= ROOF.ALPHA); walls (plain softMat) never fade. opts.unlit = baked vertex colour, no light (hub stone).
+//     roofAttrs(T, geo, cx, cz, hx, hz, yMax)   add the footprint attributes to every vertex of a roof geometry (a per-hut footprint needs one call per hut on its own sub-geometry, or roofAttrAt on a raw array)
+//     roofStep(mat, dt, hx, hy, hz, inside)     driver (called from the structure's own update): head in mesh-local metres (instanced: the group space, the shader undoes instanceMatrix), inside = exact footprint hit.
+//                                 uRoofA eases to ROOF.ALPHA in ROOF.DOWN s and back in ROOF.UP s. roofOpacity(mat) reads it.
 //     glowMat(T, uTime)           the emissive twin (neon, windows, lamps): vertex colour, a slow shimmer, no lighting, no tone map.
 //     unlitMat(T, opts)           MeshBasicMaterial pass-through for baked-light / flat things (hub stone, flames, glass): one place to restyle them.
 //     LOOK                        tunables: STEPS (toon bands, baked into the shader define), SOFT (band edge softness), RIM, and BEVEL { geoMin, softMin, frac, rMax, m }.
@@ -49,10 +54,21 @@ export function tone(role, ps) { const t = tonesOf(palette(ps)); return t[role];
 // ── lit material: the planet light rig (ship-planet LIGHT_GLSL: hemisphere fill + wrapped key + cool moon key + fog) with a soft toon ramp on the key ──
 const VERT = /* glsl */`
 varying vec3 vC; varying vec3 vV; varying vec3 vNw;
+#ifdef ROOF
+attribute vec4 aRf; attribute float aRy; uniform vec3 uHead; uniform float uRoofA; uniform float uRoofM; varying float vRA;
+#endif
 #include <common>
 #include <logdepthbuf_pars_vertex>
 void main(){
   vC = color;
+  #ifdef ROOF
+    vec3 hl = uHead;
+    #ifdef USE_INSTANCING
+      hl = (inverse(instanceMatrix) * vec4(uHead, 1.0)).xyz;
+    #endif
+    vec2 re = abs(hl.xz - aRf.xy) - aRf.zw;
+    vRA = (max(re.x, re.y) < uRoofM && hl.y < aRy) ? uRoofA : 1.0;
+  #endif
   vec4 lp = vec4(position, 1.0);
   vec3 nl = normal;
   #ifdef USE_INSTANCING
@@ -71,11 +87,22 @@ void main(){
 const FRAG_SOFT = /* glsl */`
 uniform vec3 uLight; uniform vec3 uUpW; uniform vec3 uSky; uniform float uFogK; uniform float uNightF; uniform float uRim; uniform float uSoft; uniform float uAmb; uniform float uNear;
 varying vec3 vC; varying vec3 vV; varying vec3 vNw;
+#ifdef ROOF
+varying float vRA;
+#endif
 #include <common>
 #include <logdepthbuf_pars_fragment>
 float toon(float x){ float s = 0.0; for (int i = 1; i < STEPS; i++){ float e = float(i) / float(STEPS); s += smoothstep(e - uSoft, e + uSoft, x); } return s / float(STEPS - 1); }
 void main(){
   #include <logdepthbuf_fragment>
+  #ifdef ROOF
+    if (vRA < 0.999 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > vRA) discard;      // cutaway roof: screen-door dither to uRoofA
+    #ifdef UNLIT
+      gl_FragColor = vec4(vC, 1.0);
+      #include <colorspace_fragment>
+      return;
+    #endif
+  #endif
   vec3 Lw = normalize(uLight), Uw = normalize(uUpW);
   #ifdef FLAT_N
     vec3 Nv = normalize(cross(dFdx(vV), dFdy(vV)));
@@ -118,13 +145,28 @@ export const NEAR_FADE = { value: 0 };      // world units: fade radius around t
 export function softMat(T, ps, opts) {
   opts = opts || {};
   const m = new T.ShaderMaterial({
-    vertexShader: VERT, fragmentShader: FRAG_SOFT, vertexColors: true, side: T.DoubleSide, defines: Object.assign({ STEPS: LOOK.STEPS }, opts.flat ? { FLAT_N: 1 } : {}),
-    uniforms: { uNear: NEAR_FADE, uLight: { value: new T.Vector3(-0.62, 0.52, 0.4).normalize() }, uUpW: { value: new T.Vector3(0, 1, 0) }, uSky: { value: new T.Color(0.36, 0.3, 0.5) }, uFogK: { value: 0 }, uNightF: { value: 0 }, uRim: { value: LOOK.RIM }, uSoft: { value: LOOK.SOFT }, uAmb: { value: opts.ambient != null ? opts.ambient : 0.22 } },
+    vertexShader: VERT, fragmentShader: FRAG_SOFT, vertexColors: true, side: T.DoubleSide, defines: Object.assign({ STEPS: LOOK.STEPS }, opts.flat ? { FLAT_N: 1 } : {}, opts.roof ? { ROOF: 1 } : {}, opts.roof && opts.unlit ? { UNLIT: 1 } : {}),
+    uniforms: { uHead: { value: new T.Vector3(0, -1e9, 0) }, uRoofA: { value: 1 }, uRoofM: { value: ROOF.MARGIN }, uNear: NEAR_FADE, uLight: { value: new T.Vector3(-0.62, 0.52, 0.4).normalize() }, uUpW: { value: new T.Vector3(0, 1, 0) }, uSky: { value: new T.Color(0.36, 0.3, 0.5) }, uFogK: { value: 0 }, uNightF: { value: 0 }, uRim: { value: LOOK.RIM }, uSoft: { value: LOOK.SOFT }, uAmb: { value: opts.ambient != null ? opts.ambient : 0.22 } },
   });
   const S = (ps && ps.shared) || (typeof globalThis !== 'undefined' && globalThis.EMGOR_SKY_UNIFORMS) || null;
   if (S) { const u = m.uniforms; u.uLight = S.uLightDir; u.uUpW = S.uUpW; u.uSky = S.uFogCol; u.uFogK = S.uFogK; u.uNightF = S.uNight; }
   return m;
 }
+export const ROOF = { ALPHA: 0.2, DOWN: 0.16, UP: 0.2, MARGIN: 1.5 };      // cutaway roofs: target coverage while the head is inside, seconds to get there / back, eligibility margin around the footprint (mesh metres)
+export function roofMat(T, ps, opts) { const m = softMat(T, ps, Object.assign({}, opts, { roof: true })); m.userData.roof = true; return m; }
+export function roofAttrs(T, geo, cx, cz, hx, hz, yMax) {
+  const n = geo.attributes.position.count, a = new Float32Array(n * 4), y = new Float32Array(n);
+  for (let i = 0; i < n; i++) { a[i * 4] = cx; a[i * 4 + 1] = cz; a[i * 4 + 2] = hx; a[i * 4 + 3] = hz; y[i] = yMax; }
+  geo.setAttribute('aRf', new T.Float32BufferAttribute(a, 4)); geo.setAttribute('aRy', new T.Float32BufferAttribute(y, 1));
+  return geo;
+}
+export function roofStep(mat, dt, hx, hy, hz, inside) {
+  const u = mat.uniforms; u.uHead.value.set(hx, hy, hz);
+  const a = u.uRoofA.value, to = inside ? ROOF.ALPHA : 1, rate = (1 - ROOF.ALPHA) / (inside ? ROOF.DOWN : ROOF.UP);
+  u.uRoofA.value = a < to ? Math.min(to, a + rate * dt) : Math.max(to, a - rate * dt);
+  return u.uRoofA.value;
+}
+export function roofOpacity(mat) { return mat.uniforms.uRoofA.value; }
 export function glowMat(T, uTime) {
   return new T.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG_GLOW, vertexColors: true, side: T.DoubleSide, uniforms: { uTime: uTime || { value: 0 } } });
 }

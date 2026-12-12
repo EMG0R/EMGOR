@@ -60,7 +60,7 @@ const WT = 0.5, FY = 0.22;              // wall thickness, floor standing height
 function hashStr(s) { let h = 2166136261; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 function mulberry(a) { a |= 0; return function () { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-import { softMat, glowMat, unlitMat, mixHex, rboxEmit, TONES, bevelTemplate, bevelRadius, boxKind, softNormal } from './ship-look.js';
+import { softMat, roofMat, roofAttrs, roofStep, glowMat, unlitMat, mixHex, rboxEmit, TONES, bevelTemplate, bevelRadius, boxKind, softNormal } from './ship-look.js';
 export { rboxEmit };      // the one rounded-box generator lives in ship-look.js; ship-village imports it from here
 
 // ── non-indexed box soup with vertex colours + normals (flat boxes, rounded boxes, cylinders / capsules) ──
@@ -307,7 +307,7 @@ function buildStoreGeomsH(T, opts) {
   // 2026-11-27 (world3): minimalist redesign. Two materials + one accent: WALL (pale shell), FLOOR (mid violet: floor, shelves, counter top, apron) + ACCENT (stock, band, lights). Ceiling 4.2 H,
   // door 1.4 x 2.4 H, aisles 1.6 H, counter 0.9 H. Props kept: shelves (wall + gondolas), counter, one sign. Everything else (fridges, slurpee, coffee, beams, crates, pole sign) is gone.
   const d = opts.dims, { W, D, H, HW, HD } = d, WK = 0.3;
-  const B = makeSoup(T), E = makeSoup(T), walls = [], aisles = [];
+  const B = makeSoup(T), E = makeSoup(T), R = makeSoup(T), walls = [], aisles = [];      // R = the roof group (B-A13 cutaway: ship-look roofMat fades it while the head is inside)
   const MAT_A = TONES.wall, MAT_B = TONES.floor, ACC = TONES.accent;
   const rec = (list, name, w, h, dd, cx, y0, cz) => list.push({ name, min: [cx - w / 2, y0, cz - dd / 2], max: [cx + w / 2, y0 + h, cz + dd / 2] });
   const wall = (name, w, h, dd, cx, y0, cz, hex) => { B.box(w, h, dd, cx, y0, cz, hex); rec(walls, name, w, h, dd, cx, y0, cz); };
@@ -318,7 +318,7 @@ function buildStoreGeomsH(T, opts) {
   E.box(W - 3, 0.02, 0.12, 0, 0.22, d.zS, ACC, 0, 0.6);
   // shell: back, two sides, roof slab; one accent band under the roof edge
   wall('back', W, H, WK, 0, 0.2, -HD + WK / 2, MAT_A); wall('wallL', WK, H, D, -HW + WK / 2, 0.2, 0, MAT_A); wall('wallR', WK, H, D, HW - WK / 2, 0.2, 0, MAT_A);
-  B.rbox(W + 1.0, 0.5, D + 1.0, 0, top, 0, MAT_A, 0.2); rec(walls, 'roof', W + 1.0, 0.5, D + 1.0, 0, top, 0);
+  R.rbox(W + 1.0, 0.5, D + 1.0, 0, top, 0, MAT_A, 0.2); rec(walls, 'roof', W + 1.0, 0.5, D + 1.0, 0, top, 0);
   const bh = 0.3, by = top - bh;
   B.box(W + 0.2, bh, 0.16, 0, by, HD, ACC); B.box(W + 0.2, bh, 0.16, 0, by, -HD, ACC); B.box(0.16, bh, D + 0.2, -HW, by, 0, ACC); B.box(0.16, bh, D + 0.2, HW, by, 0, ACC);
   // front: piers | glass | centre door (1.4 H wide x 2.4 H tall) | glass | lintel
@@ -359,7 +359,7 @@ function buildStoreGeomsH(T, opts) {
   // walkable floors (store-local): tile 0.22, slab 0.2, apron 0.2, pads 0.2: the FLAT top of each slab = the registered rect (inset by the bevel)
   const floors = [{ x0: -(W - 1) / 2, x1: (W - 1) / 2, z0: -(D - 1) / 2, z1: (D - 1) / 2, top: 0.22 }, slabFloor(0, 0, W + 1.6, D + 1.6, 0.2), slabFloor(0, (AZ0 + AZ1) / 2, AW, AZ1 - AZ0, 0.2)];
   if (opts.pads !== false) for (const px of PX) floors.push(slabFloor(px, (PZ0 + PZ1) / 2, PW, PZ1 - PZ0, 0.2));
-  return { body: B.geometry(), emi: E.geometry(), tris: B.tris() + E.tris(), walls, aisles, floors };
+  return { body: B.geometry(), emi: E.geometry(), roof: roofAttrs(T, R.geometry(), 0, 0, HW, HD, top), tris: B.tris() + E.tris() + R.tris(), walls, aisles, floors };
 }
 
 // glass front (two translucent planes either side of the door) + sign planes: facade sign (top strip of the canvas) and the tower board (front and back, lower-left of the canvas)
@@ -413,7 +413,7 @@ BH.SEATS = [];
 for (const z of BH.STOOLS) BH.SEATS.push({ p: [0.05, 0.84, z], f: [-1, 0, 0] });
 for (const [bx, bz, ax] of BH.BOOTHS) for (const sg of [-1, 1]) BH.SEATS.push(ax === 'x' ? { p: [bx, 0.65, bz + sg * 0.95], f: [0, 0, -sg] } : { p: [bx + sg * 0.8, 0.65, bz], f: [-sg, 0, 0] });
 function buildBurgerGeoms(T) {
-  const B = makeSoup(T), E = makeSoup(T), walls = [];
+  const B = makeSoup(T), E = makeSoup(T), R = makeSoup(T), walls = [];
   const WH = TONES.wall, RED = 0xD8312F, DARK = TONES.dark, CHROME = TONES.chrome, CREAM = mixHex(TONES.wall, TONES.accent, 0.35), VINYL = mixHex(RED, TONES.dark, 0.12), TAB = TONES.shelf;      // brand red + the ramp
   const H = BH.H, top = H + 0.2, WX = BH.WX, WZ = BH.WZ, K = 0.3, DWW = 1.0 * HM, DH = 1.6 * HM, SILL = 1.05, WY0 = 0.2 + SILL, WY1 = 2.6;
   const rec = (name, w, h, d, cx, y0, cz) => walls.push({ name, min: [cx - w / 2, y0, cz - d / 2], max: [cx + w / 2, y0 + h, cz + d / 2] });
@@ -436,7 +436,7 @@ function buildBurgerGeoms(T) {
   B.box(2 * WX + 0.15, 0.5, 0.1, 0, 0.2, -WZ - 0.02, RED); B.box(0.1, 0.5, 2 * WZ + 0.15, -WX - 0.02, 0.2, 0, RED); B.box(0.1, 0.5, 2 * WZ + 0.15, WX + 0.02, 0.2, 0, RED);
   B.box(dx0 + WX + 0.1, 0.5, 0.1, (dx0 - WX) / 2, 0.2, WZ + 0.02, RED); B.box(WX - dx1 + 0.1, 0.5, 0.1, (WX + dx1) / 2, 0.2, WZ + 0.02, RED);
   B.box(2 * WX + 0.2, 0.25, 2 * WZ + 0.2, 0, top - 0.32, 0, RED);
-  B.rbox(2 * WX + 1.0, 0.5, 2 * WZ + 1.0, 0, top, 0, WH, 0.2); B.rbox(2 * WX + 1.2, 0.1, 2 * WZ + 1.2, 0, top + 0.5, 0, RED, 0.05, 0, 1, 1);
+  R.rbox(2 * WX + 1.0, 0.5, 2 * WZ + 1.0, 0, top, 0, WH, 0.2); R.rbox(2 * WX + 1.2, 0.1, 2 * WZ + 1.2, 0, top + 0.5, 0, RED, 0.05, 0, 1, 1);
   // window: chrome trim + neon outline + OPEN (plane in bGeo) + service ledge
   B.box(1.9, 0.07, 0.1, BH.WIN_X, WY0, WZ + 0.02, CHROME); B.box(1.9, 0.07, 0.1, BH.WIN_X, WY1 - 0.07, WZ + 0.02, CHROME); B.box(0.08, WY1 - WY0, 0.1, wx0, WY0, WZ + 0.02, CHROME); B.box(0.08, WY1 - WY0, 0.1, wx1, WY0, WZ + 0.02, CHROME);
   E.box(1.7, 0.05, 0.05, BH.WIN_X, WY1 - 0.14, WZ + 0.1, 0xFF4A4A); E.box(0.05, WY1 - WY0 - 0.2, 0.05, wx0 + 0.1, WY0 + 0.1, WZ + 0.1, 0xFF4A4A); E.box(0.05, WY1 - WY0 - 0.2, 0.05, wx1 - 0.1, WY0 + 0.1, WZ + 0.1, 0xFF4A4A);
@@ -476,7 +476,7 @@ function buildBurgerGeoms(T) {
   // outside: one picnic table with two stools
   B.rbox(1.6, 0.08, 0.9, -5.2, 0.2 + 0.7, 5.4, WH, 0.04, 0, 1, 1); B.box(0.1, 0.7, 0.1, -5.2, 0.2, 5.4, CHROME); for (const s of [-1, 1]) B.pillar(0.2, 0.06, -5.2 + s * 0.7, 0.2 + 0.4, 5.4 + 0.0, VINYL, null, 8);
   const flat = slabFloor(LOT.cx, LOT.cz, LOT.w, LOT.d, 0.2);
-  return { body: B.geometry(), emi: E.geometry(), tris: B.tris() + E.tris(), walls, floors: [flat, { x0: -4.2, x1: 4.2, z0: -3.15, z1: 3.15, top: 0.22 }] };
+  return { body: B.geometry(), emi: E.geometry(), roof: roofAttrs(T, R.geometry(), 0, 0, WX, WZ, top), tris: B.tris() + E.tris() + R.tris(), walls, floors: [flat, { x0: -4.2, x1: 4.2, z0: -3.15, z1: 3.15, top: 0.22 }] };
 }
 function burgerSignTexture(T) {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
@@ -510,7 +510,7 @@ function burgerSignGeometry(T) {
 //    right HEAL (x +2.8). Local metres, windows at z=+3. ──
 const CVS_WX = 2.8;
 function buildCvsGeoms(T) {
-  const B = makeSoup(T), E = makeSoup(T), walls = [];
+  const B = makeSoup(T), E = makeSoup(T), R = makeSoup(T), walls = [];
   const WH = TONES.wall, RED = 0xD21F2E, DARK = TONES.dark, CONC = mixHex(TONES.floor, TONES.wall, 0.3), CHROME = TONES.chrome, GRN = 0x39E58C;      // brand red / green + the ramp
   const wall = (name, w, h, d, cx, y0, cz, hex) => { B.box(w, h, d, cx, y0, cz, hex); walls.push({ name, min: [cx - w / 2, y0, cz - d / 2], max: [cx + w / 2, y0 + h, cz + d / 2] }); };
   B.rbox(17, 2.3, 15, 0, -2.2, 2.6, ASPHALT, 0.7); B.slab(0, 2.6, 16 + 2 * SL_B, 14 + 2 * SL_B, 0.2, SL_T, SL_B, 1.6, CONC, 1.6);                    // foundation (top 0.1, hidden) + concrete lot as a Q55 pill slab: its flat top (outline inset by SL_B) = the registered floor rect -8..8 x -4.4..9.6 at 0.2 (B-A14: the old rbox lot read 0.03 H under the registered floor)
@@ -521,7 +521,7 @@ function buildCvsGeoms(T) {
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.pillar(0.55, 3.45, sx * 4.98, 0.2, sz * 2.98, WH, null, 14);   // look rev 28: round corner columns
   B.rbox(10.2, 0.5, 6.2, 0, 0.2, 0, RED, 0.22);                  // red base band
   B.box(10.3, 0.22, 6.3, 0, 2.98, 0, RED);                // red stripe under the roof
-  B.rbox(10.6, 0.3, 6.6, 0, 3.6, 0, WH, 0.14); B.rbox(10.8, 0.12, 6.8, 0, 3.9, 0, RED, 0.058, 0, 1, 1);                          // flat roof + red cap
+  R.rbox(10.6, 0.3, 6.6, 0, 3.6, 0, WH, 0.14); R.rbox(10.8, 0.12, 6.8, 0, 3.9, 0, RED, 0.058, 0, 1, 1);                          // flat roof + red cap
   for (const s of [-1, 1]) {
     const x = s * CVS_WX;
     B.box(2.6, 0.14, 0.1, x, 2.5, 3.04, CHROME); B.box(2.6, 0.14, 0.1, x, 1.25, 3.04, CHROME);          // chrome window trim
@@ -542,7 +542,7 @@ function buildCvsGeoms(T) {
   B.pillar(0.17, 6.2, 7.2, 0.2, 5.5, RED, 'dome', 10); B.rbox(2.0, 2.0, 0.3, 7.2, 5.9, 5.5, DARK, 0.14, 0, 1, 1);
   E.box(1.5, 0.45, 0.1, 7.2, 6.9, 5.68, 0xFF3A4A); E.box(0.45, 1.5, 0.1, 7.2, 6.4, 5.68, 0xFF3A4A);          // lit red cross on the pylon (vertical + horizontal arm)
   for (const [tx, tz] of [[-5.5, 7.6], [4.6, 8.2]]) { B.rbox(1.1, 0.1, 1.1, tx, 0.55, tz, WH, 0.05, 0, 1, 1); B.box(0.16, 0.35, 0.16, tx, 0.2, tz, CHROME); }   // two waiting benches' tops
-  return { body: B.geometry(), emi: E.geometry(), tris: B.tris() + E.tris(), walls, floors: [{ x0: -8, x1: 8, z0: -4.4, z1: 9.6, top: 0.2 }] };
+  return { body: B.geometry(), emi: E.geometry(), roof: roofAttrs(T, R.geometry(), 0, 0, 5, 3, 3.6), tris: B.tris() + E.tris() + R.tris(), walls, floors: [{ x0: -8, x1: 8, z0: -4.4, z1: 9.6, top: 0.2 }] };
 }
 function cvsSignTexture(T) {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
@@ -608,7 +608,7 @@ function makeAssets(T, dims) {
   const uniformsT = { value: 0 };
   const A = {
     uniformsT, geoms: null, burger: null,
-    matBody: softMat(T, null),
+    matBody: softMat(T, null), matRoof: roofMat(T, null), matRoofB: roofMat(T, null), matRoofC: roofMat(T, null),      // roof groups: 7/11 (instanced), Burger, CVS each own a fade state
     matEmi: glowMat(T, uniformsT),
     matGlass: unlitMat(T, { color: 0xA8ECFF, transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide }),
     signTex: null, matSign: null, signGeo: null, glassGeo: null, bTex: null, bMat: null, bGeo: null, cvs: null, cTex: null, cMat: null, cGeo: null,
@@ -628,9 +628,9 @@ function makeAssets(T, dims) {
     return A.cvs;
   };
   A.dispose = () => {
-    A.geoms.body.dispose(); A.geoms.emi.dispose(); A.matBody.dispose(); A.matEmi.dispose(); A.matGlass.dispose(); A.matSign.dispose(); A.signTex.dispose(); A.signGeo.dispose(); A.glassGeo.dispose();
-    if (A.burger) { A.burger.body.dispose(); A.burger.emi.dispose(); A.bTex.dispose(); A.bMat.dispose(); A.bGeo.dispose(); A.burger = null; }
-    if (A.cvs) { A.cvs.body.dispose(); A.cvs.emi.dispose(); A.cTex.dispose(); A.cMat.dispose(); A.cGeo.dispose(); A.cvs = null; }
+    if (A.geoms.roof) A.geoms.roof.dispose(); A.geoms.body.dispose(); A.geoms.emi.dispose(); A.matBody.dispose(); A.matRoof.dispose(); A.matRoofB.dispose(); A.matRoofC.dispose(); A.matEmi.dispose(); A.matGlass.dispose(); A.matSign.dispose(); A.signTex.dispose(); A.signGeo.dispose(); A.glassGeo.dispose();
+    if (A.burger) { A.burger.roof.dispose(); A.burger.body.dispose(); A.burger.emi.dispose(); A.bTex.dispose(); A.bMat.dispose(); A.bGeo.dispose(); A.burger = null; }
+    if (A.cvs) { A.cvs.roof.dispose(); A.cvs.body.dispose(); A.cvs.emi.dispose(); A.cTex.dispose(); A.cMat.dispose(); A.cGeo.dispose(); A.cvs = null; }
   };
   return A;
 }
@@ -848,6 +848,7 @@ export function createStandaloneStore(THREE, opts) {
   const group = new T.Group(); group.name = 'standalone-store';
   const body = new T.Mesh(A.geoms.body, A.matBody), emi = new T.Mesh(A.geoms.emi, A.matEmi), sign = new T.Mesh(A.signGeo, A.matSign), glass = new T.Mesh(A.glassGeo, A.matGlass);
   [body, emi, sign, glass].forEach((m) => { m.frustumCulled = false; group.add(m); });
+  if (A.geoms.roof) { const rf = new T.Mesh(A.geoms.roof, A.matRoof); rf.frustumCulled = false; group.add(rf); }
   glass.renderOrder = 2;
   const humans = new T.Group(); humans.name = 'store-humans'; group.add(humans);
   const crowd = createCrowd(T, humans, { id: opts.id || 'store', lex: opts.lex != null ? opts.lex : hashStr(opts.id || 'store'), shoppers: opts.shoppers, dealers: opts.dealers, known: opts.known, dims: CD });
@@ -866,6 +867,7 @@ export function createCvsProp(THREE, assets) {
   const group = new T.Group(); group.name = 'pokemans-cvs-prop';
   const body = new T.Mesh(cg.body, assets.matBody), emi = new T.Mesh(cg.emi, assets.matEmi), sign = new T.Mesh(assets.cGeo, assets.cMat);
   [body, emi, sign].forEach((m) => { m.frustumCulled = false; group.add(m); });
+  if (cg.roof) { const rf = new T.Mesh(cg.roof, assets.matRoofC); rf.frustumCulled = false; group.add(rf); }
   return { group, walls: boxV(T, cg.walls), reviveLocal: new T.Vector3(-CVS_WX, FY, 5.4), healLocal: new T.Vector3(CVS_WX, FY, 5.4), tris: cg.tris + 12 };
 }
 export const STORE_DIMS = { W: PD.W, D: PD.D, H: PD.H, floorY: FY, halfW: PD.HW, halfD: PD.HD, compact: { W: CD.W, D: CD.D, H: CD.H, halfD: CD.HD, npcSpot: { x: CD.cX, z: CD.cZ - 2.4 }, counter: { x: CD.cX, z: CD.cZ + 2.1 } } };
@@ -1009,7 +1011,7 @@ export function createWorld(THREE, ps, L, mods) {
   const world = { group, stores: [], shards: [], nearStore: null, nearBurger: null, nearCvs: null, nearNpc: null, burgerHouse: null, cvs: null, onShard: null, onBusted: null, onCopSay: null, heat: 0, cart: [], lastCheckout: [], heatStore: null, resources: [], resGas: false, node: null, storeTris: 0, burgerTris: 0, known: new Set() };
 
   let A = null, matShard = null, shardGeo = null;
-  let bodies = null, emis = null, signs = null, glasses = null, shardMesh = null;
+  let bodies = null, roofs = null, emis = null, signs = null, glasses = null, shardMesh = null;
   let shelfShared = null;
   let cvs = null, cvsSite = null;                           // Q14 POKEMANS CVS: { node, matrix }; cvsSite = { id, dir } set by ship.js (setCvsSite)
   let burger = null;                                        // { node, meshes[], matrix, ... }
@@ -1022,7 +1024,7 @@ export function createWorld(THREE, ps, L, mods) {
   function ensureShared() {
     if (A) return;
     A = makeAssets(T, PD); world.storeTris = A.geoms.tris;
-    if (ps && ps.shared) { const u = A.matBody.uniforms, S = ps.shared; u.uLight = S.uLightDir; u.uUpW = S.uUpW; u.uSky = S.uFogCol; u.uFogK = S.uFogK; u.uNightF = S.uNight; }   // look rev 28: one light model for terrain / props / buildings
+    if (ps && ps.shared) { const u = A.matBody.uniforms, S = ps.shared; u.uLight = S.uLightDir; u.uUpW = S.uUpW; u.uSky = S.uFogCol; u.uFogK = S.uFogK; u.uNightF = S.uNight; for (const rm of [A.matRoof, A.matRoofB, A.matRoofC]) { const v = rm.uniforms; v.uLight = S.uLightDir; v.uUpW = S.uUpW; v.uSky = S.uFogCol; v.uFogK = S.uFogK; v.uNightF = S.uNight; } }   // look rev 28: one light model for terrain / props / buildings
     matShard = glowMat(T, A.uniformsT);
     shardGeo = shardGeometry(T);
     resMat = new T.ShaderMaterial({ vertexShader: RES_VERT, fragmentShader: RES_FRAG, vertexColors: true, side: T.DoubleSide, uniforms: { uTime: A.uniformsT, uScan: { value: 0 } } });
@@ -1165,8 +1167,8 @@ export function createWorld(THREE, ps, L, mods) {
     if (cvs || !cvsSite || !world.node || String(world.node.id) !== cvsSite.id || !A) return;
     const cg = A.cvsGeoms();
     const node = new T.Group(); node.name = 'pokemans-cvs'; node.matrixAutoUpdate = false;
-    const body = new T.Mesh(cg.body, A.matBody), emi = new T.Mesh(cg.emi, A.matEmi), sign = new T.Mesh(A.cGeo, A.cMat);
-    [body, emi, sign].forEach((m) => { m.frustumCulled = false; node.add(m); });
+    const body = new T.Mesh(cg.body, A.matBody), emi = new T.Mesh(cg.emi, A.matEmi), sign = new T.Mesh(A.cGeo, A.cMat), roof = new T.Mesh(cg.roof, A.matRoofC);
+    [body, emi, sign, roof].forEach((m) => { m.frustumCulled = false; node.add(m); });
     group.add(node); hookRide(node);
     cvs = { node, matrix: new T.Matrix4() };
     world.cvs = { id: world.node.id + '-cvs', name: 'POKEMANS CVS', pos: new T.Vector3(), reviveWin: new T.Vector3(), healWin: new T.Vector3(), radius: 3.0 * KS, matrix: new T.Matrix4(), unit: KS, floors: cg.floors, walls: boxV(T, cg.walls), tris: cg.tris + 12 };
@@ -1305,15 +1307,15 @@ export function createWorld(THREE, ps, L, mods) {
     const bg = A.burgerGeoms();
     world.burgerTris = bg.tris + 6;
     const node = new T.Group(); node.name = 'burger-house'; node.matrixAutoUpdate = false;
-    const body = new T.Mesh(bg.body, A.matBody), emi = new T.Mesh(bg.emi, A.matEmi), sign = new T.Mesh(A.bGeo, A.bMat);
-    [body, emi, sign].forEach((m) => { m.frustumCulled = false; node.add(m); });
+    const body = new T.Mesh(bg.body, A.matBody), emi = new T.Mesh(bg.emi, A.matEmi), sign = new T.Mesh(A.bGeo, A.bMat), roof = new T.Mesh(bg.roof, A.matRoofB);
+    [body, emi, sign, roof].forEach((m) => { m.frustumCulled = false; node.add(m); });
     const lex = hashStr((world.node ? world.node.id : 'p') + '-lex');
     const humans = new T.Group(); node.add(humans);
     const clerk = makeNpc(T, humans, { id: (world.node ? world.node.id : 'p') + '-burger-clerk', color: ROLE_COLOR.fries, role: 'fries', lex, known: world.known, x: BH.CLERK[0], z: BH.CLERK[1], yaw: -2.4, name: lingo.name(hashStr('fries' + lex)) });
     clerk.say = (ctx, item) => lingo.line(clerk, ctx || 'fries');
     clerk.state.face = 0; clerk.yaw = -2.4;
     group.add(node);
-    burger = { node, meshes: [body, emi, sign], matrix: new T.Matrix4(), clerk, humans };
+    burger = { node, meshes: [body, emi, sign, roof], matrix: new T.Matrix4(), clerk, humans };
     world.burgerHouse = {
       id: (world.node ? world.node.id : 'p') + '-burger', name: 'BURGER HOUSE', pos: new T.Vector3(), windowPos: new T.Vector3(), radius: 5.5 * KS, matrix: new T.Matrix4(), unit: KS,
       clerk: { name: clerk.name, seed: lex, role: 'fries', known: world.known, human: clerk.human, npc: clerk, say: clerk.say, lines: [clerk.say('fries'), clerk.say('greeting'), clerk.say('fries')] },
@@ -1361,15 +1363,15 @@ export function createWorld(THREE, ps, L, mods) {
       buildResources();
       // instanced meshes
       const n = Math.max(1, sites.length);
-      bodies = new T.InstancedMesh(A.geoms.body, A.matBody, n); emis = new T.InstancedMesh(A.geoms.emi, A.matEmi, n); signs = new T.InstancedMesh(A.signGeo, A.matSign, n); glasses = new T.InstancedMesh(A.glassGeo, A.matGlass, n);
+      bodies = new T.InstancedMesh(A.geoms.body, A.matBody, n); emis = new T.InstancedMesh(A.geoms.emi, A.matEmi, n); roofs = new T.InstancedMesh(A.geoms.roof, A.matRoof, n); signs = new T.InstancedMesh(A.signGeo, A.matSign, n); glasses = new T.InstancedMesh(A.glassGeo, A.matGlass, n);
       glasses.renderOrder = 2;
       shardMesh = new T.InstancedMesh(shardGeo, matShard, SHARDS_PER_PLANET);
       const palette = [0x5CE8FF, 0xFF5CE1, 0x8A6CFF];
       world.shards.forEach((s, i) => shardMesh.setColorAt(i, new T.Color(palette[i % 3]).multiplyScalar(1.35)));
       shardMesh.instanceColor.needsUpdate = true;
-      [bodies, emis, signs, glasses, shardMesh].forEach((m) => { m.frustumCulled = false; group.add(m); });
-      bodies.name = 'store-bodies'; emis.name = 'store-emissive'; signs.name = 'store-signs'; glasses.name = 'store-glass'; shardMesh.name = 'shards';
-      bodies.count = emis.count = signs.count = glasses.count = sites.length;
+      [bodies, roofs, emis, signs, glasses, shardMesh].forEach((m) => { m.frustumCulled = false; group.add(m); });
+      bodies.name = 'store-bodies'; roofs.name = 'store-roofs'; emis.name = 'store-emissive'; signs.name = 'store-signs'; glasses.name = 'store-glass'; shardMesh.name = 'shards';
+      bodies.count = roofs.count = emis.count = signs.count = glasses.count = sites.length;
     }
     frames.forEach((f, i) => { sites[i].pad.copy(f.m); sites[i].padR = f.radius; layoutStore(sites[i]); });
     layoutBurger(sites[0]);
@@ -1377,9 +1379,9 @@ export function createWorld(THREE, ps, L, mods) {
     layoutShards(frames);
     layoutResources(frames);
     for (let i = 0; i < sites.length; i++) {
-      bodies.setMatrixAt(i, sites[i].M); emis.setMatrixAt(i, sites[i].M); signs.setMatrixAt(i, sites[i].M); glasses.setMatrixAt(i, sites[i].M);
+      bodies.setMatrixAt(i, sites[i].M); roofs.setMatrixAt(i, sites[i].M); emis.setMatrixAt(i, sites[i].M); signs.setMatrixAt(i, sites[i].M); glasses.setMatrixAt(i, sites[i].M);
     }
-    bodies.instanceMatrix.needsUpdate = emis.instanceMatrix.needsUpdate = signs.instanceMatrix.needsUpdate = glasses.instanceMatrix.needsUpdate = true;
+    bodies.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = emis.instanceMatrix.needsUpdate = signs.instanceMatrix.needsUpdate = glasses.instanceMatrix.needsUpdate = true;
     hookRide(group);
     group.updateMatrixWorld(true);
   }
@@ -1392,8 +1394,8 @@ export function createWorld(THREE, ps, L, mods) {
     if (burger) layoutBurger(sites[0]);
     layoutCvs();
     if (bodies) {
-      for (let i = 0; i < sites.length; i++) { bodies.setMatrixAt(i, sites[i].M); emis.setMatrixAt(i, sites[i].M); signs.setMatrixAt(i, sites[i].M); glasses.setMatrixAt(i, sites[i].M); }
-      bodies.instanceMatrix.needsUpdate = emis.instanceMatrix.needsUpdate = signs.instanceMatrix.needsUpdate = glasses.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < sites.length; i++) { bodies.setMatrixAt(i, sites[i].M); roofs.setMatrixAt(i, sites[i].M); emis.setMatrixAt(i, sites[i].M); signs.setMatrixAt(i, sites[i].M); glasses.setMatrixAt(i, sites[i].M); }
+      bodies.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = emis.instanceMatrix.needsUpdate = signs.instanceMatrix.needsUpdate = glasses.instanceMatrix.needsUpdate = true;
     }
     group.updateMatrixWorld(true);
   }
@@ -1405,8 +1407,8 @@ export function createWorld(THREE, ps, L, mods) {
     if (burger) { if (burger.clerk.human) { try { burger.clerk.human.dispose(); } catch (e) { /* ignore */ } } group.remove(burger.node); burger = null; }
     world.burgerHouse = null; disposeCvs();
     sites = []; world.stores = [];
-    [bodies, emis, signs, glasses, shardMesh].forEach((m) => { if (m) { group.remove(m); m.dispose(); } });
-    bodies = emis = signs = glasses = shardMesh = null;
+    [bodies, roofs, emis, signs, glasses, shardMesh].forEach((m) => { if (m) { group.remove(m); m.dispose(); } });
+    bodies = roofs = emis = signs = glasses = shardMesh = null;
     disposeResources();
   }
 
@@ -1536,9 +1538,24 @@ export function createWorld(THREE, ps, L, mods) {
     return ia;
   };
 
+  // B-A13 cutaway roofs. Head = pl + 1.3 KS along the local up (planet-local). 7/11: the instanced roof shader undoes each site matrix itself, the CPU only needs "inside any site" to drive the one shared fade;
+  // Burger House / CVS are single nodes, so the head is brought into their local metres here. Exact footprint = interior half extents, head below the roof underside.
+  const _hd = new T.Vector3(), _hl = new T.Vector3(), _im = new T.Matrix4();
+  function inFoot(M, hx, hz, yMax, hd) { _hl.copy(hd).applyMatrix4(_im.copy(M).invert()); return Math.abs(_hl.x) < hx && Math.abs(_hl.z) < hz && _hl.y < yMax; }
+  function stepRoofs(dt, pl) {
+    if (!A) return;
+    if (!pl) { roofStep(A.matRoof, dt, 0, -1e9, 0, false); roofStep(A.matRoofB, dt, 0, -1e9, 0, false); roofStep(A.matRoofC, dt, 0, -1e9, 0, false); return; }
+    _hd.copy(pl); if (pl.lengthSq() > 1e-9) _hd.addScaledVector(_up.copy(pl).normalize(), 1.3 * KS);
+    let ins = false; for (const s of sites) if (inFoot(s.M, PD.HW, PD.HD, PD.H + 0.2, _hd)) { ins = true; break; }
+    roofStep(A.matRoof, dt, _hd.x, _hd.y, _hd.z, ins);
+    if (burger) { const l = _hl.copy(_hd).applyMatrix4(_im.copy(burger.matrix).invert()); roofStep(A.matRoofB, dt, l.x, l.y, l.z, inFoot(burger.matrix, BH.WX, BH.WZ, BH.H + 0.2, _hd)); } else roofStep(A.matRoofB, dt, 0, -1e9, 0, false);
+    if (cvs) { const l = _hl.copy(_hd).applyMatrix4(_im.copy(cvs.matrix).invert()); roofStep(A.matRoofC, dt, l.x, l.y, l.z, inFoot(cvs.matrix, 5, 3, 3.6, _hd)); } else roofStep(A.matRoofC, dt, 0, -1e9, 0, false);
+  }
+  world.roofMats = () => (A ? { store: A.matRoof, burger: A.matRoofB, cvs: A.matRoofC } : null);
   world.update = function (t, dt, pl) {
     if (!world.node || !bodies) return;
     A.uniformsT.value = t;
+    stepRoofs(dt, pl);
     // planet rescaled (pilot blend) or outposts re-laid: re-seat everything
     const outs = ps.outposts || [];
     let key = '';
