@@ -5,7 +5,7 @@
 //   createDive() state machine          -> start(t, rock) / cancel() / tick(dt) / phase: 'idle' | 'hold' | 'dive' | 'in' | 'climb'
 //   shouldClimb(distL, R)               -> true once the player is >= 3 R from the micro planet centre
 //   rayHitSphere(...) / pickSphere(n, at, o, d, maxT, tmp) -> nearest-hit sphere index along a ray (rock under the crosshair), -1 if none
-//   push / pop / toSave / fromSave      -> profile.depthStack = [{ planetId, rockIndex }]
+//   push / pop / toSave / fromSave      -> [{ planetId, rockIndex }] (no longer saved in the profile)
 export const HOLD_T = 0.6, DIVE_T = 2, CLIMB_R = 3, MAX_DEPTH = 1;     // B1 = one level; B2 raises MAX_DEPTH
 
 export function hash32(s) { s = String(s); let h = 2166136261 >>> 0; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }

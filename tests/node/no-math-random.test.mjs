@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 
 const JS = new URL('../../js/', import.meta.url);
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).replace(/(^|[\s;,{}()])\/\/.*$/gm, '$1');
-const PURE = ['pokemans-gen', 'ship-planet-gen', 'ship-event-planet', 'ship-range', 'pokemans-catch', 'pokemans-wild', 'ship-music', 'ship-depth', 'smash-bot', 'smash-engine'];
+const PURE = ['pokemans-gen', 'ship-planet-gen', 'ship-event-planet', 'ship-range', 'pokemans-catch', 'pokemans-wild', 'ship-music', 'smash-bot', 'smash-engine'];
 // plus every js/*.js whose first 5 lines call it "pure" (not "impure"/"not pure")
 for (const f of readdirSync(JS)) {
   if (!f.endsWith('.js')) continue; const n = f.slice(0, -3);

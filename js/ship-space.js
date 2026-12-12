@@ -69,6 +69,10 @@ export function createSpace(engine, L) {
     var space = { belts: [], freighters: [] };
 
     var group = new THREE.Group(); group.matrixAutoUpdate = true; group.name = "ship-space"; scene.add(group); space.group = group;
+    // H03/P06: ground modes (landed / foot / hub) draw none of the belts (3 draws, ~192k tris, 27 % of the landed frame). ship.js sets group.visible by
+    // state ('piloting' includes landed); engine.look (the landed-view amount, > 0 only on the ground) is the ground-mode signal this module can reach. Read by three every frame.
+    var wantVis = group.visible;
+    Object.defineProperty(group, 'visible', { configurable: true, get: function () { return wantVis && !(engine.look > 0.02); }, set: function (v) { wantVis = !!v; } });
 
     // ─── rock variants ───────────────────────────────────────────────────────────────────────────────────
     var variants = [];

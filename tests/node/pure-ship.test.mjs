@@ -1,47 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as D from '../../js/ship-depth.js';
 import * as M from '../../js/ship-music.js';
 import * as I from '../../js/ship-items.js';
 import * as L from '../../js/ship-lingo.js';
 import * as CR from '../../js/ship-craft.js';
 import * as Q from '../../js/ship-quests.js';
-
-// ── depth ──
-test('hash32: deterministic, 32-bit unsigned, known FNV-1a vectors', () => {
-  assert.equal(D.hash32(''), 2166136261); assert.equal(D.hash32('a'), 0xE40C292C); assert.equal(D.hash32('foobar'), 0xBF9CF968);
-  for (let i = 0; i < 500; i++) { const h = D.hash32('p' + i); assert.ok(Number.isInteger(h) && h >= 0 && h <= 0xFFFFFFFF); assert.equal(h, D.hash32('p' + i)); }
-  assert.equal(D.hash32(12), D.hash32('12'));
-});
-test('microSeed: collision-free over 2000 (parent, rock) pairs; rockIndex coerces to int', () => {
-  const seen = new Set(); for (let p = 0; p < 20; p++) for (let r = 0; r < 100; r++) seen.add(D.microSeed('planet-' + p, r)); assert.equal(seen.size, 2000);
-  assert.equal(D.microSeed('x', 3.9), D.microSeed('x', 3)); assert.match(D.microSeed('x', 1), /^m[0-9a-z]+$/);
-});
-test('microSpec: moons 0-3, g and day shrink with depth, seed = hash of id, parent preserved', () => {
-  const seenMoons = new Set();
-  for (let i = 0; i < 400; i++) {
-    const s = D.microSpec('pl' + (i % 9), i, 1 + (i % 4));
-    assert.ok(s.moons >= 0 && s.moons <= 3 && Number.isInteger(s.moons)); seenMoons.add(s.moons);
-    assert.equal(s.seed, D.hash32(s.id)); assert.ok(s.micro); assert.equal(s.parentId, 'pl' + (i % 9)); assert.ok(s.g > 0 && s.g < 1 && s.day > 0 && s.day < 1);
-    assert.deepEqual(s, D.microSpec('pl' + (i % 9), i, 1 + (i % 4)));
-  }
-  assert.equal(seenMoons.size, 4, 'all four moon counts occur');
-  assert.equal(D.microSpec('a', 0, 0).depth, 1, 'depth clamps to >= 1');
-});
-test('scale(): depth 0 is identity, strictly decreasing g/day/villageF, loot rises, negative clamps', () => {
-  assert.deepEqual(D.scale(0), { g: 1, day: 1, loot: 1, villageF: 1 }); assert.deepEqual(D.scale(-3), D.scale(0));
-  for (let d = 1; d < 6; d++) { const a = D.scale(d - 1), b = D.scale(d); assert.ok(b.g < a.g && b.day < a.day && b.villageF < a.villageF && b.loot === a.loot + 1); }
-});
-test('diveEase: 0 -> 0, 1 -> 1, monotone, clamps', () => {
-  assert.equal(D.diveEase(-1), 0); assert.equal(D.diveEase(2), 1); assert.equal(D.diveEase(0.5), 0.5); let p = 0; for (let t = 0; t <= 1; t += 0.01) { const v = D.diveEase(t); assert.ok(v >= p); p = v; }
-});
-test('depthStack: pop on empty -> null, junk save entries dropped, planetId must be string, rock index >= 0', () => {
-  assert.equal(D.pop([]), null); assert.deepEqual(D.fromSave(null), []); assert.deepEqual(D.fromSave('x'), []);
-  assert.deepEqual(D.fromSave([{ planetId: 5, rockIndex: 1 }, { planetId: 'a', rockIndex: -1 }, { planetId: 'a', rockIndex: NaN }, null, 3]), []);
-  assert.deepEqual(D.fromSave([{ planetId: 'a', rockIndex: 2.7 }]), [{ planetId: 'a', rockIndex: 2 }]);
-  const st = []; assert.ok(D.push(st, 'a', 1)); assert.equal(D.push(st, 'b', 2), false); assert.deepEqual(D.toSave(st), [{ planetId: 'a', rockIndex: 1 }]);
-});
-test('shouldClimb: exact boundary 3R', () => { assert.equal(D.shouldClimb(2.999, 1), false); assert.equal(D.shouldClimb(3, 1), true); assert.equal(D.CLIMB_R, 3); });
 
 // ── music scheduler ──
 const base = { biome: 'lush', band: 'surface', night: 0, danger: 0, depth: 0, speed: 0, wind: 0, seed: 1234, mute: false };

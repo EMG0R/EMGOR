@@ -3320,10 +3320,28 @@ export function createPlanetSurface(engine, L) {
     };
 
 
-    // Q17b1 rock API (feeds ship-depth.js dives). Slot index i is only valid until the next reseed (player moved 40 L / tier change); rockId(i) is the
+    // Q17b1 rock API (rock picking). Slot index i is only valid until the next reseed (player moved 40 L / tier change); rockId(i) is the
     // stable key (lattice cell hash, identical at every quality tier) and is what microSeed(parentId, id) should receive.
-    var _rkP = new THREE.Vector3(), _rkSph = [0, 0, 0, 0], pickSphere = null;
-    import('./ship-depth.js').then(function (m) { pickSphere = m.pickSphere; }).catch(function () { /* depth module missing: rock picking stays off */ });
+    var _rkP = new THREE.Vector3(), _rkSph = [0, 0, 0, 0];
+    // ray (unit dir) vs sphere: distance to the entry point (0 if inside), -1 on a miss
+    function rayHitSphere(ox, oy, oz, dx, dy, dz, cx, cy, cz, r) {
+      var lx = cx - ox, ly = cy - oy, lz = cz - oz, tc = lx * dx + ly * dy + lz * dz;
+      var d2 = lx * lx + ly * ly + lz * lz - tc * tc, r2 = r * r;
+      if (d2 > r2) return -1;
+      var th = Math.sqrt(r2 - d2), t0 = tc - th, t1 = tc + th;
+      return t0 >= 0 ? t0 : (t1 >= 0 ? 0 : -1);
+    }
+    // at(i, tmp) fills tmp = [x, y, z, radius]; nearest hit within maxT wins; no allocation (caller owns tmp)
+    function pickSphere(n, at, ox, oy, oz, dx, dy, dz, maxT, tmp) {
+      var best = -1, bt = maxT;
+      for (var i = 0; i < n; i++) {
+        at(i, tmp);
+        if (!(tmp[3] > 0)) continue;
+        var t = rayHitSphere(ox, oy, oz, dx, dy, dz, tmp[0], tmp[1], tmp[2], tmp[3]);
+        if (t >= 0 && t <= bt) { bt = t; best = i; }
+      }
+      return best;
+    }
     ps.rockCount = function () { return alloc && node ? alloc.rocks.count : 0; };
     ps.rockId = function (i) { return alloc && i >= 0 && i < alloc.rocks.count ? rockIds[i] : -1; };
     // out: Vector3 receiving the world centre; returns the bounding radius (world units), or -1 for a bad slot
