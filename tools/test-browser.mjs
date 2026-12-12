@@ -62,7 +62,7 @@ function killChrome() {
 async function launch(extra) {
   killChrome();
   userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nmg-chrome-'));
-  const args = ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=' + VIEW.w + ',' + VIEW.h, '--remote-debugging-port=0', '--user-data-dir=' + userDir,
+  const args = ['--headless=new', '--mute-audio', '--autoplay-policy=user-gesture-required', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=' + VIEW.w + ',' + VIEW.h, '--remote-debugging-port=0', '--user-data-dir=' + userDir,
     '--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
     '--autoplay-policy=no-user-gesture-required', ...extra, 'about:blank'];
   chrome = spawn(findChrome(), args, { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -142,7 +142,7 @@ let gpuFlags = [];
 // ---------- run ----------
 async function runBatch(ids, norender) {
   await ensureReady(norender);
-  const idsJ = JSON.stringify(ids.filter((i) => i !== 'interior' && i !== 'subplanet'));
+  const idsJ = JSON.stringify(ids.filter((i) => i !== 'interior' && i !== 'subplanet' && i !== 'catch' && i !== 'hud'));
   const withInterior = ids.includes('interior');
   await evalJs(`(function(){ window.__gres = null; (async function(){
     var out = {};
@@ -151,7 +151,9 @@ async function runBatch(ids, norender) {
       for (var i = 0; i < ids.length; i++) { var _s = performance.now(); var r = await t.runAll(EMGOR_GALAXY.engine, EMGOR_SHIP, { only: [ids[i]] });   // one id per call: true per-test seconds
         out[ids[i]] = r[ids[i]] || { pass: false, error: 'id not run (unknown?)' }; out[ids[i]].seconds = +((performance.now() - _s) / 1000).toFixed(1); } }
     ${withInterior ? `var _t0 = performance.now(); var m = await import('./js/ship-interior-tests.js'); try { out.interior = await m.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.interior = { pass: false, error: String(e && e.stack || e) }; } out.interior.seconds = +((performance.now() - _t0) / 1000).toFixed(1);` : ''}
+    ${ids.includes('catch') ? `var _t2 = performance.now(); var mc = await import('./js/ship-catch-tests.js'); try { out.catch = await mc.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.catch = { pass: false, error: String(e && e.stack || e) }; } out.catch.seconds = +((performance.now() - _t2) / 1000).toFixed(1);` : ''}
     ${ids.includes('subplanet') ? `var _t1 = performance.now(); var ms = await import('./js/ship-subplanet-tests.js'); try { out.subplanet = await ms.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.subplanet = { pass: false, error: String(e && e.stack || e) }; } out.subplanet.seconds = +((performance.now() - _t1) / 1000).toFixed(1);` : ''}
+    ${ids.includes('hud') ? `var _t3 = performance.now(); var mh = await import('./js/ship-hud-tests.js'); try { out.hud = await mh.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out.hud = { pass: false, error: String(e && e.stack || e) }; } out.hud.seconds = +((performance.now() - _t3) / 1000).toFixed(1);` : ''}
     return out;
   })().then(function(r){ window.__gres = r; }, function(e){ window.__gres = { __error: String(e && e.stack || e) }; }); return 1; })()`, false);
   const t0 = Date.now();
@@ -353,10 +355,12 @@ async function main() {
   let ids = ONLY ? ONLY.split(',').map((s) => s.trim()).filter(Boolean) : flag('full') ? all : SMOKE;
   const forceRender = flag('render');
   const groups = [];   // [{render, ids}]
-  const nr = ids.filter((i) => !forceRender && !NEED_PIXELS.has(i)), rn = ids.filter((i) => i !== 'interior' && (forceRender || NEED_PIXELS.has(i)));
+  const nr = ids.filter((i) => i !== 'catch' && i !== 'hud' && !forceRender && !NEED_PIXELS.has(i)), rn = ids.filter((i) => i !== 'interior' && (forceRender || NEED_PIXELS.has(i)));
   const inter = ids.includes('interior'); nr.splice(nr.indexOf('interior') >= 0 ? nr.indexOf('interior') : nr.length, nr.indexOf('interior') >= 0 ? 1 : 0);
   for (let i = 0; i < nr.length; i += BATCH) groups.push({ render: false, ids: nr.slice(i, i + BATCH) });
   for (let i = 0; i < rn.length; i += BATCH) groups.push({ render: true, ids: rn.slice(i, i + BATCH) });
+  if (ids.includes('catch')) groups.push({ render: false, ids: ['catch'] });   // B-A07: real-input catch loop on a clean page
+  if (ids.includes('hud')) groups.push({ render: false, ids: ['hud'] });   // B-A21: HUD skin / one-instruction scenario on a clean page (fresh profile)
   if (inter) groups.push({ render: false, ids: ['interior'] });   // interior scenario needs a clean page (state from g-tests breaks its flight checks)
 
   const report = { started: new Date().toISOString(), ids, tests: {} };

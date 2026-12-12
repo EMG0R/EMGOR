@@ -840,7 +840,7 @@ async function flightSub(T, ship, node, o) {
     r.entered = !!hum.air && alt0 >= 1; r.alt0_H = +alt0.toFixed(2);
     if (!r.entered) { r.pass = false; r.why = 'Space hold did not lift the jetpack (alt ' + alt0.toFixed(2) + ' H, air ' + hum.air + ')'; T.ku('Space'); return r; }
     if (o.shot) { T.kd('KeyW'); for (i = 0; i < Math.round(3 / dt); i++) T.step(1, dt); r.shot = true; return r; }
-    var held = {}, codes = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ShiftLeft'], minClr = 1e9, nan = 0, maxAlt = 0, frames = Math.round(20 / dt), rnd = T.rng ? T.rng() : Math.random;
+    var held = {}, codes = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ShiftLeft'], minClr = 1e9, nan = 0, maxAlt = 0, frames = Math.round(20 / dt), rnd = T.rng || Math.random;      // T.rng IS the generator (B-A19: was T.rng(), a number)
     for (f = 0; f < frames; f++) {
         if (f % 250 === 0) await T.pause();
         if (f % 30 === 0) { var c = codes[Math.floor(rnd() * codes.length)]; if (held[c]) { T.ku(c); held[c] = false; } else { T.kd(c); held[c] = true; } }
@@ -1944,3 +1944,90 @@ async function g28(T, o) {
     return out;
 }
 tests.g28 = g28;
+
+// ── gF4 (B-A19 / D07 feel gates). 60 fps frames (dt 1/60). On foot beside the ship on the village planet:
+//   walk: W down -> |v| > 0 within 2 frames; W up from full speed -> |v| < 0.05 H/s within 6 frames; jump: Space -> airborne within 1 frame.
+//   jetpack: Space held 0.5 s -> climbing >= 1 H/s by frame 12, then released -> vv <= 0 within 10 frames; peak climb + horizontal speed logged (H/s);
+//   roof edge: 2 s standing half over the 7/11 roof edge -> vertical range <= 0.05 H, then 2 s of burn from there: no downward reversal > 0.05 H, capsule centre never inside a wall box.
+//   camera: FOV read from the camera every frame through walk -> jet -> landing -> indoor teleport: always inside js/ship-fov.js fovRange, the blend monotone, 90 % settled <= 0.4 s (reported). ──
+async function gF4(T, o) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), hum = ship._g.hum, cam = T.engine.camera, dt = 1 / 60, res = { pass: true, fail: [] }, i, f;
+    var C = await landStructs(T);
+    if (C.err) return { pass: false, error: C.err, tries: C.tries };
+    var fovMod = await import('./ship-fov.js'), base = 42, lo = Math.min(base, fovMod.FOV_FOOT) - 0.02, hi = Math.max(fovMod.FOV_FLY_CAP, fovMod.FOV_FOOT + fovMod.FOV_INDOOR_ADD) + 0.02, fovBad = 0, fovMin = 1e9, fovMax = -1e9;
+    function bad(why) { res.pass = false; if (res.fail.length < 12) res.fail.push(why); }
+    function fr(n) { for (var k = 0; k < n; k++) { T.step(1, dt); var fv = cam.fov; if (fv < fovMin) fovMin = fv; if (fv > fovMax) fovMax = fv; if (!(fv >= lo && fv <= hi)) fovBad++; } }
+    var pv = new THREE.Vector3(), pp = new THREE.Vector3();
+    function speed() { var s = pv.copy(hum.pos).sub(pp).length() / dt / H; pp.copy(hum.pos); return s; }
+    function hspeed() { pv.copy(hum.pos).sub(pp); pp.copy(hum.pos); var up = pp.clone().normalize(), vu = pv.dot(up); pv.addScaledVector(up, -vu); return pv.length() / dt / H; }
+    T.clearKeys(); fr(90); pp.copy(hum.pos);
+    // walk start / stop
+    T.kd('KeyW'); var wf = -1; for (f = 1; f <= 8; f++) { fr(1); if (speed() > 0.01 && wf < 0) wf = f; }
+    for (i = 0; i < 40; i++) { fr(1); speed(); }
+    var vFull = pv.length() / dt / H; T.ku('KeyW'); var sf = -1; for (f = 1; f <= 30; f++) { fr(1); if (speed() < 0.05 && sf < 0) { sf = f; break; } }
+    res.walk = { startFrames: wf, vFull_Hs: +vFull.toFixed(2), stopFrames: sf }; if (!(wf > 0 && wf <= 2)) bad('walk start ' + wf); if (!(sf > 0 && sf <= 6)) bad('walk stop ' + sf);
+    fr(20);
+    // jump
+    T.kd('Space'); fr(1); var jf = hum.air ? 1 : 0; res.jump = { airAfter1: !!jf }; if (!jf) bad('jump not airborne after 1 frame'); T.ku('Space'); for (i = 0; i < 200 && hum.air; i++) fr(1); fr(20);
+    // jetpack: hold 0.5 s
+    T.kd('KeyW'); T.kd('Space'); pp.copy(hum.pos); var climb12 = 0, peakUp = 0, peakH = 0, alt0 = hum.hr;
+    for (f = 1; f <= 30; f++) { fr(1); var vh = hspeed(); if (f === 12) climb12 = hum.vv / H; if (hum.vv / H > peakUp) peakUp = hum.vv / H; if (f > 18 && vh > peakH) peakH = vh; }
+    T.ku('Space'); var relF = -1, vvAtRel = hum.vv / H; for (f = 1; f <= 30; f++) { fr(1); hspeed(); if (hum.vv <= 0 && relF < 0) relF = f; }
+    res.jet = { climbAtFrame12_Hs: +climb12.toFixed(2), peakClimb_Hs: +peakUp.toFixed(2), peakHoriz_Hs: +peakH.toFixed(2), vvAtRelease_Hs: +vvAtRel.toFixed(2), releaseToNoUpFrames: relF, gainAfter0p5s_H: +((hum.hr - alt0) / H).toFixed(2) };
+    if (!(climb12 >= 1)) bad('jet climb at frame 12 = ' + climb12.toFixed(2)); if (!(relF > 0 && relF <= 10)) bad('jet release -> no upward v after ' + relF + ' frames');
+    T.ku('KeyW'); for (i = 0; i < 900 && hum.air; i++) fr(1); T.clearKeys(); fr(30);
+    // Shift in air = 2x fall: free fall vs dive from the same height
+    T.kd('Space'); fr(40); T.ku('Space'); fr(8); var vvF = hum.vv; T.kd('ShiftLeft'); fr(10); var vvS = hum.vv; T.ku('ShiftLeft');
+    res.dive = { vvBefore_Hs: +(vvF / H).toFixed(2), vvAfter10_Hs: +(vvS / H).toFixed(2) }; if (!(vvS < vvF - 0.5 * H)) bad('shift did not dive');
+    for (i = 0; i < 900 && hum.air; i++) fr(1); T.clearKeys(); fr(30);
+    // roof edge: the 7/11 roof = the tallest wide box of the first store
+    var S = null; C.S.forEach(function (s) { if (!S && s.name.indexOf('7/11') === 0) S = s; });
+    if (!S) res.roof = { skipped: 'no 7/11 on ' + C.node.id };
+    else {
+        var roofB = null, inv = new THREE.Matrix4().copy(S.M).invert(), a0 = new THREE.Vector3(), b0 = new THREE.Vector3();
+        a0.set(0, 0, 0).applyMatrix4(S.M); b0.set(0, 0, 1).applyMatrix4(S.M); var mm = H / a0.distanceTo(b0);
+        S.boxes.forEach(function (b) { if (b.min && b.max && b.max.x - b.min.x > 3 * mm && b.max.z - b.min.z > 3 * mm && (!roofB || b.max.y > roofB.max.y)) roofB = b; });
+        if (!roofB) res.roof = { skipped: 'no roof box in walls/aisles' };
+        else {
+            var edge = new THREE.Vector3((roofB.min.x + roofB.max.x) / 2, roofB.max.y + 0.06 * mm, roofB.max.z - 0.15 * mm), wp = new THREE.Vector3();
+            wp.copy(edge).applyMatrix4(S.M); var rl = wp.length(); wp.multiplyScalar(1 / rl);
+            hum.pos.copy(wp).multiplyScalar(rl); hum.hr = hum.gr = hum.vh = rl; hum.air = true; hum.vv = 0; fr(30);
+            var hMin = 1e9, hMax = -1e9, boxHits = 0, ctr = new THREE.Vector3(), up2 = new THREE.Vector3();
+            function inWalls() { up2.copy(hum.pos).normalize(); ctr.copy(hum.pos).addScaledVector(up2, 0.5 * H).applyMatrix4(inv); for (var bi = 0; bi < S.boxes.length; bi++) { var b = S.boxes[bi]; if (b.min && b.max && ctr.x > b.min.x + 0.02 * mm && ctr.x < b.max.x - 0.02 * mm && ctr.y > b.min.y + 0.02 * mm && ctr.y < b.max.y - 0.02 * mm && ctr.z > b.min.z + 0.02 * mm && ctr.z < b.max.z - 0.02 * mm) return true; } return false; }
+            var trace = []; for (f = 0; f < 120; f++) { fr(1); if (hum.hr < hMin) hMin = hum.hr; if (hum.hr > hMax) hMax = hum.hr; if (inWalls()) boxHits++; if (f < 70) trace.push(+((hum.hr - rl) / H).toFixed(3) + (hum.air ? 'a' : 'g') + (hum.vv / H).toFixed(2)); }
+            var restRange = (hMax - hMin) / H, rest = !hum.air;
+            // burn from the edge: hr must rise without a downward reversal > 0.05 H
+            T.kd('Space'); var prevHr = hum.hr, peak = hum.hr, worstDrop = 0; fr(1);
+            for (f = 0; f < 120; f++) { fr(1); if (hum.hr > peak) peak = hum.hr; worstDrop = Math.max(worstDrop, (peak - hum.hr) / H); if (inWalls()) boxHits++; }
+            T.ku('Space'); for (i = 0; i < 900 && hum.air; i++) { fr(1); if (inWalls()) boxHits++; } T.clearKeys();
+            res.roof = { roofTop_m: +roofB.max.y.toFixed(2), restRange_H: +restRange.toFixed(4), restedOnRoof: rest, trace: trace, burnWorstDrop_H: +worstDrop.toFixed(4), boxHits: boxHits };
+            if (restRange > 0.05) bad('roof edge rest oscillation ' + restRange.toFixed(3)); if (worstDrop > 0.05) bad('roof edge burn reversal ' + worstDrop.toFixed(3)); if (boxHits) bad('capsule centre inside a wall box x' + boxHits);
+        }
+    }
+    // camera blend: walk -> jet -> land, then teleport inside the 7/11 and back out
+    var series = [];
+    function blend(label, act) { act(); var s0 = cam.fov, a = [s0], k; for (k = 0; k < 150; k++) { T.step(1, dt); a.push(cam.fov); if (!(cam.fov >= lo && cam.fov <= hi)) fovBad++; } return { label: label, a: a }; }
+    function analyse(b) {      // blend time = onset (first frame the lens moved 0.05 deg; the ROOF_ON / ROOF_OFF debounce is not blend) to 90 % of the change
+        var a = b.a, d = a[a.length - 1] - a[0], up = d >= 0, mono = true, k, t0 = -1, t90 = -1;
+        for (k = 1; k < a.length; k++) { if (up ? a[k] < a[k - 1] - 0.01 : a[k] > a[k - 1] + 0.01) mono = false; if (t0 < 0 && Math.abs(a[k] - a[0]) >= 0.05) t0 = k; if (t90 < 0 && Math.abs(a[k] - a[0]) >= 0.9 * Math.abs(d)) t90 = k; }
+        return { label: b.label, delta: +d.toFixed(2), monotone: mono, onset_s: t0 < 0 ? -1 : +(t0 * dt).toFixed(3), t90_s: Math.abs(d) < 0.3 ? 0 : +((t90 - t0) * dt).toFixed(3) };
+    }
+    T.clearKeys(); fr(60);
+    var cb = [];
+    cb.push(blend('walk', function () { T.kd('KeyW'); }));
+    cb.push(blend('jet', function () { T.kd('Space'); }));
+    T.clearKeys(); for (i = 0; i < 900 && hum.air; i++) fr(1); fr(60);
+    if (S) {
+        var inP = new THREE.Vector3(), q0 = S.rects[0], mmx = (q0.x0 + q0.x1) / 2, mmz = (q0.z0 + q0.z1) / 2;
+        inP.set(mmx, q0.top + 0.06 * mm, mmz).applyMatrix4(S.M); var rr = inP.length(); inP.multiplyScalar(1 / rr);
+        cb.push(blend('indoor-in', function () { hum.pos.copy(inP).multiplyScalar(rr); hum.hr = hum.gr = hum.vh = rr; hum.air = true; hum.vv = 0; }));
+        var outP = new THREE.Vector3(mmx, q0.top + 0.06 * mm, q0.z1 + 6 * mm).applyMatrix4(S.M); var ro = outP.length(); outP.multiplyScalar(1 / ro);
+        fr(90); cb.push(blend('indoor-out', function () { hum.pos.copy(outP).multiplyScalar(ro); hum.hr = hum.gr = hum.vh = ro; hum.air = true; hum.vv = 0; }));
+    }
+    res.camera = cb.map(analyse); res.fov = { min: +fovMin.toFixed(2), max: +fovMax.toFixed(2), outsideTable: fovBad };
+    res.camera.forEach(function (c) { if (!c.monotone) bad('fov not monotone: ' + c.label); if (c.t90_s > 0.4) bad('fov blend ' + c.label + ' t90 ' + c.t90_s + ' s'); });
+    if (fovBad) bad('FOV outside [' + lo.toFixed(2) + ', ' + hi.toFixed(2) + '] x' + fovBad);
+    T.clearKeys(); T.fly();
+    return res;
+}
+tests.gF4 = gF4;

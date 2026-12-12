@@ -29,7 +29,7 @@ export const CAM = {
   INDOOR_PITCH: 0.6,    // pitch scale under a roof (keeps the lens under the ceiling)
   INDOOR_SHOULDER: 0.5, // shoulder scale under a roof
   INDOOR_FOV: 8,       // degrees added to the foot FOV under a roof (ship.js reads S.fovAdd, see changes-world.md)
-  INDOOR_EASE: 0.25,    // seconds for the indoor blend
+  INDOOR_EASE: 0.15,    // seconds for the indoor blend
   ROOF_PROBES: [2.6, 2.9, 3.2, 3.6, 3.9, 4.3, 4.8, 5.4],  // B-A16: denser (was 2.9 / 3.6 / 3.9 / 4.3) so any roof from 2.6 H up is found and its height is known (CEIL cap below); hut ceiling 3.4 H, 7/11 4.2 H  // heights above the feet (H) probed for a roof / ceiling (hut ceiling 3.4 H is hit by the first three, the 7/11 4.2 H ceiling by the last two); >= 2 hits = indoors
   CEIL_GAP: 0.45,       // B-A16: indoors the lens stays at least this far (H) under the lowest roof probe that hit (pitch cap, so the roof never crosses the view)
   INDOOR_PITCH_MIN: 0.05, // B-A16: indoor pitch floor (rad): the lens never sinks below the head height under a roof (floor / counters stay out of the view)
@@ -63,7 +63,7 @@ export function createFoot(ctx) {
     // JETPACK (one mechanism: hold Space in the air = burn; no flight mode, no orientation change). Units: H = human heights.
     //   RAMP s to full thrust (vertical accel = VMAX / RAMP), VMAX the vertical speed cap (H/s), DIVE_G Shift-in-air fall accel as a multiple of G_GRAV (fixed, no exponential), DIVE_CAP terminal fall (H/s).
     //   Horizontal: run speed with the normal ground easing (pilotRamp). Camera smoothing (VH_EASE) is the same on ground and in air; the indoor camera is frozen off above ROOF_FREEZE H over the floor.
-    var JET = { RAMP: 0.25, VMAX: 14, DIVE_G: 2, DIVE_CAP: 48, VH_EASE: 26, VH_LAG: 0.35, ROOF_FREEZE: 3.2 };
+    var JET = { RAMP: 0.18, VMAX: 10, BRAKE: 90, DIVE_G: 2, DIVE_CAP: 48, VH_EASE: 26, VH_LAG: 0.35, ROOF_FREEZE: 3.2 };
     var camZoom = CAM.BOOM;      // the wheel moves this between CAM.ZOOM_MIN and CAM.ZOOM_MAX
     var stepPh = 0.6, camDip = 0, hidBody = false;
     var WALL_TAN = Math.tan(70 * Math.PI / 180);      // Q06: terrain steeper than 70 deg along the move counts as a wall
@@ -269,17 +269,20 @@ export function createFoot(ctx) {
             }
             if (opN && (moving || hum.air)) {                      // rev 29: store / burger-house walls, shelves and the ship hull are solid for the capsule
                 fsT.copy(dir).multiplyScalar(hr);
-                if (objPush(fsT, H)) {
+                var __pu = objPush(fsT, H);
+                if (__pu) {
                     var nl = fsT.length(); dir.copy(fsT).divideScalar(nl || 1); supNow = footFloor(dir, H, hr);
                     if (hum.air && nl < hr) { hr = nl; hum.vv = Math.min(hum.vv, 0); }
+                    else if (hum.air && nl > hr + 0.002 * H && hum.vv <= 0) { hr = nl; hum.vv = 0; }      // B-A19: pushed UP out of a roof / shelf top while falling = rest on it (was discarded: the capsule sank through every box top). hum.air stays set, Space still burns from there
                 }
             }
             if (hum.air) {
-                if (jet) { vTo(JET.VMAX * H, (JET.VMAX / JET.RAMP) * H * h); if (hum.vv > JET.VMAX * H) hum.vv = JET.VMAX * H; if (hr > supNow + 400 * H) hum.vv = Math.min(hum.vv, 0); }
+                if (jet) { hum.jetRel = true; vTo(JET.VMAX * H, (JET.VMAX / JET.RAMP) * H * h); if (hum.vv > JET.VMAX * H) hum.vv = JET.VMAX * H; if (hr > supNow + 400 * H) hum.vv = Math.min(hum.vv, 0); }
                 else if (dive) hum.vv = Math.max(-JET.DIVE_CAP * H, hum.vv - JET.DIVE_G * G_GRAV * H * h);
+                else if (hum.jetRel && hum.vv > 0) { hum.vv = Math.max(0, hum.vv - JET.BRAKE * H * h); if (hum.vv === 0) hum.jetRel = false; }      // B-A19: Space released after a burn = the climb is cut in ~0.1 s, then plain gravity (no 1.8 s float-up)
                 else hum.vv -= (hum.vv > 0 ? G_GRAV_UP : G_GRAV) * H * h;
                 hr += hum.vv * h;
-                if (hr <= supNow) { hr = supNow; hum.vv = 0; hum.air = false; }
+                if (hr <= supNow) { hr = supNow; hum.vv = 0; hum.air = false; hum.jetRel = false; }
             } else if (hr - supNow > 0.6 * H) { hum.air = true; hum.vv = 0; }
             else hr = supNow;
         }

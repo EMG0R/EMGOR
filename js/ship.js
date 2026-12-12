@@ -774,16 +774,17 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     // HUD system: the always-on hint bar is gone. Keys live behind H / /help (gor-help); the onboarding chain gives one short hint on first encounter.
 
     // ── HUD system: toast queue (one at a time, 4 s each), planet / station name reveal, help panel ──
+    function kcHtml(t) { return qEsc(t).replace(/\[([^\]]+)\]/g, '<u class="kc">$1</u>'); }      // [K] in a HUD line = a key cap
     var elToasts = hud.querySelector('.gor-toasts'), toastQ = [], toastCur = null, toastLast = '';
-    function toast(t, ms) {
+    function toast(t, ms, kind) {      // kind 'hint' = an instruction line (counts against the one-instruction rule)
         t = String(t || ''); if (!t) return;
         if (toastQ.length ? toastQ[toastQ.length - 1].t === t : (toastCur && toastLast === t)) return;
         if (toastQ.length > 5) toastQ.shift();
-        toastQ.push({ t: t, ms: ms || 4000 }); if (!toastCur) toastNext();
+        toastQ.push({ t: t, ms: ms || 4000, k: kind || '' }); if (!toastCur) toastNext();
     }
     function toastNext() {
         var n = toastQ.shift(); if (!n) { toastCur = null; return; }
-        var el = document.createElement('div'); el.className = 'gor-toast'; el.textContent = n.t; elToasts.appendChild(el);
+        var el = document.createElement('div'); el.className = 'gor-toast' + (n.k ? ' is-' + n.k : ''); if (n.k === 'hint') el.innerHTML = kcHtml(n.t); else el.textContent = n.t; elToasts.appendChild(el);
         toastCur = el; toastLast = n.t;
         void el.offsetWidth; el.classList.add('is-on');
         setTimeout(function () {
@@ -796,9 +797,12 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function nameReveal(name, sub) {
         elRev.firstChild.textContent = name; elRev.lastChild.textContent = sub || '';
         elRev.classList.add('is-on'); clearTimeout(revTm);
-        revTm = setTimeout(function () { elRev.classList.remove('is-on'); }, 3600);
+        revTm = setTimeout(function () { elRev.classList.remove('is-on'); }, 4000);
     }
-    function revealTick() {      // a planet inside ~2.5 R gets its name once; leaving past 4 R re-arms it
+    var revLand = '';
+    function revealTick() {      // a planet inside ~2.5 R gets its name once; leaving past 4 R re-arms it. B-A21: landing shows the name once too (4 s, then hidden)
+        if (gmode === 'landed' || gmode === 'foot') { var ln = land && land.node; if (ln && ln.id != null && revLand !== String(ln.id) && !dead && !photo.on) { revLand = String(ln.id); nameReveal(planetLabel(ln), ''); } return; }
+        revLand = '';
         if (gmode !== 'fly' || dead || photo.on) return;
         var d = scratchBodies, i, b, id, fired = false;
         for (i = 0; i < d.length; i++) {
@@ -870,7 +874,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var ks = 'KILLS ' + kills;
         if (ks !== cKills) { cKills = ks; elStKills.textContent = ks; }
         var us = CRF.fmt(unitsNow());
-        if (us !== cUnits) { cUnits = us; elStU.textContent = us; }
+        if (us !== cUnits) { var us0 = cUnits; cUnits = us; elStU.textContent = us.replace(/^G\s*/, ''); if (us0) idleWake(); }      // B-A21: coin glyph (CSS) + number, bottom-right, idle-hidden
         if (edgeNow !== cEdge) { cEdge = edgeNow; elEdge.textContent = ''; elEdge.classList.toggle('is-on', edgeNow); }
         var show = waveMsgT > 0;
         if (show !== cWaveShow) { cWaveShow = show; elWave.classList.toggle('is-show', show); }
@@ -1540,7 +1544,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     //   on foot: your SHIP (always, distance), NPCs within GD_NPC_L L (clerks, shoppers, dealers, villagers, creatures; small, on-screen only)  [GD_NPC]
     //   in flight anywhere in the system: the station, the nearest 7/11 world, the nearest village world (planet-level until that planet's own markers take over)
     var GD_N = 24, GD_POI = 9, GD_NPC = 10, GD_NPC_L = 200, GD_R = 3, GD_EVERY = 0.5, gdPool = [], gdLocal = [], gdT = 0, gdNode = null, gdShown = 0, gdIcons = {}, elGuide = hud.querySelector('.sh-guide');
-    var obMark = '', gdItems = [], gdNpc = [], gdNpcN = 0, gdNT = 0, gdNpcTmp = [], GD_SHOW = 3, gdQ7 = false;      // Q04: nearest GD_SHOW markers + the ship (on foot) + the active quest target
+    var obMark = '', gdItems = [], gdNpc = [], gdNpcN = 0, gdNT = 0, gdNpcTmp = [], GD_SHOW = 4, gdQ7 = false;      // Q04: nearest GD_SHOW markers + the ship (on foot) + the active quest target
     (function buildGuide() {
         for (var i = 0; i < GD_N; i++) {
             var el = document.createElement('div'); el.className = 'sh-gd';
@@ -1745,10 +1749,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         camera.updateMatrixWorld();
         var W = window.innerWidth, H = window.innerHeight, org2 = (gmode === 'foot' && hum.obj) ? hum.w : shipRoot.position, a, b, rk;
         for (a = 0; a < ni; a++) gdItems[a].d = gdItems[a].w.distanceToSquared(org2);
-        for (a = 0; a < ni; a++) {           // Q04: ship + quest target always; everything else only if it is one of the GD_SHOW nearest (NPC dots rank among themselves so off-screen NPCs cannot starve the POIs)
-            var ia = gdItems[a]; ia.hide = false;
-            if (ia.q || ia.cls === 'is-ship') continue;
-            rk = 0; for (b = 0; b < ni; b++) { var ib = gdItems[b]; if (b !== a && !ib.q && ib.cls !== 'is-ship' && (ib.cls === 'is-npc') === (ia.cls === 'is-npc') && (ib.d < ia.d || (ib.d === ia.d && b < a))) rk++; }
+        for (a = 0; a < ni; a++) {           // B-A21: at most GD_SHOW markers in all: quest target first, then your ship, then the nearest POIs, NPC dots last (rank by priority class, then distance)
+            var ia = gdItems[a], pa = ia.q ? 0 : ia.cls === 'is-ship' ? 1 : ia.cls === 'is-npc' ? 3 : 2; ia.hide = false;
+            rk = 0; for (b = 0; b < ni; b++) { if (b === a) continue; var ib = gdItems[b], pb = ib.q ? 0 : ib.cls === 'is-ship' ? 1 : ib.cls === 'is-npc' ? 3 : 2; if (pb < pa || (pb === pa && (ib.d < ia.d || (ib.d === ia.d && b < a)))) rk++; }
             ia.hide = rk >= GD_SHOW;
         }
         for (i = 0; i < GD_N; i++) {
@@ -4004,8 +4007,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     // ─── slash command line (rev 6) ─────────────────────────────────
     var cmdOpen = false, cmdGuardUntil = 0;   // guard: the lock-release event from openCmd can land after a fast close
     var elCmd = hud.querySelector('#ship-cmd'), elChatLog = hud.querySelector('.sc-log'), elChat = hud.querySelector('#ship-chat');
-    // ─── chat log (rev 11): Minecraft style, newest at the bottom, max 8 rows, each fades after 10 s unless the input is open
-    var CHAT_MAX = 8, CHAT_FADE_MS = 10000, chatRows = [], echoQ = [];
+    // ─── chat log (rev 11): newest at the bottom, max 8 rows; B-A21: only the newest row shows (CSS), it fades after 6 s; the chat key opens the whole history
+    var CHAT_MAX = 8, CHAT_FADE_MS = 6000, chatRows = [], echoQ = [];
     function addRow(nameTxt, nameCol, text, cls) {
         var r = document.createElement('div');
         r.className = 'sc-row' + (cls ? ' ' + cls : '');
@@ -5337,7 +5340,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             o = opList[li]; rs = FOOT_R * H / o.K;
             for (si = 0; si < 2; si++) {
                 opA.copy(p).addScaledVector(opU, OP_HS[si] * H).applyMatrix4(o.inv);
-                if (Math.abs(opA.x) > o.hw || Math.abs(opA.z) > o.hd || opA.y < -2 || opA.y > o.hh) continue;
+                if (Math.abs(opA.x) > o.hw + rs || Math.abs(opA.z) > o.hd + rs || opA.y < -2 - rs || opA.y > o.hh + rs) continue;
                 opB.copy(opA);
                 mv = opBoxes(o.a, rs); if (opBoxes(o.b, rs)) mv = true;
                 if (!mv) continue;
@@ -5436,7 +5439,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         vel.set(0, 0, 0); speed = 0;
         shake *= Math.exp(-6 * dt);
         if (shake > 1e-4 * L) { gA.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(2 * shake); camera.position.add(gA); }
-        fov += (targetFov({ mode: gmode, base: baseFov }) + (gmode === 'foot' ? footFovAdd : 0) - fov) * damp(4, dt);      // on foot 55 (galaxy stays 42)
+        fov += (targetFov({ mode: gmode, base: baseFov }) + (gmode === 'foot' ? footFovAdd : 0) - fov) * damp(gmode === 'foot' ? 12 : 4, dt);      // on foot 55 (galaxy stays 42)
         var gNear = gmode === 'foot' ? 0.01 * L : 0.02 * L;      // a human is ~0.0055 u tall: the 0.05 near plane would clip it
         if (Math.abs(camera.fov - fov) > 0.01 || camera.near !== gNear) { camera.fov = fov; camera.near = gNear; camera.updateProjectionMatrix(); }
         if (gmode !== 'foot') clampCamToGround(0.5);
@@ -6850,7 +6853,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function hbSelect(i) {
         var pf = ensureProfile(userName()), w = pf.weapons[i]; hbSel = clamp(i | 0, 0, 8);
         if (w && (!pf.weapon || pf.weapon.id !== w.id)) { if (!curUser) curUser = userName(); pf.weapon = w; writeSave(); announce('HELD ' + w.name); }
-        hotSig = ''; hotFill();
+        hotSig = ''; hotFill(); hotWake();
     }
     window.addEventListener('keydown', function (e) {
         if (state !== 'piloting' || invOpen || cmdOpen || menuOpen || storeOpen || boarding || exiting || dead || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -7866,7 +7869,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var t = state === 'piloting' ? trackerText() : '';
         if (t !== qTrkC) {      // HUD system: one dim line, the first quest, "+N" for the rest
             qTrkC = t; idleWake(); elQT.textContent = ''; var parts = t ? t.split('\n\n') : [];
-            if (parts.length) { var l = parts[0].split('\n'); elQT.innerHTML = '<b>' + qEsc(l[0]) + '</b><span>' + qEsc(l[1] || '') + (parts.length > 1 ? ' · +' + (parts.length - 1) : '') + '</span>'; }
+            if (parts.length) { var l = parts[0].split('\n'), fm = /^FIRST STEPS (\d+\/\d+) · (.+)$/.exec(l[0]); elQT.innerHTML = '<b>' + qEsc(fm ? fm[2] : l[0]) + (fm ? '<i>' + fm[1] + '</i>' : '') + '</b><span>' + kcHtml(l[1] || '') + (parts.length > 1 ? ' +' + (parts.length - 1) : '') + '</span>'; }
             elQT.classList.toggle('is-on', !!t);
         }
     }
@@ -7903,8 +7906,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     // ── onboarding (Q26): js/ship-onboard.js chain on profile.onb.c, shown as a tracker entry + HUD marker + a top line for 8 s per new step; plus a START card ──
     var onb = { t: 0, shown: '', hintT: 0, hint: '', line: '', lineT: 0, snapT: 0, card: false, cardT: 0 };
     var elStart = document.createElement('div'); elStart.className = 'gor-toast is-card';
-    elStart.innerHTML = '<b>NO MANS GOR</b>' + OB.START_CARD.map(function (l) { return '<span>' + qEsc(l) + '</span>'; }).join('') + '<i>W to begin</i>'; elToasts.insertBefore(elStart, elToasts.firstChild);
-    function onbSet(t) { if (t !== onb.shown) { onb.shown = t; if (t && t !== onb.tl) { onb.tl = t; toast(t); } } }
+    elStart.innerHTML = '<b>NO MANS GOR</b>' + OB.START_CARD.map(function (l) { return '<span>' + kcHtml(l) + '</span>'; }).join('') + '<i>' + kcHtml('[W] to begin') + '</i>'; elToasts.insertBefore(elStart, elToasts.firstChild);
+    function onbSet(t) { if (t !== onb.shown) { onb.shown = t; if (t && t !== onb.tl) { onb.tl = t; toast(t, 6000, 'hint'); } } }
     function obChain() { var pf = curProfile(); return pf && pf.onb && pf.onb.c && !OB.finished(pf.onb.c) ? pf.onb.c : null; }
     function obCardShow() { if (!obChain()) return; onb.card = true; onb.cardT = 0; elStart.classList.add('is-on'); }
     function obWon() { var c = obChain(); if (c) { c.won = true; obSync(true); } }
@@ -7936,7 +7939,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         } else if (obMark !== OB.markKind(c)) obMark = OB.markKind(c);
     }
     // ── A10/A11: planet palette -> suit (base = ramp mid, trim = ramp light, accent = the player's own colour) + villagers + HUD accent; idle-hide of the ground HUD ──
-    var PAL_FB = { ramp: ['#1B1033', '#3A2466', '#6B3FB0', '#B58CF0', '#E0C8FF'], accent: '#A855F7' }, palS = { sig: '', obj: null, ground: false }, idleS = { t: 0, on: false };
+    var PAL_FB = { ramp: ['#1B1033', '#3A2466', '#6B3FB0', '#B58CF0', '#E0C8FF'], accent: '#A855F7' }, palS = { sig: '', obj: null, ground: false }, idleS = { t: 0, on: false }, hotS = { t: 99, on: false }, instrS = { t: 0, p: false, i: false };
     function youSuit(f) {                      // the pixel-battle YOU sprite takes the suit hue (drawSprite recolours the pilot atlas when hue >= 0)
         var h = suitMid(), r = (h >> 16 & 255) / 255, g = (h >> 8 & 255) / 255, b = (h & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, hu = 0;
         if (d > 0.02) { hu = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hu = (hu * 60 + 360) % 360; f.hue = hu; }
@@ -7965,7 +7968,18 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (hum.moving || hum.air || hum.running) idleS.t = 0; else idleS.t += dt;
         var want = ground && idleS.t > 6 && !document.body.classList.contains('sh-fight');
         if (want !== idleS.on) { idleS.on = want; hud.classList.toggle('is-idle', want); }
+        // B-A21: the hotbar shows for 6 s after a slot key, the wheel or any key that is not a movement / interaction key (hotWake), never at rest
+        hotS.t += dt; var hw = ground && hotS.t < 6 && !document.body.classList.contains('sh-fight');
+        if (hw !== hotS.on) { hotS.on = hw; hud.classList.toggle('is-hotbar', hw); }
+        // B-A21: one instruction line. A key prompt (or a first-time hint) wins; the quest line returns 2 s after the last one goes
+        var ip = !!cLandTxt, ih = !!(toastCur && toastCur.classList.contains('is-hint'));
+        if (ip || ih) instrS.t = 2; else if (instrS.t > 0) instrS.t -= dt;
+        if (ip !== instrS.p) { instrS.p = ip; hud.classList.toggle('is-prompt', ip); }
+        var ii = instrS.t > 0; if (ii !== instrS.i) { instrS.i = ii; hud.classList.toggle('is-instr', ii); }
     }
+    function hotWake() { hotS.t = 0; if (!hotS.on && (gmode === 'landed' || gmode === 'foot') && !document.body.classList.contains('sh-fight')) { hotS.on = true; hud.classList.add('is-hotbar'); } }
+    window.addEventListener('keydown', function (e) { if (/^Digit[1-9]$/.test(e.code) || !/^(Key[WASDZFTBVUHEPRXQCGIJK]|Arrow\w+|Shift\w+|Space|Control\w+|Alt\w+|Meta\w+|Tab|Escape|Enter|Slash|Backquote)$/.test(e.code)) hotWake(); }, true);
+    window.addEventListener('wheel', hotWake, { capture: true, passive: true });
     function idleWake() { idleS.t = 0; if (idleS.on) { idleS.on = false; hud.classList.remove('is-idle'); } }
     ['keydown', 'mousemove', 'pointerdown', 'wheel', 'touchstart'].forEach(function (ev) { window.addEventListener(ev, idleWake, true); });
     function onbTick(dt) {
@@ -7976,13 +7990,13 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (c && !o.c.card && !onb.card && (gmode === 'fly' || gmode === 'foot')) { o.c.card = true; obCardShow(); writeSave(); }      // first entry of a new profile
         if (onb.card) { onb.cardT += dt; if (onb.cardT > 1.5 && (keys.KeyW || keys.Enter || keys.Space || speed > 1.2 * CRUISE)) { onb.card = false; elStart.classList.remove('is-on'); onb.lineT = 8; onb.line = c ? OB.textOf(OB.current(c), obSn.far) : ''; } }
         onb.snapT -= dt; if (c && onb.snapT <= 0) { onb.snapT = 0.4; obSync(false); c = obChain(); }
-        if (c && !onb.card && !storeOpen && !invOpen && !cmdOpen && !menuOpen && !PT.pm && onb.lineT > 0) { onb.lineT -= dt; txt = onb.line; }
-        if (!txt && !storeOpen && !invOpen) {      // first-time hints (one line, 6 s)
+        if (onb.lineT > 0) onb.lineT -= dt;      // B-A21: the step line lives in the tracker only (no duplicate toast); this timer is kept for tests
+        if (!txt && !storeOpen && !invOpen && !cLandTxt) {      // first-time hints (one line, 6 s, never while a key prompt is up)
             if (onb.hintT > 0) { onb.hintT -= dt; txt = onb.hint; }
-            else if (!o.res && gmode === 'foot' && resFind()) { o.res = true; onb.hint = 'F harvest · sell or craft at 7/11'; onb.hintT = 6; writeSave(); }
-            else if (!o.npc && gmode === 'foot' && world && (world.nearNpc || npcNear() || (VG.v && VG.v.nearVillager && VG.v.nearVillager(hum.pos, 3 * hOf(L))))) { o.npc = true; onb.hint = 'T talk (may have work) · F fight'; onb.hintT = 6; writeSave(); }
-            else if (!o.roll && gmode === 'fly' && (o.done || o.c.i >= 2)) { o.roll = true; onb.hint = 'A/D twice: roll · S twice: flip'; onb.hintT = 6; writeSave(); }
-            else if (!o.inv && gmode === 'foot' && (o.done || o.c.i >= 3)) { o.inv = true; onb.hint = 'E inventory · hold Z: summon ship'; onb.hintT = 6; writeSave(); }
+            else if (!o.res && gmode === 'foot' && resFind()) { o.res = true; onb.hint = '[F] harvest. Sell or craft at the 7/11'; onb.hintT = 6; writeSave(); }
+            else if (!o.npc && gmode === 'foot' && world && (world.nearNpc || npcNear() || (VG.v && VG.v.nearVillager && VG.v.nearVillager(hum.pos, 3 * hOf(L))))) { o.npc = true; onb.hint = '[T] talk, they may have work. [F] fight'; onb.hintT = 6; writeSave(); }
+            else if (!o.roll && gmode === 'fly' && (o.done || o.c.i >= 2)) { o.roll = true; onb.hint = '[A] or [D] twice: roll. [S] twice: flip'; onb.hintT = 6; writeSave(); }
+            else if (!o.inv && gmode === 'foot' && (o.done || o.c.i >= 3)) { o.inv = true; onb.hint = '[E] inventory. Hold [Z]: summon the ship'; onb.hintT = 6; writeSave(); }
         }
         onbSet(txt);
     }
@@ -9024,7 +9038,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function skCommon(dt) {      // shake / fov / camera plane / fx / hud / net: shared by every station sub-state
         shake *= Math.exp(-6 * dt);
         if (shake > 1e-4 * L) { vA.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(2 * shake); camera.position.add(vA); }
-        fov += (targetFov({ mode: gmode, base: baseFov }) + (gmode === 'foot' ? footFovAdd : 0) - fov) * damp(4, dt);
+        fov += (targetFov({ mode: gmode, base: baseFov }) + (gmode === 'foot' ? footFovAdd : 0) - fov) * damp(gmode === 'foot' ? 12 : 4, dt);
         var near = gmode === 'ifoot' ? Math.min(0.002, 0.02 * L) : (gmode === 'sfoot' ? 0.01 * L : 0.02 * L);
         if (Math.abs(camera.fov - fov) > 0.01 || camera.near !== near) { camera.fov = fov; camera.near = near; camera.updateProjectionMatrix(); }
         camera.updateMatrixWorld(true);
@@ -9515,6 +9529,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!foc || dead || cmdOpen) { elWC.style.display = 'none'; elWLk.style.display = 'none'; return; }
         r = ps.creatBody(foc.id, WL.cw); if (r < 0) { elWC.style.display = 'none'; elWLk.style.display = 'none'; return; }
         e = wlGet(foc); if (!e) return;
+        if (!e.w.aggro && !e.w.flee && !e.held && WL.cw.distanceTo(hum.w) <= PKW.WILD.holdH * H && performance.now() - (e.holdAt || 0) > 500) {      // B-A07: an unhurt wild inside holdH stops and watches (skitterers dart 52 H/s, grazers 7 H/s: a walking player never closed). Chase mode with stop = holdH is "stand still, face the player"; a hit hands it back to the aggro loop
+            e.holdAt = performance.now(); try { ps.setCreatureMode(e.id, 1, 1.2, PKW.WILD.holdH); } catch (e1) { warnOnce('wild.hold', e1); }
+        }
         WL.pw.copy(WL.cw); r27D.copy(WL.cw).sub(land.node.anchor.position).normalize(); WL.pw.addScaledVector(r27D, r * 1.15 + 0.25 * H);
         var locked = GB.aim && GB.tgtId === foc.id, tier = 0, line3 = '';
         if (locked) PKW.wildBall(e.w);      // B held on it: lining up a throw, it does not bolt
