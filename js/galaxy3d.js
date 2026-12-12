@@ -90,6 +90,7 @@ import * as PAL from './galaxy-pal.js';
     var W = 0, H = 0, DPR = 1;
     // perf rev 17 (ship-perf.js quality manager hooks)
     var dprCap = 2;                      // renderer pixel-ratio cap, set via engine.setPixelRatioCap
+    var probe = null;   // H03 perf probe (tools/test-browser.mjs --perf): { gpu: [ms per composer.render], passes: [{name, calls, tris}] } while on, else null
     var dynRes = 1, gpuExt = null, gpuPend = [], gpuRing = [], gpuFrames = 0, gpuUp = 0, lastLookOn = false;   // F7 governor state
     var bloomOn = true, bloomScale = 1;  // engine.setBloom
     var starN = 0, dustN = 0, starDust = null;
@@ -2027,7 +2028,7 @@ import * as PAL from './galaxy-pal.js';
 
     // F7 frame governor (landed look only): GPU time of composer.render() via EXT_disjoint_timer_query_webgl2; every 90 frames, p95 > 7 ms drops the
     // resolution one 0.125 step (floor: DPR 1), p95 comfortably low raises it again. Cost scales ~ with pixels, so the up-step is predicted from the measurement.
-    function govRender() {
+    function govRender(gov) {
         if (gpuExt === null) { var _g = renderer.getContext(); gpuExt = (_g.getExtension && _g.getExtension('EXT_disjoint_timer_query_webgl2')) || false; }
         if (!gpuExt) { composer.render(); return; }
         var gl = renderer.getContext(), q = gl.createQuery();
@@ -2036,10 +2037,10 @@ import * as PAL from './galaxy-pal.js';
             var qq = gpuPend[0];
             if (gl.getParameter(gpuExt.GPU_DISJOINT_EXT)) { gpuPend.forEach(function (x) { gl.deleteQuery(x); }); gpuPend.length = 0; break; }
             if (!gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE)) break;
-            gpuRing.push(gl.getQueryParameter(qq, gl.QUERY_RESULT) / 1e6); gl.deleteQuery(qq); gpuPend.shift();
+            var _ms = gl.getQueryParameter(qq, gl.QUERY_RESULT) / 1e6; if (gov) gpuRing.push(_ms); if (probe) probe.gpu.push(_ms); gl.deleteQuery(qq); gpuPend.shift();
         }
         if (gpuPend.length > 8) { gl.deleteQuery(gpuPend.shift()); }
-        if (gpuRing.length >= 90) {
+        if (gov && gpuRing.length >= 90) {
             var a = gpuRing.slice().sort(function (x, y) { return x - y; }), p95 = a[Math.floor(a.length * 0.95)]; gpuRing.length = 0;
             var base = Math.max(1, Math.min(window.devicePixelRatio || 1, 2, dprCap)), dmin = 1 / base, nd = dynRes;
             if (p95 > 7 && dynRes > dmin + 1e-3) { nd = Math.max(dmin, dynRes - 0.125); gpuUp = 0; }
@@ -2282,7 +2283,7 @@ import * as PAL from './galaxy-pal.js';
         var _lon = lookAmt > 0.02; if (_lon !== lastLookOn) { lastLookOn = _lon; applyBloomSize(); if (!_lon && dynRes !== 1) { dynRes = 1; gpuRing.length = 0; resize(); } }
         if (window.EMGOR_NORENDER) { /* headless tests (tools/test-browser.mjs): sim runs, draw skipped */ }
         else if (composer && bloomOn) {
-            if (_lon) govRender(); else composer.render();
+            if (_lon || probe) govRender(_lon); else composer.render();   // H03: probe = measurement-only GPU timer outside the landed look (no governor)
         }
         else renderer.render(scene, camera);
         if (_fo) {
@@ -2644,6 +2645,19 @@ import * as PAL from './galaxy-pal.js';
                 applyBloomSize();
             },
             get bloom() { return { on: bloomOn, scale: bloomScale }; },
+            // H03: measurement only. perfProbe(true) starts the GPU timer around composer.render() in every look (the governor still only acts landed) and wraps each
+            // composer pass to record its draw calls / triangles; perfProbe(false) restores the passes. Returns the live probe object (null when off or no composer).
+            perfProbe: function (on) {
+                if (!on) { if (probe) probe.passes.forEach(function (p) { p.pass.render = p.orig; }); probe = null; return null; }
+                if (probe || !composer) return probe;
+                var inf = renderer.info; probe = { gpu: [], ext: false, passes: [] };
+                composer.passes.forEach(function (ps) {
+                    var rec = { name: (ps.constructor && ps.constructor.name) || 'pass', enabled: false, calls: 0, tris: 0, pass: ps, orig: ps.render }; probe.passes.push(rec);
+                    ps.render = function () { var c0 = inf.render.calls, t0 = inf.render.triangles; rec.orig.apply(ps, arguments); rec.calls = inf.render.calls - c0; rec.tris = inf.render.triangles - t0; rec.enabled = ps.enabled; };
+                });
+                return probe;
+            },
+            get probeExt() { return gpuExt === null ? null : !!gpuExt; },
             get dynRes() { return dynRes; }, set dynRes(v) { dynRes = Math.max(0.5, Math.min(1, +v || 1)); resize(); },
             setLook: function (a, focus, night) { lookAmt = Math.max(0, Math.min(1, +a || 0)); lookStamp = performance.now(); if (focus > 0) lookFocus = focus; lookNight = Math.max(0, Math.min(1, +night || 0)); },
             get look() { return lookAmt; },

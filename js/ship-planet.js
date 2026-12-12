@@ -1293,6 +1293,97 @@ function hueOf(lo, hi) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════
+// H03: prop geometry builders (pure, no THREE): hoisted out of build() so tests/node/scene-budgets.test.mjs counts the same triangles the renderer submits.
+function floraGB() {
+        var g = new GeoBuilder();
+        // look rev 28: two repeated families, smooth normals. 0 stalk (tall thin tapered stroke + a small bulb tip), 1 blob (thin stem + smooth ellipsoid canopy)
+        g.cone(0, 0, 0, 0.07, 0.95, 0.02, 10, 0, 0);
+        g.sphere(0, 0.96, 0, 0.09, 0.1, 0.09, 10, 6, 0, Math.PI, 0, 1, 0, 0, 0);
+        g.cone(0, 0, 0, 0.06, 0.5, 0.05, 10, 1, 0);
+        g.sphere(0, 0.72, 0, 0.44, 0.36, 0.44, 14, 9, 0, Math.PI, 1, 1, 0, 0, 0);
+        // H03: triangle ORDER is v0, v1, v3, v2 (variant ids unchanged): looks 0/1 draw tris [0, 364), ice (look 2) draws only the spire tris, the unused variant 2 is never drawn
+        var t01 = g.pos.length / 9;
+        // 3 ice spire (icy planets)
+        g.cone(0, 0, 0, 0.16, 1.0, 0.0, 8, 3, 1);
+        g.cone(0.22, 0, 0.05, 0.1, 0.55, 0.0, 8, 3, 1);
+        var t013 = g.pos.length / 9;
+        // 2 (unused since rev 28, kept so variant ids stay stable): a lower, wider blob
+        g.cone(0, 0, 0, 0.06, 0.3, 0.05, 10, 2, 0);
+        g.sphere(0, 0.5, 0, 0.55, 0.3, 0.55, 14, 9, 0, Math.PI, 2, 1, 0, 0, 0);
+        g.drawBlob = [0, t01]; g.drawIce = [t01, t013 - t01];      // [first tri, tri count]
+    return g;
+}
+function creatGB() {
+        var c = new GeoBuilder(), s;
+        c.sphere(0, 0.55, 0, 0.5, 0.3, 0.38, 7, 4, 0, Math.PI, 0, 0, 0, 0, 0);
+        c.sphere(0.46, 0.62, 0.14, 0.07, 0.07, 0.07, 4, 2, 0, Math.PI, 0, 0, 0, 0, 1);
+        c.sphere(0.46, 0.62, -0.14, 0.07, 0.07, 0.07, 4, 2, 0, Math.PI, 0, 0, 0, 0, 1);
+        for (s = 0; s < 6; s++) {
+            var side = s < 3 ? 1 : -1, lx = ((s % 3) - 1) * 0.3, ph = s * 2.1;
+            // leg: tapered 3-sided prism from body to ground
+            c.cone(lx, 0.5, side * 0.3, 0.07, 0.0, 0.025, 3, 0, 0, [0, 1], ph, 0);
+        }
+        // jelly bell + 5 tentacles
+        c.sphere(0, 1.0, 0, 0.5, 0.4, 0.5, 8, 4, 0, Math.PI * 0.5, 1, 0, 0, 0, 0);
+        c.sphere(0, 1.0, 0, 0.18, 0.12, 0.18, 5, 2, 0, Math.PI * 0.5, 1, 0, 0, 0, 1);
+        for (s = 0; s < 5; s++) {
+            var an = s / 5 * Math.PI * 2;
+            c.cone(Math.cos(an) * 0.28, 1.0, Math.sin(an) * 0.28, 0.05, 0.0, 0.012, 3, 1, 0, [0, 1], s * 1.3, 0);
+        }
+        // ox (variant 2): stocky 4-legged grazer with horns
+        c.sphere(0, 0.82, 0, 0.72, 0.44, 0.46, 7, 4, 0, Math.PI, 2, 0, 0, 0, 0);
+        c.sphere(0.78, 0.9, 0, 0.26, 0.24, 0.22, 5, 3, 0, Math.PI, 2, 0, 0, 0, 0);
+        c.sphere(0.98, 0.96, 0.12, 0.05, 0.05, 0.05, 4, 2, 0, Math.PI, 2, 0, 0, 0, 1);
+        c.sphere(0.98, 0.96, -0.12, 0.05, 0.05, 0.05, 4, 2, 0, Math.PI, 2, 0, 0, 0, 1);
+        c.cone(0.7, 1.05, 0.2, 0.05, 1.4, 0.0, 3, 2, 0, null, 0, 1);
+        c.cone(0.7, 1.05, -0.2, 0.05, 1.4, 0.0, 3, 2, 0, null, 0, 1);
+        for (s = 0; s < 4; s++) c.cone((s < 2 ? 0.45 : -0.45), 0.8, (s % 2 ? 0.3 : -0.3), 0.1, 0.0, 0.04, 4, 2, 0, [0, 1], (s === 0 || s === 3) ? 0 : 3.14, 0);
+        // strider (variant 3): tall, long thin legs, long neck
+        c.sphere(0, 1.9, 0, 0.4, 0.22, 0.24, 6, 3, 0, Math.PI, 3, 0, 0, 0, 0);
+        c.cone(0.3, 1.95, 0, 0.08, 2.65, 0.045, 4, 3, 0, null, 0, 0);
+        c.sphere(0.4, 2.7, 0, 0.17, 0.12, 0.12, 5, 3, 0, Math.PI, 3, 0, 0, 0, 0);
+        c.sphere(0.52, 2.74, 0.07, 0.04, 0.04, 0.04, 4, 2, 0, Math.PI, 3, 0, 0, 0, 1);
+        c.sphere(0.52, 2.74, -0.07, 0.04, 0.04, 0.04, 4, 2, 0, Math.PI, 3, 0, 0, 0, 1);
+        for (s = 0; s < 4; s++) c.cone((s < 2 ? 0.22 : -0.22), 1.85, (s % 2 ? 0.17 : -0.17), 0.05, 0.0, 0.015, 3, 3, 0, [0, 1], (s === 0 || s === 3) ? 0 : 3.14, 0);
+    return c;
+}
+function rockGB() {
+        var rk = new GeoBuilder();
+        rk.sphere(0, 0.2, 0, 0.74, 0.46, 0.62, 14, 9, 0, Math.PI, 0, 1, 0, 0, 0);        // look rev 28: one smooth pebble (a soft rounded stone), sizes come from the instance scale
+    return rk;
+}
+function sporeGB() {
+        var spg = new GeoBuilder();
+        spg.sphere(0, 0, 0, 1, 1, 1, 12, 8, 0, Math.PI, 0, 0, 0, 0, 0);
+    return spg;
+}
+function padGB() {
+        var pg2 = new GeoBuilder();
+        // 2026-11-25 (world2): the plate is ONE soft lathe, top at PAD_T = 0.12 H above the flattened ground (was 0.74-0.96 H: a table). r is a fraction of the pad radius (X/Z scale 15 L), y is in L (Y scale 1 L).
+        // Plate top (r <= 0.84) at PAD_T, a slightly lower rim to the edge, then a 3-step bevelled edge down below the ground (so no gap on a slope); the lit ring + 6 corner studs are soft emissive violet (aPart >= 3).
+        pg2.lathe(0, 0, [[0, PAD_T, 0.95], [0.838, PAD_T, 0.95], [0.844, PAD_T * 0.8, 0.62], [0.9935, PAD_T * 0.8, 0.6], [0.9962, PAD_T * 0.62, 0.5], [0.9985, PAD_T * 0.38, 0.5], [1.0, PAD_T * 0.12, 0.5], [1.0, -0.03, 0.5]], 28);
+        pg2.lathe(0, 0, [[0.30, PAD_T, 3.8], [0.3045, PAD_T + 0.006, 3.8], [0.315, PAD_T + 0.011, 3.8], [0.405, PAD_T + 0.011, 3.8], [0.4155, PAD_T + 0.006, 3.8], [0.42, PAD_T, 3.8]], 28);
+        for (var hc = 0; hc < 6; hc++) {
+            var ha = hc / 6 * Math.PI * 2, hx = Math.cos(ha) * 0.92, hz = Math.sin(ha) * 0.92;
+            pg2.lathe(hx, hz, [[0, PAD_T + 0.04, 3.6], [0.016, PAD_T + 0.038, 3.6], [0.026, PAD_T + 0.028, 3.6], [0.03, PAD_T + 0.01, 3.5], [0.03, PAD_T * 0.8 - 0.002, 3.5]], 10);
+        }
+    return pg2;
+}
+function bldGB() {
+        var bg = new GeoBuilder();
+        bg.rbox(-3, -0.8, -2.5, 3, 3.2, 2.5, 1.0, 0.9);        // main block
+        bg.rbox(-3.2, 3.2, -2.7, 3.2, 3.45, 2.7, 0.55, 0.12, 1);   // roof
+        bg.rbox(-1.8, 3.45, -1.6, 1.8, 5.2, 1.7, 0.88, 0.7);   // upper floor
+        bg.rbox(-2.0, 5.2, -1.8, 2.0, 5.4, 1.9, 0.55, 0.1, 1);
+        bg.rbox(3.0, -0.8, -1.2, 5.2, 1.8, 1.2, 0.78, 0.6);    // annex
+        bg.box(-0.1, 5.4, -0.1, 0.1, 10.0, 0.1, 0.5);    // antenna mast
+        bg.box(-0.25, 10.0, -0.25, 0.25, 10.5, 0.25, 2.4);   // antenna lamp
+        bg.box(-3.06, 1.5, -1.9, -3.0, 2.4, 1.9, 1.9);   // lit window strip, faces the pad
+        bg.box(-1.2, 3.9, 1.7, 1.2, 4.7, 1.76, 1.9);
+    return bg;
+}
+export var _props = { floraGB: floraGB, creatGB: creatGB, rockGB: rockGB, sporeGB: sporeGB, padGB: padGB, bldGB: bldGB, FLORA_MAX: FLORA_MAX, CREAT_MAX: CREAT_MAX, ROCK_MAX: ROCK_MAX, SPORE_MAX: SPORE_MAX, NPAD: NPAD, Q_FLORA: Q_FLORA, Q_CREAT: Q_CREAT, Q_ROCK: Q_ROCK, Q_GRID: Q_GRID };
+
 export function createPlanetSurface(engine, L) {
     var THREE = engine.THREE, scene = engine.scene, camera = engine.camera;
     var ps = { active: null, depth: 0, visible: true };
@@ -1466,19 +1557,8 @@ export function createPlanetSurface(engine, L) {
         a.ride.add(a.patch);
 
         // flora: 3 variants merged, selected per instance
-        var g = new GeoBuilder();
-        // look rev 28: two repeated families, smooth normals. 0 stalk (tall thin tapered stroke + a small bulb tip), 1 blob (thin stem + smooth ellipsoid canopy)
-        g.cone(0, 0, 0, 0.07, 0.95, 0.02, 10, 0, 0);
-        g.sphere(0, 0.96, 0, 0.09, 0.1, 0.09, 10, 6, 0, Math.PI, 0, 1, 0, 0, 0);
-        g.cone(0, 0, 0, 0.06, 0.5, 0.05, 10, 1, 0);
-        g.sphere(0, 0.72, 0, 0.44, 0.36, 0.44, 14, 9, 0, Math.PI, 1, 1, 0, 0, 0);
-        // 2 (unused since rev 28, kept so variant ids stay stable): a lower, wider blob
-        g.cone(0, 0, 0, 0.06, 0.3, 0.05, 10, 2, 0);
-        g.sphere(0, 0.5, 0, 0.55, 0.3, 0.55, 14, 9, 0, Math.PI, 2, 1, 0, 0, 0);
-        // 3 ice spire (icy planets)
-        g.cone(0, 0, 0, 0.16, 1.0, 0.0, 8, 3, 1);
-        g.cone(0.22, 0, 0.05, 0.1, 0.55, 0.0, 8, 3, 1);
-        var fg = finishGeo(THREE, g, { part: true, smooth: true });
+        var g = floraGB();
+        var fg = finishGeo(THREE, g, { part: true, smooth: true }); a.floraDraw = { blob: g.drawBlob, ice: g.drawIce };
         var fa = new Float32Array(FLORA_MAX * 3), fs = new Float32Array(FLORA_MAX);
         a.floraCol = new THREE.InstancedBufferAttribute(fa, 3);
         a.floraSel = new THREE.InstancedBufferAttribute(fs, 1);
@@ -1502,37 +1582,7 @@ export function createPlanetSurface(engine, L) {
         });
 
         // creatures: walker (0) + jelly (1)
-        var c = new GeoBuilder(), s;
-        c.sphere(0, 0.55, 0, 0.5, 0.3, 0.38, 7, 4, 0, Math.PI, 0, 0, 0, 0, 0);
-        c.sphere(0.46, 0.62, 0.14, 0.07, 0.07, 0.07, 4, 2, 0, Math.PI, 0, 0, 0, 0, 1);
-        c.sphere(0.46, 0.62, -0.14, 0.07, 0.07, 0.07, 4, 2, 0, Math.PI, 0, 0, 0, 0, 1);
-        for (s = 0; s < 6; s++) {
-            var side = s < 3 ? 1 : -1, lx = ((s % 3) - 1) * 0.3, ph = s * 2.1;
-            // leg: tapered 3-sided prism from body to ground
-            c.cone(lx, 0.5, side * 0.3, 0.07, 0.0, 0.025, 3, 0, 0, [0, 1], ph, 0);
-        }
-        // jelly bell + 5 tentacles
-        c.sphere(0, 1.0, 0, 0.5, 0.4, 0.5, 8, 4, 0, Math.PI * 0.5, 1, 0, 0, 0, 0);
-        c.sphere(0, 1.0, 0, 0.18, 0.12, 0.18, 5, 2, 0, Math.PI * 0.5, 1, 0, 0, 0, 1);
-        for (s = 0; s < 5; s++) {
-            var an = s / 5 * Math.PI * 2;
-            c.cone(Math.cos(an) * 0.28, 1.0, Math.sin(an) * 0.28, 0.05, 0.0, 0.012, 3, 1, 0, [0, 1], s * 1.3, 0);
-        }
-        // ox (variant 2): stocky 4-legged grazer with horns
-        c.sphere(0, 0.82, 0, 0.72, 0.44, 0.46, 7, 4, 0, Math.PI, 2, 0, 0, 0, 0);
-        c.sphere(0.78, 0.9, 0, 0.26, 0.24, 0.22, 5, 3, 0, Math.PI, 2, 0, 0, 0, 0);
-        c.sphere(0.98, 0.96, 0.12, 0.05, 0.05, 0.05, 4, 2, 0, Math.PI, 2, 0, 0, 0, 1);
-        c.sphere(0.98, 0.96, -0.12, 0.05, 0.05, 0.05, 4, 2, 0, Math.PI, 2, 0, 0, 0, 1);
-        c.cone(0.7, 1.05, 0.2, 0.05, 1.4, 0.0, 3, 2, 0, null, 0, 1);
-        c.cone(0.7, 1.05, -0.2, 0.05, 1.4, 0.0, 3, 2, 0, null, 0, 1);
-        for (s = 0; s < 4; s++) c.cone((s < 2 ? 0.45 : -0.45), 0.8, (s % 2 ? 0.3 : -0.3), 0.1, 0.0, 0.04, 4, 2, 0, [0, 1], (s === 0 || s === 3) ? 0 : 3.14, 0);
-        // strider (variant 3): tall, long thin legs, long neck
-        c.sphere(0, 1.9, 0, 0.4, 0.22, 0.24, 6, 3, 0, Math.PI, 3, 0, 0, 0, 0);
-        c.cone(0.3, 1.95, 0, 0.08, 2.65, 0.045, 4, 3, 0, null, 0, 0);
-        c.sphere(0.4, 2.7, 0, 0.17, 0.12, 0.12, 5, 3, 0, Math.PI, 3, 0, 0, 0, 0);
-        c.sphere(0.52, 2.74, 0.07, 0.04, 0.04, 0.04, 4, 2, 0, Math.PI, 3, 0, 0, 0, 1);
-        c.sphere(0.52, 2.74, -0.07, 0.04, 0.04, 0.04, 4, 2, 0, Math.PI, 3, 0, 0, 0, 1);
-        for (s = 0; s < 4; s++) c.cone((s < 2 ? 0.22 : -0.22), 1.85, (s % 2 ? 0.17 : -0.17), 0.05, 0.0, 0.015, 3, 3, 0, [0, 1], (s === 0 || s === 3) ? 0 : 3.14, 0);
+        var c = creatGB(), s;
         var cg = finishGeo(THREE, c, { anim: true });
         a.creatCol = new THREE.InstancedBufferAttribute(new Float32Array(CREAT_MAX * 3), 3);
         a.creatSel = new THREE.InstancedBufferAttribute(new Float32Array(CREAT_MAX), 1);
@@ -1554,8 +1604,7 @@ export function createPlanetSurface(engine, L) {
         a.creatRR = 0;
 
         // rocks (rev 18): 300 instanced lumpy boulders scattered on the land near the ship (same shader as the flora, one variant)
-        var rk = new GeoBuilder();
-        rk.sphere(0, 0.2, 0, 0.74, 0.46, 0.62, 14, 9, 0, Math.PI, 0, 1, 0, 0, 0);        // look rev 28: one smooth pebble (a soft rounded stone), sizes come from the instance scale
+        var rk = rockGB();
         var rg = finishGeo(THREE, rk, { part: true, smooth: true });
         a.rockCol = new THREE.InstancedBufferAttribute(new Float32Array(ROCK_MAX * 3), 3);
         a.rockSel = new THREE.InstancedBufferAttribute(new Float32Array(ROCK_MAX), 1);
@@ -1569,8 +1618,7 @@ export function createPlanetSurface(engine, L) {
         a.rocks.onBeforeRender = syncRide; a.ride.add(a.rocks);
 
         // spores (rev 20, gas giants): glowing drifting spheres, 60 instances, bob/drift in the vertex shader
-        var spg = new GeoBuilder();
-        spg.sphere(0, 0, 0, 1, 1, 1, 12, 8, 0, Math.PI, 0, 0, 0, 0, 0);
+        var spg = sporeGB();
         var spgeo = finishGeo(THREE, spg, {});
         a.sporeCol = new THREE.InstancedBufferAttribute(new Float32Array(SPORE_MAX * 3), 3);
         a.sporeSp = new THREE.InstancedBufferAttribute(new Float32Array(SPORE_MAX * 3), 3);
@@ -1663,25 +1711,8 @@ export function createPlanetSurface(engine, L) {
             a.scars.push({ mesh: cm, ttl: 0, max: 1, born: 0 });
         }
         // outposts: pads, buildings, beacons (3 instanced draws, up to NPAD instances each)
-        var pg2 = new GeoBuilder();
-        // 2026-11-25 (world2): the plate is ONE soft lathe, top at PAD_T = 0.12 H above the flattened ground (was 0.74-0.96 H: a table). r is a fraction of the pad radius (X/Z scale 15 L), y is in L (Y scale 1 L).
-        // Plate top (r <= 0.84) at PAD_T, a slightly lower rim to the edge, then a 3-step bevelled edge down below the ground (so no gap on a slope); the lit ring + 6 corner studs are soft emissive violet (aPart >= 3).
-        pg2.lathe(0, 0, [[0, PAD_T, 0.95], [0.838, PAD_T, 0.95], [0.844, PAD_T * 0.8, 0.62], [0.9935, PAD_T * 0.8, 0.6], [0.9962, PAD_T * 0.62, 0.5], [0.9985, PAD_T * 0.38, 0.5], [1.0, PAD_T * 0.12, 0.5], [1.0, -0.03, 0.5]], 28);
-        pg2.lathe(0, 0, [[0.30, PAD_T, 3.8], [0.3045, PAD_T + 0.006, 3.8], [0.315, PAD_T + 0.011, 3.8], [0.405, PAD_T + 0.011, 3.8], [0.4155, PAD_T + 0.006, 3.8], [0.42, PAD_T, 3.8]], 28);
-        for (var hc = 0; hc < 6; hc++) {
-            var ha = hc / 6 * Math.PI * 2, hx = Math.cos(ha) * 0.92, hz = Math.sin(ha) * 0.92;
-            pg2.lathe(hx, hz, [[0, PAD_T + 0.04, 3.6], [0.016, PAD_T + 0.038, 3.6], [0.026, PAD_T + 0.028, 3.6], [0.03, PAD_T + 0.01, 3.5], [0.03, PAD_T * 0.8 - 0.002, 3.5]], 10);
-        }
-        var bg = new GeoBuilder();
-        bg.rbox(-3, -0.8, -2.5, 3, 3.2, 2.5, 1.0, 0.9);        // main block
-        bg.rbox(-3.2, 3.2, -2.7, 3.2, 3.45, 2.7, 0.55, 0.12, 1);   // roof
-        bg.rbox(-1.8, 3.45, -1.6, 1.8, 5.2, 1.7, 0.88, 0.7);   // upper floor
-        bg.rbox(-2.0, 5.2, -1.8, 2.0, 5.4, 1.9, 0.55, 0.1, 1);
-        bg.rbox(3.0, -0.8, -1.2, 5.2, 1.8, 1.2, 0.78, 0.6);    // annex
-        bg.box(-0.1, 5.4, -0.1, 0.1, 10.0, 0.1, 0.5);    // antenna mast
-        bg.box(-0.25, 10.0, -0.25, 0.25, 10.5, 0.25, 2.4);   // antenna lamp
-        bg.box(-3.06, 1.5, -1.9, -3.0, 2.4, 1.9, 1.9);   // lit window strip, faces the pad
-        bg.box(-1.2, 3.9, 1.7, 1.2, 4.7, 1.76, 1.9);
+        var pg2 = padGB();
+        var bg = bldGB();
         function outMesh(gb, name) {
             var geo = finishGeo(THREE, gb, { part: true, smooth: true });
             var col = new THREE.InstancedBufferAttribute(new Float32Array(NPAD * 3), 3);
@@ -2422,6 +2453,9 @@ export function createPlanetSurface(engine, L) {
             cnt++;
         }
         a.flora.count = cnt;
+        // H03: submit only the triangles the selected variant can show (the shader collapses every other variant to a point). Same pixels; tiers 2-3 only, tiers 0-1 keep the whole buffer.
+        var fd = qTier >= 2 ? (look === 2 ? a.floraDraw.ice : a.floraDraw.blob) : null;
+        if (fd) a.flora.geometry.setDrawRange(fd[0] * 3, fd[1] * 3); else a.flora.geometry.setDrawRange(0, Infinity);
         a.flora.instanceMatrix.needsUpdate = true; a.floraCol.needsUpdate = true; a.floraSel.needsUpdate = true; a.floraBio.needsUpdate = true;
         floraSet = true;
     }

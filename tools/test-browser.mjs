@@ -2,6 +2,7 @@
 // tools/test-browser.mjs - headless Chrome runner for js/ship-planet-tests.js + js/ship-interior-tests.js.
 // Zero npm deps: own static server + raw Chrome DevTools Protocol over node's global WebSocket.
 //   node tools/test-browser.mjs [--only g1,g2] [--full] [--smoke] [--render] [--batch N] [--timeout MIN] [--keep]
+//   node tools/test-browser.mjs --perf [--perf-frames N]   H03: rendering ON, 1280x720 DPR 1, per pose 60 warm-up + 240 rendered frames: renderer.info calls/tris (whole frame + per composer pass), rAF cadence, GPU ms (EXT_disjoint_timer_query_webgl2 when the GPU path has it), dynRes -> ~/nmg-builder/perf-<ts>.json
 //   node tools/test-browser.mjs --shots [--shots-out DIR]   rendering ON, 1280x720 DPR 1, 14 posed PNGs + index.html contact sheet (default ~/nmg-builder/shots/<ts>/)
 // Chrome: env NMG_CHROME, else /Applications/Google Chrome.app, else `chromium`/`google-chrome` on PATH.
 // Default (no flag) = --smoke. Rendering is skipped (window.EMGOR_NORENDER=1) except for ids that need pixels.
@@ -343,10 +344,86 @@ ${rows.map((r) => r.file ? `<figure><a href="${r.file}"><img src="${r.file}" loa
   return 0;
 }
 
+// ---------- --perf: per-pose frame cost (rendering ON) ----------
+// Measures the frames the game's own rAF loop renders (engine.onFrame gives stepMs = CPU in frameStep, wallMs = true rAF interval).
+// Headless Chrome's rAF cadence is NOT real GPU time (vsync/compositor timing, SwiftShader fallback): wall ms is a cadence check only; gpu ms is the
+// EXT_disjoint_timer_query_webgl2 time around composer.render() (engine.perfProbe) and is null when the GPU path does not expose the extension.
+const PERF_PAGE = String.raw`(function(){
+  var P = window.__P;
+  function q(a, f) { if (!a.length) return null; var s = a.slice().sort(function (x, y) { return x - y; }); return +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(2); }
+  // top visible meshes by submitted triangles (instance count x geometry tris); the label is the nearest named ancestor + geometry vertex count
+  P.__top = function (k) {
+    var sc = EMGOR_GALAXY.engine.scene, out = [], tot = 0;
+    sc.traverse(function (o) {
+      if (!o.isMesh || !o.geometry) return; for (var a = o; a; a = a.parent) if (a.visible === false) return;
+      var g = o.geometry, tr = (g.index ? g.index.count : (g.attributes.position ? g.attributes.position.count : 0)) / 3, inst = o.isInstancedMesh ? o.count : 1, nm = '', a2 = o;
+      for (; a2 && !nm; a2 = a2.parent) nm = a2.name || '';
+      if (g.drawRange && g.drawRange.count < 1e9 && !g.index) tr = Math.min(tr, g.drawRange.count / 3);
+      var t = Math.round(tr * inst); tot += t; out.push({ t: t, inst: o.isInstancedMesh ? inst : 0, geoTris: Math.round(tr), name: nm || o.type, order: o.renderOrder, culled: o.frustumCulled !== false });
+    });
+    out.sort(function (a, b) { return b.t - a.t; }); return { total: tot, meshes: out.length, top: out.slice(0, k) };
+  };
+  P.__measure = function (warm, n) {
+    var eng = EMGOR_GALAXY.engine, probe = eng.perfProbe(true), wall = [], step = [], calls = [], tris = [], rid = 0, cnt = 0, passes = null, done = false;
+    return new Promise(function (res) {
+      var t0 = performance.now(), un = eng.onFrame(function (stepMs, wallMs) {
+        cnt++;
+        if (cnt === warm && probe) probe.gpu.length = 0;
+        if (cnt > warm) { var pf = eng.perf; step.push(stepMs); if (wallMs > 0) wall.push(wallMs); calls.push(pf.calls); tris.push(pf.tris); }
+        if (cnt >= warm + n && !done) { done = true; un(); finish(); }
+      });
+      // the game loop may be idle in headless: if no frames arrive, drive them (rAF-paced) so the count is the same
+      var drv = setInterval(function () { if (done) { clearInterval(drv); return; } if (performance.now() - t0 > 1500 && cnt < 3) { clearInterval(drv); (function go() { if (done) return; EMGOR_GALAXY.step(0.016); requestAnimationFrame(go); })(); } }, 500);
+      function finish() {
+        var ext = eng.probeExt, gpu = probe ? probe.gpu.slice() : [];
+        passes = probe ? probe.passes.filter(function (p) { return p.enabled; }).map(function (p) { return { name: p.name, calls: p.calls, tris: p.tris }; }) : null;
+        eng.perfProbe(false);
+        res({ frames: step.length, calls: q(calls, 0.5), tris: q(tris, 0.5), trisMax: q(tris, 1), stepMed: q(step, 0.5), stepP95: q(step, 0.95), wallMed: q(wall, 0.5), wallP95: q(wall, 0.95),
+              gpuMed: q(gpu, 0.5), gpuP95: q(gpu, 0.95), gpuN: gpu.length, gpuExt: ext, passes: passes, dynRes: eng.dynRes, look: eng.look, dpr: window.devicePixelRatio, tier: globalThis.EMGOR_PERF_TIER == null ? null : globalThis.EMGOR_PERF_TIER });
+      }
+    });
+  };
+})()`;
+
+async function runPerf() {
+  VIEW = { w: 1280, h: 720 };
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
+  const FR = +val('perf-frames', 240) || 240, WARM = 60;
+  await ensureReady(false);
+  await evalJs(SHOT_PAGE, false); await evalJs(PERF_PAGE, false);
+  const call = async (name, ...a) => {
+    try { return await evalJs(`window.__P.${name}(${a.join(',')})`); } catch (e) { return { ok: false, why: 'threw ' + String(e.message).split('\n')[0].slice(0, 160) }; }
+  };
+  const init = await call('init');
+  if (!init.ok) { console.log('PERF: init failed: ' + init.why); return 1; }
+  const gl = await evalJs(`(function(){ try { var c = document.createElement('canvas'), g = c.getContext('webgl2'), d = g && g.getExtension('WEBGL_debug_renderer_info'); return { renderer: d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : 'n/a', timer: !!(g && g.getExtension('EXT_disjoint_timer_query_webgl2')) }; } catch (e) { return { renderer: 'err', timer: false }; } })()`);
+  console.log(`perf: 1280x720 DPR 1, ${WARM} warm-up + ${FR} frames per pose; GL ${gl.renderer}; timer-query ${gl.timer}`);
+  console.log('note: headless rAF cadence is not real GPU time; gpu ms is the EXT_disjoint_timer_query_webgl2 time of composer.render() (n/a = extension missing)');
+  const plan = [['orbit', 'orbit'], ['descent', 'descent'], ['landed-noon', 'noon'], ['night', 'night'], ['village', 'village'], ['seven-eleven-inside', 'seven']];
+  const rows = [];
+  for (const [name, pose] of plan) {
+    const r = await call(pose);
+    if (!r || !r.ok) { console.log(`skip ${name}: ${(r && r.why) || 'pose failed'}`); rows.push({ name, skipped: (r && r.why) || 'pose failed' }); continue; }
+    let m;
+    try { m = await evalJs(`window.__P.__measure(${WARM}, ${FR})`); } catch (e) { m = { error: String(e.message).split('\n')[0] }; }
+    m.name = name; try { m.top = await evalJs(`window.__P.__top(10)`); } catch (e) {} rows.push(m);
+    if (m.error) { console.log(`${name}: ERROR ${m.error}`); continue; }
+    const f = (x) => (x == null ? 'n/a' : x);
+    console.log(`${name.padEnd(20)} calls ${f(m.calls)} tris ${f(m.tris)} | step ms med ${f(m.stepMed)} p95 ${f(m.stepP95)} | rAF ms med ${f(m.wallMed)} p95 ${f(m.wallP95)} | gpu ms med ${f(m.gpuMed)} p95 ${f(m.gpuP95)} (n ${m.gpuN}) | dynRes ${m.dynRes} look ${m.look == null ? 'n/a' : (+m.look).toFixed(2)} | passes ${m.passes ? m.passes.map((p) => p.name.replace(/Pass$/, '') + ':' + p.calls).join(' ') : 'n/a'}`);
+  }
+  await call('reset');
+  const out = path.join(os.homedir(), 'nmg-builder', `perf-${ts}.json`);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, JSON.stringify({ ts, view: '1280x720 DPR 1', warm: WARM, frames: FR, gl, note: 'headless rAF cadence is not real GPU time; gpu = EXT_disjoint_timer_query_webgl2 around composer.render', rows, errors: consoleErrors.slice(0, 5) }, null, 1));
+  console.log(`PERF: ${rows.filter((r) => !r.skipped && !r.error).length}/${plan.length} poses -> ${out}`);
+  return 0;
+}
+
 async function main() {
   const t00 = Date.now();
   port = await listen();
   if (flag('shots')) return runShots();
+  if (flag('perf')) return runPerf();
   // ids
   let all = null;
   if (flag('full')) {
