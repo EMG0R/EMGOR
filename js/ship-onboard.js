@@ -2,7 +2,7 @@
 //   A new profile walks a 7-step chain; each step is one quest-board (tracker) entry with an optional HUD marker kind.
 //   Steps are predicates over a snapshot of the game, so the chain can never get stuck on a missed event and skips ahead
 //   when the profile already did the thing. State lives on profile.onb.c = { i: step index, won: bool, card: bool }.
-//   snap = { planet, landed, beacon, ball, caught, won, station }  (all booleans, cumulative where the game keeps it)
+//   snap = { planet, landed, beacon, ball, caught, won, station, village, noVillage }  (all booleans, cumulative where the game keeps it)
 export const STEPS = [
   { id: 'planet', title: 'Reach a planet', text: 'Fly to the glowing pad. [W] go, [Z] land', mark: '7/11', when: 'fly' },
   { id: 'land', title: 'Land', text: 'Slow to under 3 L over the pad. [Z] land', mark: '7/11', when: 'fly' },
@@ -15,7 +15,9 @@ export const STEPS = [
 ];
 // [K] marks a key: the HUD draws it as a key cap. Text stays imperative, two lines at most, no exclamation marks.
 export const FAR_TEXT = 'The 7/11 is far. [Z] board, fly low to its marker, land beside it, [Z] step out';
-export function textOf(s, far) { return s ? (far && s.id === 'beacon' ? FAR_TEXT : s.text) : ''; }
+// B-A17: nov = the planet you stand on has no village in its spec. The VISIT THE VILLAGE step is then skipped (stepDone) and the FIGHT step talks about anyone, with no village marker.
+export const NOV_FIGHT_TEXT = 'Walk up to anyone nearby. [F] twice to fight';
+export function textOf(s, far, nov) { return s ? (far && s.id === 'beacon' ? FAR_TEXT : (nov && s.id === 'fight' ? NOV_FIGHT_TEXT : s.text)) : ''; }
 export const START_CARD = ['[W] fly to the glowing pad. [Z] land', 'Steer with the mouse', '[F] fight. [T] talk'];
 // E2 grace: a fresh profile has no hostile activity for GRACE_S seconds of flight and never while the chain is before the station step
 export const GRACE_S = 300, GRACE_STEPS = 7;
@@ -35,7 +37,7 @@ function stepDone(id, s) {
   if (id === 'land') return !!s.landed;
   if (id === 'beacon') return !!(s.beacon || s.ball || s.caught);
   if (id === 'ball') return !!(s.ball || s.caught);
-  if (id === 'village') return !!(s.village || s.caught || s.won);
+  if (id === 'village') return !!(s.village || s.noVillage || s.caught || s.won);
   if (id === 'catch') return !!s.caught;
   if (id === 'fight') return !!s.won;
   if (id === 'station') return !!s.station;
@@ -48,9 +50,9 @@ export function advance(c, snap) {
   return n;
 }
 export function current(c) { return c && c.i < STEPS.length ? STEPS[c.i] : null; }
-export function markKind(c) { const s = current(c); return s ? s.mark : ''; }
+export function markKind(c, nov) { const s = current(c); return s ? (nov && s.mark === 'village' ? '' : s.mark) : ''; }
 // tracker entry: [title line, objective line]
-export function entry(c, far) {
-  const s = current(c); if (!s) return null; const t = textOf(s, far);
+export function entry(c, far, nov) {
+  const s = current(c); if (!s) return null; const t = textOf(s, far, nov);
   return ['FIRST STEPS ' + (c.i + 1) + '/' + STEPS.length + ' · ' + s.title, t];
 }

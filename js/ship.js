@@ -1004,7 +1004,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (state !== 'piloting' || cmdOpen) return;
         if (photoKey(e)) return;      // Q37: P toggles photo mode; while it is on, only its own keys act
         if (e.key === '/') { e.preventDefault(); openCmd('/'); return; }
-        if (e.code === 'KeyT' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (!e.repeat && gmode === 'fly') cycleTarget(); return; }      // rev 9b: T cycles targets; chat is Enter or /
+        if (e.code === 'KeyT' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (gmode !== 'foot' && gmode !== 'sfoot') { if (!e.repeat && gmode === 'fly') cycleTarget(); return; } }      // rev 9b: T cycles targets in flight; B-A12: on foot / on the station deck it falls through to T · TALK (below). Chat is Enter or /
         if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); openCmd(''); return; }
         if (e.code === 'Escape') {
             // engine's Esc handler may have just called enter() for this same keydown,
@@ -1807,7 +1807,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (ps.outposts) for (i = 0; i < ps.outposts.length; i++) if (ps.outposts[i].dir) avoid.push(ps.outposts[i].dir.clone().normalize());
         var o0 = ps.outposts && ps.outposts[0], pref = ps.siteDir ? SITE.prefer.copy(ps.siteDir).clone() : null, cap = ps.siteCap || 0.15, near;
         if (o0 && o0.dir && ps.radius > 0) { pref = o0.dir.clone().normalize(); cap = 52 * L / ps.radius; near = 36 * L / ps.radius; }      // E2: the village sits 36-52 L from the first 7/11 pad (roofs + beacon visible on stepping out), not on the far side of the planet
-        return { id: pid, name: pid, radius: ps.radius, biome: ps.lookOf ? ps.lookOf(node) : 'rocky', avoid: avoid, prefer: pref, preferCap: cap, avoidNear: near,
+        var ko = null;      // B-A17: the 7/11 stands on the pad frame's -Z side (ship-world storeMatrix): a village behind it makes the walk from the store door run into the building
+        if (o0 && o0.pad && o0.pad.matrix && o0.pad.position) { var pe = o0.pad.matrix.elements; ko = { o: o0.pad.position.clone(), z: new THREE.Vector3(-pe[8], -pe[9], -pe[10]).normalize(), min: 14 * L }; }
+        return { id: pid, name: pid, radius: ps.radius, biome: ps.lookOf ? ps.lookOf(node) : 'rocky', avoid: avoid, prefer: pref, preferCap: cap, avoidNear: near, keepOut: ko,
             site: (SITE.vill && SITE.nid === pid && siteRadOk(SITE.R)) ? SITE.vill : null,
             floor: function (x, y, z) { return ps.floorLocal(x, y, z); }, live: function (x, y, z) { return ps.meshFloorLocal ? ps.meshFloorLocal(x, y, z) : ps.floorLocal(x, y, z); }, land: function (x, y, z) { return ps.landLocal(x, y, z); } };
     }
@@ -7612,10 +7614,23 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (foot && hum.pos.distanceTo(VG.v.anchor.pos) < 70 * L) for (i = 0; i < R27.gnd.length; i++) { e = R27.gnd[i]; if (e.mob && e.alive && !e.hub && e.node === land.node) { var pm = vgMobPool[ml.length] || (vgMobPool[ml.length] = { id: 0, ref: null, pos: new THREE.Vector3() }); pm.id = e.mid; pm.ref = e; pm.pos.copy(e.dir).multiplyScalar(e.hr); ml.push(pm); } }
         vgCtx.t = Date.now() / 1000; vgCtx.night = villageNight(); vgCtx.player = foot ? hum.pos : null; vgCtx.known = knownFor();
         VG.v.update(dt, vgCtx);
+        if (foot) npcSpread(dt);
         var ev = VG.v.drain();
         for (i = 0; i < ev.length; i++) {
             if (ev[i].type === 'greet') { addRow(String(ev[i].v.name).toUpperCase(), '#8fe0a8', ev[i].text); aPlay('npc', { seed: ev[i].v.id, vel: 0.4 }); }
             else { addRow('', '', ev[i].text, 'is-sys'); aPlay('hit', { vel: 0.4, pitch: 0.6 }); }
+        }
+    }
+    var vgSepT = 0, VG_SEP = 1.6;      // B-A12: m between two standing villagers (0.9 H)
+    function npcSpread(dt) {      // two villagers stacked on one stop shadow each other (the prompt names the nearer): nudge the later one aside, 2.5 x a second, walls respected
+        vgSepT -= dt; if (vgSepT > 0 || !npcRelMod || !npcRelMod.separatePair || !VG.v) return; vgSepT = 0.4;
+        var vs = VG.v.villagers, w = VG.v.walls, i, j, a, b, p;
+        for (j = 1; j < vs.length; j++) {
+            b = vs[j]; if (b.inside || b.hidden) continue;
+            for (i = 0; i < j; i++) {
+                a = vs[i]; if (a.inside || a.hidden) continue;
+                p = npcRelMod.separatePair(a.x, a.z, b.x, b.z, VG_SEP, w, j); if (p) { b.x = p.x; b.z = p.z; }
+            }
         }
     }
     function villageTarget() {
@@ -7852,7 +7867,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         for (var k in qObjs) if (!ids[k]) qKill(k);
     }
     function trackerText() {
-        var a = activeQuests(), t = [], i, ob = obChain(), oe = ob && OB.entry(ob, obSn.far);
+        var a = activeQuests(), t = [], i, ob = obChain(), oe = ob && OB.entry(ob, obSn.far, obSn.noVillage);
         if (oe) t.push(oe[0] + '\n' + oe[1]);      // Q26: the first-steps chain is the top quest-board entry
         for (i = 0; i < a.length; i++) {
             var d = QST.describe(a[i]).split('\n'), o = qObjs[a[i].id], ds = '';
@@ -7919,24 +7934,25 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (gmode === 'foot' && hum.obj) for (i = 0; i < gdLocal.length; i++) { g = gdLocal[i]; if (g.kind === '7/11' && g.loc.distanceTo(hum.pos) < 15 * L) { sn.beacon = true; break; } }
         sn.village = false;
         if (gmode === 'foot' && hum.obj) for (i = 0; i < gdLocal.length; i++) { g = gdLocal[i]; if (g.kind === 'village' && g.loc.distanceTo(hum.pos) < 25 * L) { sn.village = true; break; } }
+        sn.noVillage = !!(land.node && (gmode === 'foot' || gmode === 'landed') && specOf(land.node) && !specHas(land.node, 'village'));      // B-A17: this planet's spec lists no village: the VISIT THE VILLAGE step is skipped, never a dead end
         sn.far = false;          // E2: the 7/11 is often 1K+ L away (walking ~1 L/s): the beacon step says to fly there instead of promising a walk
         if ((gmode === 'foot' || gmode === 'landed') && !sn.beacon) { var fo = gmode === 'foot' && hum.obj ? hum.pos : land.sPos, fm = Infinity; for (i = 0; i < gdLocal.length; i++) { g = gdLocal[i]; if (g.kind === '7/11') fm = Math.min(fm, g.loc.distanceTo(fo)); } sn.far = fm > 120 * L && fm < Infinity; }
         sn.ball = false; for (i = 0; i < pf.items.length; i++) if (/^gorball-/.test(pf.items[i].id) && pf.items[i].n > 0) { sn.ball = true; break; }
         sn.caught = pf.party.length + pf.pen.length > 0; sn.won = c.won; sn.station = gmode === 'docking' || gmode === 'sfoot' || gmode === 'ifoot';
         return sn;
     }
-    var obSn = { village: false, far: false, planet: false, landed: false, beacon: false, ball: false, caught: false, won: false, station: false };
+    var obSn = { village: false, noVillage: false, far: false, planet: false, landed: false, beacon: false, ball: false, caught: false, won: false, station: false };
     function obSync(force) {          // the chain advances from game state (never from a timer); each new step shows its line for 8 s
         var pf = curProfile(), c = obChain(); if (!pf || !c) { obMark = ''; return; }
         var was = c.i, n = OB.advance(c, obSnap(pf, c));
         if (n || force) {
-            obMark = OB.markKind(c); qTrkC = ''; gdT = 0;
+            obMark = OB.markKind(c, obSn.noVillage); qTrkC = ''; gdT = 0;
             if (n) {
                 var s = OB.current(c); if (c.i >= OB.STEPS.length) pf.onb.done = true;
                 if (was > 0 || n > 1 || gmode !== 'fly') { aPlay('ui', { vel: 0.5, pitch: 1.3 }); toast('\u2713 ' + OB.STEPS[Math.min(c.i, OB.STEPS.length) - 1].title); }      // E3: every step ends with a sound + a ✓ toast
-                onb.line = s ? OB.textOf(s, obSn.far) : 'FIRST STEPS DONE'; onb.lineT = 8; if (!s) addRow('', '', 'FIRST STEPS COMPLETE', 'is-sys'); writeSave();
+                onb.line = s ? OB.textOf(s, obSn.far, obSn.noVillage) : 'FIRST STEPS DONE'; onb.lineT = 8; if (!s) addRow('', '', 'FIRST STEPS COMPLETE', 'is-sys'); writeSave();
             }
-        } else if (obMark !== OB.markKind(c)) obMark = OB.markKind(c);
+        } else if (obMark !== OB.markKind(c, obSn.noVillage)) obMark = OB.markKind(c, obSn.noVillage);
     }
     // ── A10/A11: planet palette -> suit (base = ramp mid, trim = ramp light, accent = the player's own colour) + villagers + HUD accent; idle-hide of the ground HUD ──
     var PAL_FB = { ramp: ['#1B1033', '#3A2466', '#6B3FB0', '#B58CF0', '#E0C8FF'], accent: '#A855F7' }, palS = { sig: '', obj: null, ground: false }, idleS = { t: 0, on: false }, hotS = { t: 99, on: false }, instrS = { t: 0, p: false, i: false };
@@ -8613,7 +8629,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     var FG = { ask: null, on: false, sess: null, mod: null, loading: false, cd: {}, npc: null, keys: Object.create(null), mouse: 0, tmpA: new THREE.Vector3(), tmpB: new THREE.Vector3(), tmpM: new THREE.Vector3(), tmpT: new THREE.Vector3(), tmpD: new THREE.Vector3(), t: 0,
         ck: 0, cL: new THREE.Vector3(), uL: new THREE.Vector3(), tL: new THREE.Vector3(), cW: new THREE.Vector3(), uW: new THREE.Vector3(), tW: new THREE.Vector3(), nW: new THREE.Vector3(), eW: new THREE.Vector3(), lW: new THREE.Vector3(), cM: new THREE.Matrix4(), cQ: new THREE.Quaternion(), hid: false };      // ck: 0..1 side-on camera blend (0.4 s tween); the rest are pooled temps for it
     var FG_STYLE = { farmer: 'builder', trader: 'hauler', elder: 'seer', kid: 'sparklet', guard: 'bounty', golum: 'bounty', clerk: 'twin', cashier: 'twin', dealer: 'racer' };
-    var FG_TIER = { villager: 3, shopper: 3, clerk: 4, cashier: 4, farmer: 3, kid: 3, trader: 5, dealer: 5, guard: 6, elder: 8, golum: 9 };      // CPU level 1-9 (smash-bot.js BOT_TIERS); villager L3-4, trader/guard L5-6, elder L8, golum L9
+    var FG_TIER = { villager: 2, shopper: 2, clerk: 4, cashier: 4, farmer: 2, kid: 2, trader: 5, dealer: 5, guard: 6, elder: 8, golum: 9 };      // CPU level 1-9 (smash-bot.js BOT_TIERS); B-A12: village folk L2 (was L3: the scripted basic player won 17/25 = 68 % in the world ring, 80-87 % in the flat sim; L2 = 97-100 %), clerk L4, trader/guard L5-6, elder L8, golum L9
     var FG_ASK_T = 4;
     var FG_COIN = { farmer: 25, kid: 25, villager: 25, shopper: 25, clerk: 25, cashier: 25, trader: 50, dealer: 50, elder: 100, golum: 100, guard: 100 };
     function fgPreload() {      // load the ring modules as soon as a fightable human is in reach, so the first F shows the ask at once and a fast F,F starts the fight
@@ -8625,7 +8641,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function fightLabel(id, talk) {
         if (!FG.mod && !FG.loading && gmode === 'foot') fgPreload();
-        var c = FG.cd[id]; if (c && Date.now() < c) return talk;
+        var c = FG.cd[id]; if (c && Date.now() < c) return talk + ' · REMATCH ' + Math.ceil((c - Date.now()) / 1000) + ' S';      // B-A12: the cooldown counts down on the prompt
         if (FG.ask && FG.ask.id === id && FG.ask.t > 0) return 'FIGHT? F AGAIN ' + ['◔', '◑', '◕', '●'][clamp(Math.floor((1 - FG.ask.t / FG_ASK_T) * 4), 0, 3)] + ' ' + Math.ceil(FG.ask.t) + ' · ' + talk;
         return 'F · FIGHT · ' + talk;
     }
@@ -8662,6 +8678,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         // Q24: a trainer's villager fights as their lead pokemans on the smash engine (one stock per mon)
         var PX = FG.px, tr = null, wl = null, npcF = null, meF = null;
         if (PX && ft.kind === 'villager' && ft.obj && ft.obj.trainer && land.node) { tr = PX.trainerSpec(PX.trainerTeam(String(land.node.id), info.seed, role, 1 + (hash25(land.node.id) % 2))); npcF = { fid: tr.fid, def: tr.def, stocks: tr.stocks, color: tr.color }; }
+        if (tr && PX && ptMon()) { try { var mf = PX.creatureFighter(ptMon()); meF = { fid: mf.fid, def: mf.def, color: mf.color, stocks: Math.max(2, tr.stocks), name: mf.name }; } catch (eM) { warnOnce('fight.mon', eM); } }      // B-A12: BATTLE = your active mon fights their lead (no mon: you fight as yourself)
         FG.tr = tr; FG.wl = wl;
         try {
             FG.sess = M.createFightSession({
@@ -9296,6 +9313,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         pp: new THREE.Vector3(), cw: new THREE.Vector3(), cl: new THREE.Vector3(), nn: new THREE.Vector3(), lv: new THREE.Vector3(), rw: new THREE.Vector3(), Y: new THREE.Vector3(0, 1, 0),
         tgtId: '', tgtE: null, tgtR: 0, tAim: -1, tEnd: 1.3, missD: 1e9, miss: false, pt: 0, spin: 0, hitR: 0, hitId: '', hintT: 0, m: null, mTop: null, mFlash: null, dm: [], mats: null };
     var gbHintText = '';
+    GB.tl0 = new THREE.Vector3(); GB.hm = new THREE.Vector3();      // B-A07 homing: planet-local body centre the lob was solved onto, and the world offset that follows the target's drift
     for (var gbi = 0; gbi < PKC.BALL.dots; gbi++) GB.dots.push({ x: 0, y: 0, z: 0 });
     function gbKindOf(c) { return crKind(c) === 1 ? 'jelly' : 'grazer'; }
     function gbMesh() {      // the one pooled physical GOR BALL: dark-violet top, pale bottom, dark band + button; 1 unit = diameter (scaled to 0.25 H per use); 8 preview pips
@@ -9344,21 +9362,21 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var r = ps.creatBody(c.id, out); if (r < 0) return -1;
         return r * (c.beh === 'grazer' ? PKC.GRAZER_K : 1);
     }
-    function gbPickAim() {      // aim assist: nearest catchable in a 20 deg cone of the camera ray within 20 H of the hand; solves the lob onto its body centre. GB.d must hold the camera ray.
-        var H = hOf(L), cl = creatList(), i, e, r, d2, best = 1e18, cosC = Math.cos(PKC.AIM_CONE), reach = PKC.AIM_REACH * H, bid = '', bE = null, bR = 0;
+    function gbPickAim() {      // aim assist: best-aligned catchable in a 12 deg cone (20 deg inside 3 H) of the camera ray within 20 H of the hand; solves the lob onto its body centre. GB.d must hold the camera ray.
+        var H = hOf(L), cl = creatList(), i, e, r, d2, best = 1e18, cA, cosC = Math.cos(PKC.AIM_CONE), cosN = Math.cos(PKC.AIM_CONE_NEAR), nearC = PKC.AIM_NEAR_H * H, reach = PKC.AIM_REACH * H, bid = '', bE = null, bR = 0;
         GB.tgtId = ''; GB.tgtE = null; GB.tAim = -1;
         if (!ps || !ps.creatBody) return;
         for (i = 0; i < cl.length; i++) {
             r = gbBody(cl[i], GB.cw); if (r < 0) continue;
-            d2 = GB.cw.distanceToSquared(GB.o); if (d2 > reach * reach || d2 >= best) continue;
-            GB.rw.copy(GB.cw).sub(camera.position); if (GB.rw.dot(GB.d) < cosC * GB.rw.length()) continue;
-            best = d2; bid = cl[i].id; bE = null; bR = r; GB.nn.copy(GB.cw);
+            d2 = GB.cw.distanceToSquared(GB.o); if (d2 > reach * reach) continue;
+            GB.rw.copy(GB.cw).sub(camera.position); cA = GB.rw.dot(GB.d) / (GB.rw.length() || 1); if (cA < (d2 < nearC * nearC ? cosN : cosC) || 1 - cA >= best) continue;
+            best = 1 - cA; bid = cl[i].id; bE = null; bR = r; GB.nn.copy(GB.cw);
         }
         for (i = 0; i < R27.gnd.length; i++) {
             e = R27.gnd[i]; if (!e.alive || e.mob || e.held || e.mode !== 'planet' || e.node !== land.node) continue;
-            r = gndSphere(e, GB.cw); d2 = GB.cw.distanceToSquared(GB.o); if (d2 > reach * reach || d2 >= best) continue;
-            GB.rw.copy(GB.cw).sub(camera.position); if (GB.rw.dot(GB.d) < cosC * GB.rw.length()) continue;
-            best = d2; bid = ''; bE = e; bR = r; GB.nn.copy(GB.cw);
+            r = gndSphere(e, GB.cw); d2 = GB.cw.distanceToSquared(GB.o); if (d2 > reach * reach) continue;
+            GB.rw.copy(GB.cw).sub(camera.position); cA = GB.rw.dot(GB.d) / (GB.rw.length() || 1); if (cA < cosC || 1 - cA >= best) continue;
+            best = 1 - cA; bid = ''; bE = e; bR = r; GB.nn.copy(GB.cw);
         }
         if (!bid && !bE) return;
         GB.tgtId = bid; GB.tgtE = bE; GB.tgtR = bR;
@@ -9384,7 +9402,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!tier) { addRow('', '', 'NO GOR BALLS · 7/11', 'is-sys'); return; }
         for (var i = 0; i < pf.items.length; i++) if (pf.items[i].id === 'gorball-' + tier) { pf.items[i].n--; if (pf.items[i].n <= 0) pf.items.splice(i, 1); break; }
         gbMesh(); gbAim(); gbPickAim();
-        if (GB.tgtId) { var tw = wlById(GB.tgtId); if (tw) PKW.wildBall(tw.w); }      // a thrown ball keeps the target from fleeing for 6 s (a BREAK OUT then a re-throw is not robbed)
+        if (GB.tgtId) { var tw = wlById(GB.tgtId); if (tw) PKW.wildBall(tw.w); gbToLocal(GB.nn, GB.tl0); }      // a thrown ball keeps the target from fleeing for 6 s (a BREAK OUT then a re-throw is not robbed)
         gbLocalize(); GB.pp.copy(GB.lo); GB.mats.btn.color.setHex(ITM.GORBALL_TIERS[tier - 1].color);
         GB.id = 1; GB.on = true; GB.t = 0; GB.tier = tier; GB.phase = 'fly'; GB.e = null; GB.gr = null; GB.miss = false; GB.missD = 1e9; GB.spin = 16; GB.pt = 0; GB.hitId = '';
         GB.tEnd = Math.max(PKC.throwTime(), GB.tAim > 0 ? GB.tAim + 0.35 : 0); GB.aimT = 0; gbPips(false, 1);
@@ -9403,11 +9421,13 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!hasLineOfSight(GB.o, GB.p)) return false;      // PF2: hand -> ball must be clear of structure walls (the ball used to catch through them)
         for (i = 0; i < R27.gnd.length; i++) {
             e = R27.gnd[i]; if (!e.alive || e.mob || e.held || e.mode !== 'planet' || e.node !== land.node) continue;
+            if (GB.tgtId || (GB.tgtE && GB.tgtE !== e)) continue;      // B-A07: a locked ball only catches what the ring showed (a full-HP wild behind the target used to take it: 88 % on the ring, 5 % in the roll)
             r = gndSphere(e, GB.cw) + rb; gbToLocal(GB.cw, GB.cl);
             if (PKC.segSphere(GB.pp.x, GB.pp.y, GB.pp.z, GB.lp.x, GB.lp.y, GB.lp.z, GB.cl.x, GB.cl.y, GB.cl.z, r)) { GB.e = e; GB.hitR = r; GB.hitId = ''; return true; }
         }
         cl = creatList();
         for (i = 0; i < cl.length; i++) {
+            if (GB.tgtE || (GB.tgtId && cl[i].id !== GB.tgtId)) continue;
             r = gbBody(cl[i], GB.cw); if (r < 0) continue; r += rb; gbToLocal(GB.cw, GB.cl);
             if (PKC.segSphere(GB.pp.x, GB.pp.y, GB.pp.z, GB.lp.x, GB.lp.y, GB.lp.z, GB.cl.x, GB.cl.y, GB.cl.z, r)) { GB.gr = cl[i]; GB.hitR = r; GB.hitId = cl[i].id; return true; }
         }
@@ -9523,15 +9543,20 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             if (st.mode !== e.mode || (st.mode && performance.now() - e.modeAt > 1500)) { e.mode = st.mode; e.modeAt = performance.now(); try { ps.setCreatureMode(e.id, st.mode, st.mode === 2 ? PKW.WILD.fleeSecs : PKW.WILD.chaseSecs, PKW.wildStopH(e.style, r / H)); } catch (e0) { warnOnce('wild.mode', e0); } }
             if (st.attack && !dead && !BATSKIP()) wildAttack(e, r, dist);
         }
+        var dH;
+        // B-A07 hold: every unhurt wild inside holdH stands still facing the player (skitterers dart 52 H/s, grazers 7 H/s: a walking player never closed). Chase mode with stop = holdH is "stand, face the player"; a hit hands it to the aggro loop above
+        for (i = 0, c = creatList(); i < c.length; i++) {
+            if (ps.creatBody(c[i].id, WL.cw) < 0) continue; dH = WL.cw.distanceTo(hum.w) / H; if (dH > PKW.WILD.holdH && !((GB.aim || GB.on) && GB.tgtId === c[i].id)) continue;      // a wild a ball is lined up on / flying at holds at any range
+            e = wlGet(c[i]);
+            if (!e || e.w.aggro || e.w.flee || e.held || ((e.holdT = (e.holdT || 0) - dt) > 0)) continue;
+            e.holdT = 0.4; try { ps.setCreatureMode(e.id, 1, 1.2, Math.max(PKW.WILD.holdH, dH + 1)); } catch (e1) { warnOnce('wild.hold', e1); }
+        }
         // focus: the aimed lock, else the nearest wild within 25 H
         if (GB.aim && GB.tgtId) { for (i = 0, c = creatList(); i < c.length; i++) if (c[i].id === GB.tgtId) { foc = c[i]; break; } }
         if (!foc) { bd = PKW.WILD.nameRangeH * H; for (i = 0, c = creatList(); i < c.length; i++) { dist = c[i].lp.distanceTo(hum.pos); if (dist < bd) { bd = dist; foc = c[i]; } } }
         if (!foc || dead || cmdOpen) { elWC.style.display = 'none'; elWLk.style.display = 'none'; return; }
         r = ps.creatBody(foc.id, WL.cw); if (r < 0) { elWC.style.display = 'none'; elWLk.style.display = 'none'; return; }
         e = wlGet(foc); if (!e) return;
-        if (!e.w.aggro && !e.w.flee && !e.held && WL.cw.distanceTo(hum.w) <= PKW.WILD.holdH * H && performance.now() - (e.holdAt || 0) > 500) {      // B-A07: an unhurt wild inside holdH stops and watches (skitterers dart 52 H/s, grazers 7 H/s: a walking player never closed). Chase mode with stop = holdH is "stand still, face the player"; a hit hands it back to the aggro loop
-            e.holdAt = performance.now(); try { ps.setCreatureMode(e.id, 1, 1.2, PKW.WILD.holdH); } catch (e1) { warnOnce('wild.hold', e1); }
-        }
         WL.pw.copy(WL.cw); r27D.copy(WL.cw).sub(land.node.anchor.position).normalize(); WL.pw.addScaledVector(r27D, r * 1.15 + 0.25 * H);
         var locked = GB.aim && GB.tgtId === foc.id, tier = 0, line3 = '';
         if (locked) PKW.wildBall(e.w);      // B held on it: lining up a throw, it does not bolt
@@ -9593,6 +9618,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             GB.t += dt; PKC.arcPoint({ x: 0, y: 0, z: 0 }, GB.d, GB.up, GB.t, GB.q);
             GB.p.set(GB.o.x + GB.q.x * H, GB.o.y + GB.q.y * H, GB.o.z + GB.q.z * H);
             GB.m.visible = true; GB.m.position.copy(GB.p); GB.m.scale.setScalar(0.25 * H); GB.m.rotation.x += GB.spin * dt; GB.m.rotation.z += GB.spin * 0.3 * dt; GB.mTop.rotation.x = 0;
+            if (GB.tgtId && GB.tAim > 0 && ps.creatBody(GB.tgtId, GB.cw) >= 0) {      // B-A07 homing: the lob was solved onto where the wild stood at the throw; a wild that is still gliding (speed smoothing 0.3 s) is followed, eased in over the flight, so the ring's promise holds
+                gbToLocal(GB.cw, GB.cl); GB.cl.sub(GB.tl0); GB.hm.copy(GB.cl).applyQuaternion(land.node.mesh.quaternion).multiplyScalar(Math.pow(Math.min(1, GB.t / GB.tAim), 2)); GB.p.add(GB.hm);
+            }
             gbToLocal(GB.p, GB.lp);
             if (GB.tgtId) { k = ps.creatBody(GB.tgtId, GB.cw); if (k >= 0) GB.missD = Math.min(GB.missD, GB.p.distanceTo(GB.cw) / H - k / H); }
             else if (GB.tgtE && GB.tgtE.alive) { k = gndSphere(GB.tgtE, GB.cw); GB.missD = Math.min(GB.missD, GB.p.distanceTo(GB.cw) / H - k / H); }
@@ -9638,7 +9666,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         GB.aim = true; GB.best = !!e.shiftKey;
     }, true);
     window.addEventListener('keyup', function (e) { if (e.code !== 'KeyB' || !GB.aim) return; GB.aim = false; if (state === 'piloting') gbThrow(); }, true);
-    var FOOT_ASSIST = 10 * Math.PI / 180;      // blaster aim assist on wild POKEMANS: a creature centre within 10 deg of the camera ray counts as hit
+    var FOOT_ASSIST = 10 * Math.PI / 180, FOOT_ASSIST_NEAR = 20 * Math.PI / 180;      // blaster aim assist on wild POKEMANS: a creature centre within 10 deg of the camera ray counts as hit; inside 3 H it is 20 deg (the on-foot camera pitch stops at -0.3 rad, a jelly hovering over a close player sits above it)
     function footFireTick(dt) {
         if (R27.ffCd > 0) R27.ffCd -= dt;
         if (!R27.fire || R27.ffCd > 0 || cmdOpen || storeOpen || invOpen || !hum.obj || dead) return;
@@ -9656,14 +9684,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         }
         var bc = null, btc = bt, assist = false;      // wild POKEMANS (planet creatures): the ray vs each body sphere; closer than any guardian = the shot hits it
         if (ps && ps.creatBody && land.node && ps.active === land.node) {
-            var cl0 = creatList(), ac = null, ad = 1e18, cosA = Math.cos(FOOT_ASSIST);
+            var cl0 = creatList(), ac = null, ad = 1e18, cosA = Math.cos(FOOT_ASSIST), cosN = Math.cos(FOOT_ASSIST_NEAR), nearD = 3 * H;
             for (i = 0; i < cl0.length; i++) {
                 r = ps.creatBody(cl0[i].id, r27B); if (r < 0) continue;
                 ocx = r27B.x - camera.position.x; ocy = r27B.y - camera.position.y; ocz = r27B.z - camera.position.z;
                 b = ocx * r27A.x + ocy * r27A.y + ocz * r27A.z; if (b < 0) continue;
                 c = ocx * ocx + ocy * ocy + ocz * ocz - r * r;
                 if (b * b - c < 0) {      // ray misses the sphere: a wild inside the 10 deg assist cone (nearest first) still takes the shot, so a player never needs pixel-precise aim
-                    c += r * r; t = Math.sqrt(c); if (b >= cosA * t && t < ad && t < btc) { ad = t; ac = cl0[i]; }
+                    c += r * r; t = Math.sqrt(c); if (b >= (t < nearD ? cosN : cosA) * t && t < ad && t < btc) { ad = t; ac = cl0[i]; }
                     continue;
                 }
                 t = b - Math.sqrt(b * b - c); if (t < 0) t = 0;
@@ -10479,7 +10507,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (DLG.res && DLG.res.done) { closeStore(); return; }
         var m = /^(?:Digit|Numpad)([1-4])$/.exec(c);
         if (m && +m[1] <= DLG.ch.length) { dlgPick(+m[1] - 1); return; }
-        if (c === 'KeyF' || c === 'KeyE' || c === 'Backspace') closeStore();
+        if (c === 'KeyF' || c === 'KeyE' || c === 'KeyT' || c === 'Backspace') closeStore();      // B-A12: T (the key that opened it) closes it too
     }
     elDlgC.addEventListener('click', function (e) { var t = e.target; while (t && t !== elDlgC && !(t.getAttribute && t.getAttribute('data-i'))) t = t.parentNode; if (t && t !== elDlgC) dlgPick(+t.getAttribute('data-i')); });
     elDlg.addEventListener('click', function (e) { if (DLG.res && DLG.res.done) closeStore(); });

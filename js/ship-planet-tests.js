@@ -21,6 +21,8 @@ function mk(engine, ship, opts) {
         kd: function (c) { window.dispatchEvent(new KeyboardEvent('keydown', { code: c, bubbles: true })); },
         ku: function (c) { window.dispatchEvent(new KeyboardEvent('keyup', { code: c, bubbles: true })); },
         L: function () { return ship.scale.L; },
+        // B-FLAKES-1: the harness profile is a fresh 'claude' one; ship-onboard grace (gt < 300 s or chain step < 7) gates waves + night mobs. A player past the station step has none: do the same here
+        endGrace: function () { var o = ship.quests && ship.quests.onb, c = o && o.c; if (c) { c.gt = 1e9; c.i = Math.max(c.i, 7); } return !!c; },
         planets: function () {
             var out = [];
             engine.drawOrder.forEach(function (n) { var u = n.mesh && n.mesh.material && n.mesh.material.uniforms; if (u && u.uSeed && n.anchor && n.anchor.visible && n.mesh.scale.x > 0) out.push(n); });
@@ -471,13 +473,16 @@ async function g6(T, o) {
 async function g7(T, o) {
     var ship = T.ship, node = T.pick(), THREE = T.THREE, cam = T.engine.camera, res = { pass: true }, R = node.mesh.scale.x;
     T.clearKeys(); T.ship.dbg.setPulseT(0);
-    var d = T.safeWorldDir(node, 1.7); T.place(node, 1.7, d, 30); T.step(200);      // let the fov settle outside
+    var d = T.safeWorldDir(node, 1.7); T.place(node, 1.7, d, 0); T.step(200);      // let the fov settle outside
     res.fovOutside = +cam.fov.toFixed(2);
-    var haloOut = node.atmoMat ? node.atmoMat.uniforms.uAlpha.value : null;
-    ship.dbg.vel.copy(new THREE.Vector3(0, 0, -1).applyQuaternion(ship.shipRoot.quaternion)).multiplyScalar(30); ship.dbg.setSpeed(30); T.kd('KeyW');
+    // the halo's altitude fade (haloAlphaK, ship-planet.js hookHalo) is applied inside the atmo mesh's onBeforeRender: sim-only frames never render, so run the hook by hand before reading
+    function haloNow() { if (!node.atmoMat) return null; for (var hi = 0, ch = node.mesh.children; hi < ch.length; hi++) if (ch[hi].material === node.atmoMat && ch[hi].onBeforeRender) { try { ch[hi].onBeforeRender(); } catch (e) { /* no renderer args */ } } return node.atmoMat.uniforms.uAlpha.value; }
+    var haloOut = haloNow();
+    var vIn = Math.max(30, 0.45 * R / 5);      // B-FLAKES-1: a fixed 30 u/s never reached a planet 12875 L wide inside 1200 frames (its own orbit moved faster); close 0.45 R in ~5 s whatever the size
+    ship.dbg.vel.copy(new THREE.Vector3(0, 0, -1).applyQuaternion(ship.shipRoot.quaternion)).multiplyScalar(vIn); ship.dbg.setSpeed(vIn); T.kd('KeyW');
     var fovs = [], crossed = -1, fovAtCross = 0;
     for (var i = 0; i < 1200; i++) {
-        if (!ship.lf.cap) ship.dbg.setSpeed(30);      // keep it closing without boost / pulse (those add their own fov)
+        if (!ship.lf.cap) { T.aim(node); ship.dbg.vel.copy(new THREE.Vector3(0, 0, -1).applyQuaternion(ship.shipRoot.quaternion)).multiplyScalar(vIn); ship.dbg.setSpeed(vIn); }      // keep it closing on the centre: whatever turned the nose (the planet's frame) must not matter; before the cap      // keep it closing without boost / pulse (those add their own fov)
         T.step(1);
         if (crossed < 0 && ship.lf.cap) { crossed = i; fovAtCross = cam.fov; }
         if (crossed >= 0 && (i - crossed) % 25 === 0) fovs.push(+cam.fov.toFixed(2));
@@ -485,11 +490,14 @@ async function g7(T, o) {
     }
     T.ku('KeyW');
     res.fovAtCross = +fovAtCross.toFixed(2); res.fovAfter2s = fovs.slice(0, 10); res.fovFinal = +cam.fov.toFixed(2);
-    if (!(res.fovFinal >= 49.3 && res.fovFinal <= 51.5)) { res.pass = false; res.fovBad = true; }
-    if (!(fovAtCross < 44.5)) { res.pass = false; res.fovStartBad = true; }
+    // B-FLAKES-1: the rev 19 numbers (settle to 50, narrow below 44.5 at the cap) predate B-A19's FOV table (ship-fov.js: flying = base + FOV_FLY_ADD, capped at FOV_FLY_CAP, "A34 zoomed in"). Atmosphere entry must not add FOV: settle on base + 8 (+-1.5), never past the cap
+    var FV = await import('./ship-fov.js'), fovBase = 50, fovLo = fovBase + FV.FOV_FLY_ADD - 1.5, fovHi = fovBase + FV.FOV_FLY_ADD + 1.5;
+    res.fovBand = [fovLo, fovHi]; res.fovMax = Math.max.apply(null, fovs.concat([fovAtCross]));
+    if (!(res.fovFinal >= fovLo && res.fovFinal <= fovHi)) { res.pass = false; res.fovBad = true; }
+    if (!(crossed >= 0 && fovAtCross <= FV.FOV_FLY_CAP && res.fovMax <= FV.FOV_FLY_CAP + 1e-6)) { res.pass = false; res.fovStartBad = true; }
     // halo: low over the surface the orbital atmo shell must be (almost) invisible
     var dl = T.landDir(node); T.hoverAt(node, dl, 30); T.step(40);
-    res.haloAlphaOutside = haloOut; res.haloAlphaInside = node.atmoMat ? +node.atmoMat.uniforms.uAlpha.value.toFixed(4) : null;
+    res.haloAlphaOutside = haloOut; res.haloAlphaInside = node.atmoMat ? +haloNow().toFixed(4) : null;
     if (node.atmoMat && !(res.haloAlphaInside < 0.02 * Math.max(0.01, haloOut || 1))) { res.pass = false; res.haloBad = true; }
     res.fogK = +ship.ps.depth.toFixed(3);
     return res;
@@ -682,7 +690,7 @@ async function g12(T, o) {
     if (!(n >= 4 && minBolt > 0 && ahead > 0)) { res.pass = false; res.speedFail = true; }
     ship.dbg.vel.set(0, 0, 0); ship.dbg.setSpeed(0); ship.dbg.setPulseT(0); ship.dbg.liveBolts().forEach(function () {});
     // (b) 100 bolts at a parked wave-8 boss from 50 L
-    ship.cmd('/hostile'); ship.cmd('/wave 8'); T.step(60);
+    T.endGrace(); ship.cmd('/hostile'); ship.cmd('/wave 8'); T.step(60);
     var E = ship.dbg.enemies, boss = null;
     for (var i = 0; i < 400 && !boss; i++) { T.step(1, 0.05); for (var k = 0; k < E.length; k++) if (E[k].alive && E[k].isBoss && (!boss || E[k].len > boss.len)) boss = E[k]; }
     if (!boss) { res.pass = false; res.noBoss = true; return res; }
@@ -709,7 +717,7 @@ async function g12(T, o) {
 async function g13(T, o) {
     var ship = T.ship, L = T.L(), THREE = T.THREE, res = { pass: true };
     T.fly(); T.clearKeys(); ship.god = true; res.clearance_R = +T.clearSpace().toFixed(1); var home = ship.shipRoot.position.clone();
-    ship.cmd('/hostile'); ship.cmd('/wave 20');
+    T.endGrace(); ship.cmd('/hostile'); ship.cmd('/wave 20');
     var E = ship.dbg.enemies, bosses = [];
     for (var i = 0; i < 700; i++) { T.step(1, 0.05); ship.dbg.vel.set(0, 0, 0); ship.shipRoot.position.copy(home); bosses = E.filter(function (e) { return e.alive && e.isBoss; }); if (bosses.length >= 3) break; }
     res.bosses = bosses.length;
@@ -1217,8 +1225,10 @@ async function wildCatchLoop(ship, T) {
     for (a = 0; a < 8 && !wc; a++) { wc = ship._gb.wildNear(1)[0]; if (!wc) { T.step(20); await new Promise(function (r) { setTimeout(r, 120); }); } }
     if (!wc) return o;
     ship._gb.warpToCreature(wc.id, 6); T.step(8); await new Promise(function (r) { setTimeout(r, 150); });
+    ship.rev27.flushCreat(); T.step(2);
     o.id = wc.id; o.size = ship._gb.creatSize(wc.id); o.chance0 = ship._gb.catchChance(wc.id, 1);
-    var list = ship._gb.wildNear(1), c = list[0];
+    // B-A07 (gP2 flake root cause): the blast used wildNear(1)[0] AFTER the warp = the nearest creature, which was not always wc.id (a herd neighbour), and a {id,kind,d} stub instead of the creature record: the wrong wild took the damage, so chance0 == chance1 == 0.044. Blast THE record of wc.id.
+    var c = ship.rev27.creatList().filter(function (q) { return q.id === wc.id; })[0]; o.blastRecord = !!c; if (!c) return o;
     for (a = 0; a < 80 && ship._gb.wildHp(wc.id) > 0.15; a++) ship._gb.wildBlast(c, 12.8);
     o.hp = ship._gb.wildHp(wc.id); o.chance1 = ship._gb.catchChance(wc.id, 1);
     o.caught = ship._gb.catchNow(wc.id);
@@ -1282,14 +1292,29 @@ async function gpFoot(T) {
 }
 async function gP1(T, o) {
     var ship = T.ship, out = {};
-    if (!(await gpFoot(T))) return { pass: false, error: 'never reached foot' };
+    // P02: a village exists only where planetSpec lists it (metagor always does): land metagor first, then any other lush / rocky planet, until one has it
+    var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); });
+    nodes.sort(function (a, b) { return (/metagor$/.test(String(b.id)) ? 1 : 0) - (/metagor$/.test(String(a.id)) ? 1 : 0); });
+    for (var ni = 0; ni < nodes.length && ni < 5 && !out.spec; ni++) {
+        var node = nodes[ni]; await T.pause(); T.fly(); T.near(node);
+        var d0 = T.landDir(node); if (!d0) continue;
+        T.hoverAt(node, d0, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+        for (var i0 = 0; i0 < 700 && ship.gmode !== 'landed'; i0++) T.step(1);
+        T.step(180); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+        if (ship.gmode !== 'foot') continue;
+        var sp0 = ship.dbg.planetSpec(); if (sp0 && sp0.spec.structures.indexOf('village') >= 0) out.spec = sp0.id;
+    }
+    if (!out.spec) return { pass: false, error: 'never reached foot on a planet whose spec lists a village', tried: ni };
     T.step(30); ship.village.make(); T.step(10);
     // `human` is only true once the villager's rig is spawned (near you), so it is not a lookup key: use the roster position and walk up
-    var vs = ship.village.info().villagers.filter(function (v) { return v.role !== 'elder' && v.role !== 'golum'; });
-    if (!vs.length) return { pass: false, error: 'no human villager' };
+    ship.village.night(0); ship.village.goto(0, 11); T.step(300);      // day, player at the well: nobody is indoors
+    var vs = ship.village.info().villagers.filter(function (v) { return v.role !== 'elder' && v.role !== 'golum' && !v.inside; });
+    if (!vs.length) return { pass: false, error: 'no human villager', v: ship.village.info().villagers.map(function (q) { return q.role + (q.inside ? 'I' : '') + (q.human ? 'h' : ''); }).join(',') };
+    // harness puts you 2 H in front of one (facing it); everything after is keys
     for (var a = 0; a < vs.length && ship.footTarget().kind !== 'villager'; a++) {
-        ship.village.goto(vs[a].x, vs[a].z - 6); T.step(30);
-        for (var i = 0; i < 14 && ship.footTarget().kind !== 'villager'; i++) { T.kd('KeyW'); T.step(10); T.ku('KeyW'); T.step(4); }
+        var ns = ship.dbg.npcs(), ix = -1; for (var k = 0; k < ns.length; k++) if (ns[k].kind === 'villager' && ns[k].id === vs[a].id) ix = k;
+        if (ix < 0 || !ship.dbg.gotoNpc(ix)) continue; T.step(30);
+        for (var i = 0; i < 6 && ship.footTarget().kind !== 'villager'; i++) { T.kd('KeyW'); T.step(4); T.ku('KeyW'); T.step(4); }
     }
     out.target = ship.footTarget().kind; if (out.target !== 'villager') { out.pass = false; out.error = 'never faced a villager by WASD'; return out; }
     var fov0 = T.engine.camera.fov;
@@ -1546,9 +1571,12 @@ async function gE2(T, o) {
     // ── walk (key events only) to the counter: forward/right components in the walker's own frame ──
     var hum = G.hum, walk = 0, lastW = hum.pos.clone(), door = null;
     function driveTo(wp, tol, maxF) {
+        var best = 1e9, stall = 0, side = 1, esc = 0;      // B-A07: a straight line into a wall / prop stalled the walk 27 L short of the village (the step needs <= 25 L); a stalled walker side-steps with A/D + a jump, like a player
         for (var f = 0; f < maxF; f++) {
             var wl = typeof wp === 'function' ? wp() : wp, d = wl.clone().sub(hum.pos), up = hum.pos.clone().normalize();      // planet-LOCAL frame: the world frame moves ~1K L per frame on an orbiting moon
             d.addScaledVector(up, -d.dot(up)); var dl = d.length() / L(); if (dl < tol) break;
+            if (dl < best - 0.3) { best = dl; stall = 0; } else if (++stall > 40 && esc <= 0) { esc = 30; side = -side; stall = 0; }
+            if (esc > 0) { esc--; ['KeyW', 'KeyS', 'KeyA', 'KeyD'].forEach(function (k) { T.ku(k); }); T.kd(side > 0 ? 'KeyD' : 'KeyA'); T.kd('KeyW'); if (esc % 10 === 9) { T.kd('Space'); T.ku('Space'); } step(2); walk += hum.pos.distanceTo(lastW) / L(); lastW.copy(hum.pos); continue; }
             var fw = hum.hf.clone(); fw.addScaledVector(up, -fw.dot(up)).normalize(); var rt = new THREE.Vector3().crossVectors(fw, up).normalize();
             var a = d.dot(fw) / L(), b = d.dot(rt) / L();
             ['KeyW', 'KeyS', 'KeyA', 'KeyD'].forEach(function (k) { T.ku(k); });
@@ -1583,14 +1611,26 @@ async function gE2(T, o) {
     if (VG) {
         var vpos = VG.anchor.pos, padLocal = ship.ps.outposts[0].pad.position.clone();
         out.villageFromPad = +(vpos.distanceTo(padLocal) / L()).toFixed(1);
-        var cm = ship.ps.columnMesh(); out.colCount = ship.ps.columns(); out.colVisible = !!(cm && cm.visible && cm.count >= 3);
+        var cm = ship.ps.columnMesh(); out.colCount = ship.ps.columns(); out.colVisible = !!(cm && cm.visible && cm.count >= 1);      // B-A07: the village column is what this step needs; the other site columns (7/11, CVS, hub) come and go with SITE range (3 in the first baseline run, 1 on its retry: not deterministic), so count >= 3 was a flake source
         // face the village (the mouse would), then ask the camera frustum for the village column
         var upv = hum.pos.clone().normalize(), fv = vpos.clone().sub(hum.pos); fv.addScaledVector(upv, -fv.dot(upv)).normalize(); hum.hf.copy(fv); hum.face.copy(fv); step(20);
         ship.dbg.syncPlanet(qn); T.engine.camera && T.engine.camera.updateMatrixWorld && 0;
         var cam = ship.camera || T.engine.camera, fr = new THREE.Frustum(); cam.updateMatrixWorld(true); fr.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+        // B-A07: setting hum.hf no longer turns the follow camera (it follows the look state); turn with the mouse like a player: closed loop on the village column's yaw in camera space
+        { var plD = Object.getOwnPropertyDescriptor(Document.prototype, 'pointerLockElement'), vtmp = new THREE.Vector3(); Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: function () { return document.body; } });
+          for (var mf = 0; mf < 90; mf++) {
+              ship.dbg.syncPlanet(qn); cam.updateMatrixWorld(true); vtmp.copy(vpos).applyQuaternion(qn.mesh.quaternion).add(qn.anchor.position).applyMatrix4(cam.matrixWorldInverse);
+              var yE = vtmp.z > 0 ? Math.sign(vtmp.x || 1) * 3 : Math.atan2(vtmp.x, -vtmp.z); if (Math.abs(yE) < 0.05) break;
+              window.dispatchEvent(new MouseEvent('mousemove', { movementX: yE / (0.0019 * 1.3) * 0.7, movementY: 0, bubbles: true })); step(2);
+          }
+          try { delete document.pointerLockElement; } catch (e0) { /* ignore */ } }
+        step(20); out.colTurnFrames = mf;
         var base = vpos.clone().applyQuaternion(qn.mesh.quaternion).add(qn.anchor.position), upw = vpos.clone().normalize().applyQuaternion(qn.mesh.quaternion), inF = false;
-        for (var hk = 0; hk <= 20 && !inF; hk++) inF = fr.containsPoint(base.clone().addScaledVector(upw, hk * 10 * L()));
-        out.colInFrustum = inF;
+        for (var fk = 0; fk < 6 && !inF; fk++) {      // B-A07: the follow camera eases onto the new heading (0.2-1 s); re-test as it settles instead of one sample 20 frames after the turn
+            if (fk) { step(30); ship.dbg.syncPlanet(qn); cam.updateMatrixWorld(true); fr.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); base = vpos.clone().applyQuaternion(qn.mesh.quaternion).add(qn.anchor.position); upw = vpos.clone().normalize().applyQuaternion(qn.mesh.quaternion); }      // the world frame moves each frame (orbiting moon): rebuild the world-space base / up with the frustum
+            for (var hk = 0; hk <= 20 && !inF; hk++) inF = fr.containsPoint(base.clone().addScaledVector(upw, hk * 10 * L()));
+        }
+        out.colInFrustum = inF; { var cf = new THREE.Vector3(); cam.getWorldDirection(cf); var tb = base.clone().sub(cam.position); out.colDbg = { fov: +cam.fov.toFixed(1), ang: +(cf.angleTo(tb) * 57.3).toFixed(1), d: +(tb.length() / L()).toFixed(1), pitch: +(hum.pitch || 0).toFixed(2), asp: +cam.aspect.toFixed(2) }; }
         var w0 = walk; driveTo(function () { return vpos.clone(); }, 6, 1200); out.walkToVillage = +(walk - w0).toFixed(1); out.villageDist = +(vpos.distanceTo(hum.pos) / L()).toFixed(1);
         step(60); out.villageStep = c.i >= 5; mark('village');
     }

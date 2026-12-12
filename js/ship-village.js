@@ -75,6 +75,7 @@ export function villageSite(engine, u, pn, Lw) {
     for (let i = 0; i < avoid.length; i++) if (Math.acos(Math.max(-1, Math.min(1, d.dot(avoid[i])))) < avoidRad) return null;
     if (!landFn(d.x, d.y, d.z)) return null;
     const r0 = floorFn(d.x, d.y, d.z); if (!(r0 > 0)) return null;
+    if (ko && (d.x * r0 - ko.o.x) * ko.z.x + (d.y * r0 - ko.o.y) * ko.z.y + (d.z * r0 - ko.o.z) * ko.z.z > ko.min) return null;      // B-A17: behind the 7/11 (the walk from its door would run into the building)
     const ref = Math.abs(d.y) < 0.9 ? vec(0, 1, 0) : vec(1, 0, 0), ex = new T.Vector3().crossVectors(d, ref).normalize(), ez = new T.Vector3().crossVectors(ex, d);
     let lo = 0, hi = 0;
     for (const [rr, nn] of ringPts) {
@@ -87,7 +88,7 @@ export function villageSite(engine, u, pn, Lw) {
     }
     return { d, r0, ex, ez, dev: hi - lo };
   }
-  let best = null;
+  let best = null, ko = pn.keepOut || null;      // keepOut { o, z, min }: planet-local pad centre, unit direction pad -> 7/11, metres: no site farther than min along it. Only the preferred search honours it
   const pf = pn.prefer;
   if (pf && pf.lengthSq && pf.lengthSq() > 1e-9) {
     const P = pf.clone().normalize(), cap = pn.preferCap > 0 ? pn.preferCap : 0.15, near = pn.avoidNear > 0 ? pn.avoidNear : (44 * BIG * u + 60 * Lw) / R0;
@@ -102,6 +103,7 @@ export function villageSite(engine, u, pn, Lw) {
     if (best && best.dev > 7 * VS) best = null;
     if (best) return best;
   }
+  ko = null;
   const sr = mulberry(seed ^ 0x517E);
   for (let k = 0; k < 220; k++) {
     const z = (sr() * 2 - 1) * 0.85, ph = sr() * 6.2831853, q = Math.sqrt(1 - z * z), d = vec(q * Math.cos(ph), z, q * Math.sin(ph));
@@ -144,7 +146,7 @@ export function createVillage(engine, u, opts) {
   }
 
   // ── geometry buffers (vertex-coloured, flat shaded by baked normals) ──
-  const LP = [], LC = [], EP = [], EC = [], RP = [], RC = [], RF = [], RY = [];      // RP/RC = the roof group (B-A13 cutaway); RF = per-vertex hut footprint (cx, cz, hx, hz), RY = head must be under this y
+  const LP = [], LC = [], EP = [], EC = [], RPo = [], RC = [], RF = [], RY = [];      // RP/RC = the roof group (B-A13 cutaway); RF = per-vertex hut footprint (cx, cz, hx, hz), RY = head must be under this y
   const LDIR = vec(-0.45, 0.8, 0.35).normalize(), col = new T.Color();
   const lush = biome === 'lush';
   const rgb = (hex) => { col.set(hex); return [col.r, col.g, col.b]; };      // ship-look.js TONES (the violet-anchored ramp): a hut is wall + roof + one accent (the wood), nothing else
@@ -298,9 +300,9 @@ export function createVillage(engine, u, opts) {
     const pt = (a, b, y) => (ax ? [cx + a, y, cz + b] : [cx + b, y, cz + a]);
     const rn = (p0, p1, p2) => { const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2], vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; const mx = (p0[0] + p1[0] + p2[0]) / 3 - cx, mz = (p0[2] + p1[2] + p2[2]) / 3 - cz; if (nx * mx + nz * mz + ny * 0.2 < 0) { nx = -nx; ny = -ny; nz = -nz; } return [nx, ny, nz]; };
     const rq = (p0, p1, p2, p3, k) => { quad(LP, LC, p0, p1, p2, p3, rc, rn(p0, p1, p2), k); };
-    { const rh2 = Math.min(hb * 0.62, tm.roof === 'pyramid' ? hb * 0.9 : hb * 0.62), r0 = RP.length;      // look rev 28: a soft loaf / dome roof with curved eaves instead of a pitched box
-      rboxG(RP, RC, cx - (ax ? ha : hb), yR - 0.3 * rh2, cz - (ax ? hb : ha), cx + (ax ? ha : hb), yR + 1.3 * rh2, cz + (ax ? hb : ha), rc, 0.78 * rh2, 2);
-      for (let i = r0; i < RP.length; i += 3) { RF.push(cx, cz, hx - TW / 2, hz - TW / 2); RY.push(y1); } }
+    { const rh2 = Math.min(hb * 0.62, tm.roof === 'pyramid' ? hb * 0.9 : hb * 0.62), r0 = RPo.length;      // look rev 28: a soft loaf / dome roof with curved eaves instead of a pitched box
+      rboxG(RPo, RC, cx - (ax ? ha : hb), yR - 0.3 * rh2, cz - (ax ? hb : ha), cx + (ax ? ha : hb), yR + 1.3 * rh2, cz + (ax ? hb : ha), rc, 0.78 * rh2, 2);
+      for (let i = r0; i < RPo.length; i += 3) { RF.push(cx, cz, hx - TW / 2, hz - TW / 2); RY.push(y1); } }
     // 2026-11-05: the hut FLOOR is a drawn slab (top = yb) AND the foot collision surface (village.solid.floors -> ship.js mFloor): inside the walls plus a doorstep out to door.front,
     // so the visible floor and the walkable floor are the same numbers and the sill is flush (yb = the highest ground under the hut, the terrain never pokes through).
     { const fx0 = cx - hx + TW, fx1 = cx + hx - TW, fz0 = cz - hz + TW, fz1 = cz + hz - TW, fy = yb - 0.3, pc = tint(ROOF, 1.3);
@@ -372,7 +374,7 @@ export function createVillage(engine, u, opts) {
   // ── meshes: ONE lit (day) + ONE emissive (windows / stall lamps, night-bright) ──
   function mkGeo(P, C) { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('color', new T.Float32BufferAttribute(C, 3)); if (P.N && P.N.length === P.length) g.setAttribute('normal', new T.Float32BufferAttribute(P.N, 3)); g.computeBoundingSphere(); return g; }
   const litMat = softMat(T), emiMat = unlitMat(T, { vertexColors: true, side: T.DoubleSide, toneMapped: false });
-  const roofM = roofMat(T), roofGeo = mkGeo(RP, RC); roofGeo.setAttribute('aRf', new T.Float32BufferAttribute(RF, 4)); roofGeo.setAttribute('aRy', new T.Float32BufferAttribute(RY, 1));
+  const roofM = roofMat(T), roofGeo = mkGeo(RPo, RC); roofGeo.setAttribute('aRf', new T.Float32BufferAttribute(RF, 4)); roofGeo.setAttribute('aRy', new T.Float32BufferAttribute(RY, 1));
   const roofMesh = new T.Mesh(roofGeo, roofM); roofMesh.name = 'village-roof'; roofMesh.frustumCulled = false;
   const litMesh = new T.Mesh(mkGeo(LP, LC), litMat), emiMesh = new T.Mesh(mkGeo(EP, EC), emiMat);
   litMesh.name = 'village-day'; emiMesh.name = 'village-glow'; litMesh.frustumCulled = false; emiMesh.frustumCulled = false; emiMesh.renderOrder = 1;
@@ -405,7 +407,7 @@ export function createVillage(engine, u, opts) {
     const bm = mkMesh(P, C, 'bell'); bellG.add(bm); group.add(bellG); }
   let bellT = 99, splash = null, splashT = 99;
   const waterItem = resourceItem('ice', pn.name || pid);
-  const tris = (LP.length + EP.length + RP.length) / 9;
+  const tris = (LP.length + EP.length + RPo.length) / 9;
   let nightV = -1;
   function setNight(n) {
     n = Math.max(0, Math.min(1, n)); if (Math.abs(n - nightV) < 0.01) return; nightV = n;

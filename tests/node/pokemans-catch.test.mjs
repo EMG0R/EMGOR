@@ -33,3 +33,9 @@ test('encounterOk: catchable kinds inside range only', () => {
   assert.equal(PKC.encounterOk(1, 'grazer', { tamed: true }), false);
   assert.equal(PKC.encounterOk(20, 'grazer', {}, 25), true);
 });
+
+test('B-A07: close lock cone is wider than the far one (20 deg inside 3 H vs 12 deg)', async () => {
+  const C = await import('../../js/pokemans-catch.js');
+  assert.ok(C.AIM_CONE_NEAR > C.AIM_CONE && C.AIM_NEAR_H === 3);
+  assert.ok(Math.abs(C.AIM_CONE_NEAR - 20 * Math.PI / 180) < 1e-9 && Math.abs(C.AIM_CONE - 12 * Math.PI / 180) < 1e-9);
+});
