@@ -273,9 +273,10 @@ export function createFoot(ctx) {
                 if (__pu) {
                     var nl = fsT.length(); dir.copy(fsT).divideScalar(nl || 1); supNow = footFloor(dir, H, hr);
                     if (hum.air && nl < hr) { hr = nl; hum.vv = Math.min(hum.vv, 0); }
-                    else if (hum.air && nl > hr + 0.002 * H && hum.vv <= 0) { hr = nl; hum.vv = 0; }      // B-A19: pushed UP out of a roof / shelf top while falling = rest on it (was discarded: the capsule sank through every box top). hum.air stays set, Space still burns from there
+                    else if (hum.air && (jet || hum.jetRel || hum.onBox || nl - supNow >= 1.5 * H) && nl > hr + 0.002 * H && hum.vv <= 0 && nl - hr <= Math.abs(hum.vv) * h + 0.06 * H) { hr = nl; hum.vv = 0; hum.onBox = true; }      // only while jetting: a plain fall/teleport inside a hut still sinks through furniture to the floor rect (g22/g28)      // B-A19: pushed UP out of a roof / shelf top while falling = rest on it (was discarded: the capsule sank through every box top). hum.air stays set, Space still burns from there
                 }
             }
+            if (!hum.air) hum.onBox = false;
             if (hum.air) {
                 if (jet) { hum.jetRel = true; vTo(JET.VMAX * H, (JET.VMAX / JET.RAMP) * H * h); if (hum.vv > JET.VMAX * H) hum.vv = JET.VMAX * H; if (hr > supNow + 400 * H) hum.vv = Math.min(hum.vv, 0); }
                 else if (dive) hum.vv = Math.max(-JET.DIVE_CAP * H, hum.vv - JET.DIVE_G * G_GRAV * H * h);
