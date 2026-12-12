@@ -4,18 +4,19 @@
 //   when the profile already did the thing. State lives on profile.onb.c = { i: step index, won: bool, card: bool }.
 //   snap = { planet, landed, beacon, ball, caught, won, station }  (all booleans, cumulative where the game keeps it)
 export const STEPS = [
-  { id: 'planet', title: 'REACH A PLANET', text: 'W TO BEGIN · FLY TO THE GLOWING PAD · Z TO LAND', mark: '7/11', when: 'fly' },
-  { id: 'land', title: 'LAND', text: 'FLY TO THE GLOWING PAD · UNDER 3 L THE SHIP SLOWS ITSELF · Z TO LAND', mark: '7/11', when: 'fly' },
-  { id: 'beacon', title: 'WALK TO THE BEACON', text: 'Z · STEP OUT · WALK TO THE 7/11 BEACON', mark: '7/11', when: 'any' },
-  { id: 'ball', title: 'BUY A GOR BALL', text: 'F AT THE 7/11 COUNTER · BUY A GOR BALL', mark: '7/11', when: 'any' },
-  { id: 'village', title: 'VISIT THE VILLAGE', text: 'WALK TO THE VILLAGE · FOLLOW THE HOUSE MARKER AND THE GLOWING BEACON', mark: 'village', when: 'any' },
-  { id: 'catch', title: 'CATCH ONE', text: 'HURT A CREATURE (F), THEN THROW THE BALL (B) · FOLLOW THE PAW MARKER', mark: 'creature', when: 'any' },
-  { id: 'fight', title: 'WIN A FIGHT', text: 'WALK UP TO A VILLAGER · F TWICE · FIGHT', mark: 'village', when: 'any' },
-  { id: 'station', title: 'FIND THE STATION', text: 'FLY TO THE INTERGALACTIC 7/11 STATION (HUD MARKER) · Z TO DOCK', mark: 'station', when: 'fly' },
+  { id: 'planet', title: 'Reach a planet', text: 'Fly to the glowing pad. [W] go, [Z] land', mark: '7/11', when: 'fly' },
+  { id: 'land', title: 'Land', text: 'Slow to under 3 L over the pad. [Z] land', mark: '7/11', when: 'fly' },
+  { id: 'beacon', title: 'Walk to the beacon', text: '[Z] step out. Walk to the 7/11 beacon', mark: '7/11', when: 'any' },
+  { id: 'ball', title: 'Buy a GOR BALL', text: '[F] at the 7/11 counter. Buy a GOR BALL', mark: '7/11', when: 'any' },
+  { id: 'village', title: 'Visit the village', text: 'Walk to the village. Follow the house marker', mark: 'village', when: 'any' },
+  { id: 'catch', title: 'Catch one', text: 'Hurt a creature [F], then throw the ball [B]', mark: 'creature', when: 'any' },
+  { id: 'fight', title: 'Win a fight', text: 'Walk up to a villager. [F] twice to fight', mark: 'village', when: 'any' },
+  { id: 'station', title: 'Find the station', text: 'Fly to the 7/11 station marker. [Z] dock', mark: 'station', when: 'fly' },
 ];
-export const FAR_TEXT = 'THE 7/11 IS FAR (~1 L/S ON FOOT) · Z BOARD · FLY LOW TOWARD THE 7/11 MARKER · LAND BESIDE IT · Z STEP OUT';
+// [K] marks a key: the HUD draws it as a key cap. Text stays imperative, two lines at most, no exclamation marks.
+export const FAR_TEXT = 'The 7/11 is far. [Z] board, fly low to its marker, land beside it, [Z] step out';
 export function textOf(s, far) { return s ? (far && s.id === 'beacon' ? FAR_TEXT : s.text) : ''; }
-export const START_CARD = ['W TO BEGIN · FLY TO THE GLOWING PAD · Z TO LAND', 'STEER WITH THE MOUSE · FLY LOW OVER THE PAD', 'F = FIGHT · T = TALK'];
+export const START_CARD = ['[W] fly to the glowing pad. [Z] land', 'Steer with the mouse', '[F] fight. [T] talk'];
 // E2 grace: a fresh profile has no hostile activity for GRACE_S seconds of flight and never while the chain is before the station step
 export const GRACE_S = 300, GRACE_STEPS = 7;
 
@@ -51,5 +52,5 @@ export function markKind(c) { const s = current(c); return s ? s.mark : ''; }
 // tracker entry: [title line, objective line]
 export function entry(c, far) {
   const s = current(c); if (!s) return null; const t = textOf(s, far);
-  return ['FIRST STEPS ' + (c.i + 1) + '/' + STEPS.length + ' · ' + s.title, t.charAt(0) + t.slice(1).toLowerCase()];
+  return ['FIRST STEPS ' + (c.i + 1) + '/' + STEPS.length + ' · ' + s.title, t];
 }
