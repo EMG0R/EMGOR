@@ -186,7 +186,7 @@ Purge order, which waits for EMGOR's go: **drum sounds first**, then every FX ju
 
 | section | G0 | G1 | G2 | G3 | G4 | note |
 |---|---|---|---|---|---|---|
-| S1 PMOR FX bus (NEPTR) | ✅ spec | ⏳ building | | | | branch NEPTR `pmorfx` |
+| S1 PMOR FX bus (NEPTR) | ✅ spec | ✅ pass (3 families) | pack published, awaiting EMGOR verdicts | | | branch NEPTR `pmorfx`; page: `docs/listen/README.md` |
 | S2 centre-16 fixes | ✅ (FX audit 21) | ⏳ building | | | | branch EMGOR `acid` |
 | S3 acid / analog filters | ✅ | ⏳ building | | | | branch EMGOR `acid` |
 | S4 hard drums | research done | | | | | |

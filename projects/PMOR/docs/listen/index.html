@@ -1,0 +1,143 @@
+<title>PMOR Listening Packs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="A phone listening page for rating audio effect renders. Each effect has a dry clip and low, mid and high intensity clips, good, meh and bad buttons and a note field. Dark violet, minimal, like a synth review sheet.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one effect at a time (the job), a ledger of all 48 below. Dark violet, bold minimal. */
+:root{--bg:#f4f1f8;--panel:#fff;--ink:#1b1626;--mute:#665f75;--line:#dcd5e8;--accent:#6b3fd4;--on:#fff;--good:#1d8a5a;--meh:#b27a1a;--bad:#c2362f;
+--display:"Chakra Petch","Arial Narrow",sans-serif;--body:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#100c18;--panel:#1a1525;--ink:#ece7f5;--mute:#9d94b0;--line:#2d2640;--accent:#a184ff;--on:#100c18;--good:#3fc488;--meh:#e0a83f;--bad:#f0675f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#100c18;--panel:#1a1525;--ink:#ece7f5;--mute:#9d94b0;--line:#2d2640;--accent:#a184ff;--on:#100c18;--good:#3fc488;--meh:#e0a83f;--bad:#f0675f;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--body);padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 56px}
+.wrap{max-width:760px;margin:0 auto;display:grid;gap:18px}
+header{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;justify-content:space-between}
+h1{font:700 26px var(--display);letter-spacing:.05em;text-transform:uppercase;margin:0}
+.sub{color:var(--mute);font-size:13px;margin:0}
+.tally{font:13px var(--mono);color:var(--mute);display:flex;gap:12px;flex-wrap:wrap}.tally b{color:var(--ink);font-weight:500}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);width:0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+button{font-family:var(--body);color:var(--ink);cursor:pointer}
+.tabs button{min-height:44px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);font-size:13px}
+.tabs button[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:var(--accent)}
+.filt{font-size:13px;color:var(--mute);display:flex;gap:8px;align-items:center;min-height:32px}
+.deck{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:grid;gap:14px;min-width:0}
+.meta{font:12px var(--mono);color:var(--mute);letter-spacing:.06em;text-transform:uppercase;display:flex;gap:12px;flex-wrap:wrap}
+.deck h2{font:700 38px/1.05 var(--display);margin:0;letter-spacing:.02em;overflow-wrap:anywhere}
+.desc{margin:0;color:var(--ink)}.int{margin:0;color:var(--mute);font-size:13px}
+.plays{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.plays button{min-height:56px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:14px;font-weight:500;display:grid;gap:0;place-items:center;padding:6px 2px}
+.plays small{font:11px var(--mono);color:var(--mute)}
+.plays button.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
+.seq{min-height:44px;border-radius:10px;border:1px dashed var(--line);background:transparent;font-size:13px;color:var(--mute)}
+.v{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.v button{min-height:60px;border-radius:12px;border:2px solid currentColor;background:transparent;font:700 17px var(--display);letter-spacing:.08em;text-transform:uppercase}
+.v .good{color:var(--good)}.v .meh{color:var(--meh)}.v .bad{color:var(--bad)}
+.v button[aria-pressed=true]{color:var(--on)}
+.v .good[aria-pressed=true]{background:var(--good);border-color:var(--good)}.v .meh[aria-pressed=true]{background:var(--meh);border-color:var(--meh)}.v .bad[aria-pressed=true]{background:var(--bad);border-color:var(--bad)}
+textarea{width:100%;min-height:64px;font:15px var(--body);color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;resize:vertical}
+.nav{display:flex;justify-content:space-between;align-items:center;gap:8px;font:13px var(--mono);color:var(--mute)}
+.nav button{min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-size:14px}
+.status{font-size:13px;color:var(--mute);min-height:1.4em}
+.row{display:grid;grid-template-columns:3em minmax(0,1fr) 4.5em;gap:10px;align-items:center;min-height:44px;padding:6px 10px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+.row:hover,.row:focus-visible{border-color:var(--line);background:var(--panel);outline:0}.row.cur{border-color:var(--accent)}
+.row .id{font:12px var(--mono);color:var(--mute)}.row .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{font:500 11px var(--mono);text-transform:uppercase;text-align:center;padding:2px 6px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
+.pill.good{color:var(--good);border-color:var(--good)}.pill.meh{color:var(--meh);border-color:var(--meh)}.pill.bad{color:var(--bad);border-color:var(--bad)}
+.ledger h3{font:700 13px var(--display);letter-spacing:.1em;text-transform:uppercase;color:var(--mute);margin:10px 0 4px}
+.empty{padding:28px;text-align:center;color:var(--mute)}
+.exp{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-size:13px;padding:6px 14px;justify-self:start}
+pre{margin:0;white-space:pre-wrap;font:12px var(--mono);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:240px;overflow:auto}
+button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (max-width:480px){.deck h2{font-size:30px}}
+</style>
+
+<div class="wrap">
+  <header><h1>PMOR Listening</h1><div class="tally" id="tally"></div></header>
+  <p class="sub" id="note"></p>
+  <div class="bar"><i id="prog"></i></div>
+  <div class="tabs" id="tabs" role="toolbar" aria-label="Groups"></div>
+  <label class="filt" for="onlyOpen"><input type="checkbox" id="onlyOpen" checked> Unrated only</label>
+  <section class="deck" id="deck" aria-live="polite"><div class="empty">Loading the pack...</div></section>
+  <section class="ledger" id="ledger" aria-label="All effects"></section>
+  <button class="exp" id="exp">Copy all verdicts as text</button>
+  <pre id="out" hidden></pre>
+</div>
+
+<script>
+const V=["good","meh","bad"], COL="verdicts";
+let pack=null, items=[], verdicts={}, group=null, curId=null, db=null, audio=null, playing=null, seq=null;
+const $=id=>document.getElementById(id);
+function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+const LS="pmor-listen-"; function lsGet(){try{return JSON.parse(localStorage.getItem(LS+"v")||"{}")}catch(e){return{}}} function lsSet(){try{localStorage.setItem(LS+"v",JSON.stringify(verdicts))}catch(e){}}
+
+async function boot(){
+  try{pack=await (await fetch("s1/pack.json")).json()}catch(e){$("deck").replaceChildren(el("div","empty","The pack did not load. Reload the page."));return}
+  items=pack.items; $("note").textContent=pack.title+". "+pack.note;
+  verdicts=lsGet(); group=items[0].group; render();
+  try{
+    db=await claude.use("db");
+    if(db) db.collection(COL).onSnapshot(s=>{const m={};s.docs.forEach(d=>{if(d.id.startsWith(pack.pack+"_"))m[d.id]=d.data()});verdicts=Object.assign(verdicts,m);render()},()=>status("Verdicts could not be loaded. Rating still works on this phone."));
+    else status("Not signed in: verdicts stay on this phone only.");
+  }catch(e){status("Shared storage unavailable: verdicts stay on this phone only.")}
+}
+function status(m){const s=$("status");if(s)s.textContent=m}
+function cur(){return items.find(x=>x.id===curId)||null}
+function pool(){const all=items.filter(x=>x.group===group);return $("onlyOpen").checked?all.filter(x=>!verdicts[x.id]||x.id===curId):all}
+function render(){
+  const t={good:0,meh:0,bad:0};items.forEach(x=>{const v=verdicts[x.id];if(v&&t[v.verdict]!=null)t[v.verdict]++});
+  const n=t.good+t.meh+t.bad;
+  $("tally").replaceChildren(...[["rated",n+"/"+items.length],["good",t.good],["meh",t.meh],["bad",t.bad]].map(([k,v])=>{const s=el("span");s.append(k+" ",el("b",null,String(v)));return s}));
+  $("prog").style.width=(100*n/items.length)+"%";
+  const groups=[...new Set(items.map(x=>x.group))];
+  $("tabs").replaceChildren(...groups.map(g=>{const b=el("button",null,g+" "+items.filter(x=>x.group===g&&!verdicts[x.id]).length);b.setAttribute("aria-pressed",g===group);b.onclick=()=>{group=g;curId=null;render()};return b}));
+  const p=pool(); if(!curId||!p.find(x=>x.id===curId)) curId=p[0]?p[0].id:null;
+  const it=cur(), deck=$("deck"); deck.replaceChildren();
+  if(!it){deck.append(el("div","empty","Everything in this group is rated. Untick Unrated only to revisit."))}
+  else{
+    const m=el("div","meta");[it.kind,"pad "+it.slot,it.group].forEach(x=>m.append(el("span",null,x)));
+    deck.append(m,el("h2",null,it.name),el("p","desc",it.desc),el("p","int","Intensity adds: "+it.intensity));
+    const pl=el("div","plays");
+    [["dry","Dry",""],["lo","Low","CC64 0"],["mid","Mid","CC64 64"],["hi","High","CC64 127"]].forEach(([k,l,s])=>{const b=el("button");b.append(l,el("small",null,s));if(playing===it[k])b.className="on";b.onclick=()=>{seq=null;play(it[k])};pl.append(b)});
+    const sq=el("button","seq","Play dry, low, mid, high in a row");sq.onclick=()=>{seq=["dry","lo","mid","hi"].map(k=>it[k]);next()};
+    deck.append(pl,sq);
+    const v=verdicts[it.id]||{}, vd=el("div","v");
+    V.forEach(nm=>{const b=el("button",nm,nm);b.setAttribute("aria-pressed",v.verdict===nm);b.onclick=()=>judge(nm);vd.append(b)});
+    const ta=el("textarea");ta.id="nt";ta.placeholder="Note: what is wrong, or what it should be (optional)";ta.value=v.note||pend[it.id]||"";ta.oninput=()=>{pend[it.id]=ta.value};
+    const nv=el("div","nav"),pv=el("button",null,"Prev"),nx=el("button",null,"Next"),i=p.findIndex(x=>x.id===it.id);
+    pv.onclick=()=>move(-1);nx.onclick=()=>move(1);nv.append(pv,el("span",null,(i+1)+" of "+p.length),nx);
+    const st=el("div","status");st.id="status";
+    deck.append(vd,ta,nv,st);
+  }
+  const lg=$("ledger");lg.replaceChildren(el("h3",null,group));
+  items.filter(x=>x.group===group).forEach(x=>{const r=el("div","row"+(x.id===curId?" cur":""));r.tabIndex=0;const vv=verdicts[x.id];
+    r.append(el("span","id","#"+x.slot),el("span","nm",x.name),el("span","pill"+(vv?" "+vv.verdict:""),vv?vv.verdict:"open"));
+    r.onclick=r.onkeydown=e=>{if(e.type==="keydown"&&e.key!=="Enter")return;curId=x.id;$("onlyOpen").checked=false;render()};lg.append(r)});
+}
+const pend={};
+function play(f){
+  if(audio){audio.onended=null;audio.pause()}
+  if(playing===f&&!seq){playing=null;render();return}
+  audio=new Audio(f);playing=f;audio.onended=()=>{playing=null;if(seq)next();else render()};
+  audio.play().catch(()=>{playing=null;seq=null;status("That clip did not play. Tap again.")});render();
+}
+function next(){const f=seq&&seq.shift();if(!f){seq=null;playing=null;render();return}play(f)}
+async function judge(name){
+  const it=cur();if(!it)return;const note=($("nt")&&$("nt").value)||"";
+  const rec={verdict:name,note,name:it.name,slot:it.slot,group:it.group,pack:pack.pack,at:Date.now()};
+  verdicts[it.id]=rec;lsSet();delete pend[it.id];
+  if(audio){audio.onended=null;audio.pause()}playing=null;seq=null;
+  let saved=false;
+  if(db){try{await db.collection(COL).doc(it.id).set(rec);saved=true}catch(e){}}
+  move(1,true);
+  status(saved?"Saved.":"Saved on this phone only. Use Copy all verdicts to send them.");
+}
+function move(d,after){const p=pool(),i=p.findIndex(x=>x.id===curId);const n=p[i+d]||(after?p.find(x=>!verdicts[x.id]&&x.id!==curId):null);if(n)curId=n.id;render()}
+$("onlyOpen").onchange=render;
+$("exp").onclick=async()=>{
+  const lines=items.map(x=>{const v=verdicts[x.id];return x.id+" "+x.name+": "+(v?v.verdict:"unrated")+(v&&v.note?" - "+v.note:"")});
+  const txt=lines.join("\n");const o=$("out");o.textContent=txt;o.hidden=false;
+  try{await navigator.clipboard.writeText(txt)}catch(e){const r=document.createRange();r.selectNodeContents(o);const s=getSelection();s.removeAllRanges();s.addRange(r)}
+};
+boot();
+</script>
