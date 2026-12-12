@@ -187,8 +187,8 @@ Purge order, which waits for EMGOR's go: **drum sounds first**, then every FX ju
 | section | G0 | G1 | G2 | G3 | G4 | note |
 |---|---|---|---|---|---|---|
 | S1 PMOR FX bus (NEPTR) | ✅ spec | ⏳ building | pack published, awaiting EMGOR verdicts | | | branch NEPTR `pmorfx` |
-| S2 centre-16 fixes | ✅ (FX audit 21) | ⏳ building | | | | branch EMGOR `acid` |
-| S3 acid / analog filters | ✅ | ⏳ building | | | | branch EMGOR `acid` |
+| S2 centre-16 fixes | ✅ (FX audit 21) | ✅ 2026-12-11 twink: fx_audit selftest 80/0 failed; all 16 slots diff >= 0.25 plain press (CRUSH 0.34, WASH 1.8, LPF 0.32), |DC| <= 0.005, CC116 HALF/DBL diff 1.2/1.3 | WAVs rendered (twink `~/EMGOR_WORK/listen/s2/`, 55 files + manifest.json), not yet on a page, not heard | | | branch EMGOR `acid` 17ed4f0; ACID/PRIME not touched |
+| S3 acid / analog filters | ✅ | ✅ 2026-12-11 twink: goldens unchanged (297/297 engine == pmor_render, 2 known aarch64 libm cases), 5 models stable 20 Hz-20 kHz at max res, self-osc error <= 14.8 cents (moog +0.3 diode +14.8 k35 +1.0 sem +0.2 juno +0.2), ACID PC 8 accent/slide/glide tested | WAVs rendered (twink `~/EMGOR_WORK/listen/s3/`, 18 files + manifest.json), not yet on a page, not heard | | | branch EMGOR `acid` 48c4344; ACID preset not in the patch blob yet |
 | S4 hard drums | research done | | | | | |
 | S5 core sequencer | research done | | | | | needs neuralgrid agent |
 | S6 unified voice | research done | | | | | |
