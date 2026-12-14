@@ -1,5 +1,12 @@
 # PMOR upgrade: roadmap and goalposts (EMGOR 2026-12-10)
 
+
+> **ARCHIVED 2026-12-14 (EMGOR).** All of it is parked: PMOR engine work, the NEPTR grid FX bus (pmorfx) and this roadmap. The new synth replaces it. The default patch is standard NEPTR with no PMOR. The old setup is kept as DEMIURGE patch `pmor_archive`. Code is frozen at these tags:
+> - `archive/pmorfx-20261214` (NEPTR_SYNC)
+> - `archive/acid-20261214` (EMGOR)
+> - `archive/acid-wip-prime-20261214-20261214` (EMGOR)
+>
+> Research in `glitch_research/` and `GLITCH_SYSTEM.md` stays live input for the new synth.
 EMGOR's brief:
 
 - "want this all implemented into the pmor system, everything we started on … we r gonna need goalposts bc ik ur gonna not get this right first … confirming when shit is rly working and iteration one section at a time after u get it started / done first pass."
