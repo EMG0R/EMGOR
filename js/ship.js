@@ -8611,9 +8611,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             if (world.cart && world.cart.length) { ftI.kind = 'checkout'; ftI.obj = c; ftI.label = 'F · CHECKOUT ' + CRF.fmt(world.cartTotal()); return ftI; }
             ftI.kind = 'store'; ftI.obj = c; ftI.label = 'F · SHOP'; return ftI;
         }
+        if (wi) { ftI.kind = 'world'; ftI.obj = wi; ftI.label = wi.label; return ftI; }      // F · SIT / F · RING BELL / F · DRAW WATER; before the Burger/CVS floor prompts so a booth reads SIT, not FRIES
         if (world.nearBurger) { ftI.kind = 'burger'; ftI.obj = world.nearBurger; ftI.label = 'F · FRIES'; return ftI; }
         if (world.nearCvs) { ftI.kind = 'cvs'; ftI.obj = world.nearCvs; ftI.label = world.nearCvs.kind === 'revive' ? cvsLabel() : 'F · HEAL'; return ftI; }
-        if (wi) { ftI.kind = 'world'; ftI.obj = wi; ftI.label = wi.label; return ftI; }      // F · SIT / F · RING BELL / F · DRAW WATER
         var shf = r28ShelfFind(); if (shf) { ftI.kind = 'shelf'; ftI.obj = shf; ftI.label = 'F · GRAB ' + String(shf.item && shf.item.name || 'ITEM').toUpperCase() + ' ' + ((shf.item && shf.item.price) | 0); return ftI; }
         var rn = resFind(); if (rn) { ftI.kind = 'resource'; ftI.obj = rn; ftI.label = 'F · HARVEST ' + String(rn.kind).toUpperCase(); return ftI; }
         var tc = tameFind(); if (tc) { ftI.kind = 'creature'; ftI.obj = tc; ftI.label = 'F · TAME'; return ftI; }
@@ -9805,7 +9805,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         try {
             var fo = ps.floorAt(f.pp, r27Fo);
             if (fo && fo.r > 0) {
-                var c = ps.active.anchor.position; r27D.subVectors(f.pp, c).normalize(); f.pp.copy(c).addScaledVector(r27D, fo.r);
+                var c = ps.active.anchor.position, fr = fo.r; r27D.subVectors(f.pp, c).normalize();
+                r27T.copy(r27D).applyQuaternion(qW.copy(ps.active.mesh.quaternion).invert()).multiplyScalar(fr); fr = Math.max(fr, mFloor(r27T.x, r27T.y, r27T.z));      // B-A08: stand on the RENDERED ground like the player (floorAt is the finer height function: pets sank up to 0.23 H into facets)
+                f.pp.copy(c).addScaledVector(r27D, fr);
                 f.holder.quaternion.premultiply(r27Qi.setFromUnitVectors(r27U, r27D));
             }
         } catch (e0) { warnOnce('pet.floor', e0); }

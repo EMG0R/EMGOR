@@ -1236,7 +1236,7 @@ async function wildCatchLoop(ship, T) {
 }
 
 // ── g24 (real-time wild: blaster HP, odds rise as HP falls, catch lands in the POKEDEX roster) ──
-// ── (old g24 pixel battle text follows): land on foot, start a battle via _gb.battle, FIGHT until the wild is under 40 % hp, throw BALL on a forced-catch seed, expect the party/box to grow by one ──
+// ── g24 (B-FLAKES-2: stale comment replaced): lands on foot through the real Z key path, then wildCatchLoop (blaster to <= 15 % HP, ball throw). The old pixel-battle text block (_gb.battle) was removed from the game; nothing here calls it. ──
 async function g24(T, o) {
     var ship = T.ship, out = { tries: [] }, nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); }), ITM = await import('./ship-items.js');
     for (var ni = 0; ni < nodes.length && ni < 4 && ship.gmode !== 'foot'; ni++) {

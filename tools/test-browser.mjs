@@ -433,7 +433,7 @@ async function main() {
     // read ids from the module inside the browser (the module needs THREE via import map, so not importable from node)
     await ensureReady(true);
     all = await evalJs(`import('./js/ship-planet-tests.js').then(function(t){ return Object.keys(t.tests).concat(['gP1','gP2']); })`);
-    all = [...new Set([...all.filter((i) => /^g\d+$/.test(i)).sort((a, b) => +a.slice(1) - +b.slice(1)), ...all.filter((i) => !/^g\d+$/.test(i))]), ...Object.keys(_FILE_SUITES).filter((k) => k !== 'party' && k !== 'verify')];   // suites with a file; party/verify join once their files land
+    all = [...new Set([...all.filter((i) => /^g\d+$/.test(i)).sort((a, b) => +a.slice(1) - +b.slice(1)), ...all.filter((i) => !/^g\d+$/.test(i))]), ...Object.keys(_FILE_SUITES)];
   }
   let ids = ONLY ? ONLY.split(',').map((s) => s.trim()).filter(Boolean) : flag('full') ? all : SMOKE;
   const forceRender = flag('render');
