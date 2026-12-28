@@ -77,12 +77,42 @@ function buildStructures(seed, kind) {
   return out.slice(0, MAX_STRUCTURES);
 }
 
+
+// W2-P A1: two materials + one accent that never collapse into one hue. a = the ground (the lo stop, a touch toward deep), b = the canopy / hill dark (the deep stop pulled a little toward lo),
+// accent = the family accent, untouched. Every pick is a stop of the planet's own ramp (or a mix of two stops), so the hue stays inside the pinned galaxy-pal family. Seed only varies the mix.
+// Contract (tests/node/planet-gen.test.mjs): CIELAB distance a-b, a-accent, b-accent all >= MAT_MIN_DE.
+export const MAT_MIN_DE = 25;
+function lin(c) { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+export function hexLab(h) {
+  const r = lin((h >> 16) & 255), g = lin((h >> 8) & 255), b = lin(h & 255);
+  const x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, y = 0.2126 * r + 0.7152 * g + 0.0722 * b, z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+}
+export function labDist(h1, h2) { const p = hexLab(h1), q = hexLab(h2); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); }
+function mixRgb(a, b, t) {
+  const ch = (s) => Math.round(((a >> s) & 255) + (((b >> s) & 255) - ((a >> s) & 255)) * t);
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+}
+function pickMaterials(seed, L) {
+  const rm = rngFor(seed, 'mat'), u1 = rm(), u2 = rm(), R = L.ramp, acc = L.accent;
+  let best = null, bs = -1;
+  // candidate (a, b) pairs, seeded order: deeper / lighter variants first; the first pair that clears the contrast floor wins, else the widest
+  const ta = [0.0, 0.08, 0.16], tb = [0.0, 0.1, 0.2];
+  const ia = Math.floor(u1 * 3), ib = Math.floor(u2 * 3);
+  for (let k = 0; k < 9; k++) {
+    const a = mixRgb(R[1], R[0], ta[(ia + Math.floor(k / 3)) % 3]), b = mixRgb(R[0], R[1], tb[(ib + k) % 3]);
+    const m = Math.min(labDist(a, b), labDist(a, acc), labDist(b, acc));
+    if (m >= MAT_MIN_DE + 3) return { a, b, accent: acc };
+    if (m > bs) { bs = m; best = { a, b, accent: acc }; }
+  }
+  return best;
+}
+
 export function planetSpec(seed, look) {
   const L = normLook(look), kind = L.kind;
   const structures = buildStructures(seed, kind);
-  const rm = rngFor(seed, 'mat'), ia = Math.floor(rm() * 5);
-  let ib = Math.floor(rm() * 4); if (ib >= ia) ib++;                // two distinct ramp stops
-  const materials = { a: L.ramp[ia], b: L.ramp[ib], accent: L.accent };
+  const materials = pickMaterials(seed, L);
   const rd = rngFor(seed, 'dens');
   const density = Math.round(Math.max(0.4, Math.min(1.6, (BASE_DENSITY[kind] || 1) + (rd() - 0.5) * 0.7)) * 100) / 100;
   const rmob = rngFor(seed, 'mob');

@@ -5398,7 +5398,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         // 2026-10-14 regression fix: ps.update picks the active body from the position it is given. hum.w is last frame's SMOOTHED feet, and exitShip did
         // not write it, so the first foot frame handed ps the previous walk's spot (another planet): ps re-activated on the parent (archive), the feet then
         // read that planet's floor (radius 702 vs land.node R 20) and the player was stranded off the ship for good. Feed it this frame's ground pose instead.
-        if (ps) { try { ps.footMode = gmode === 'foot'; ps.update(dt, groundPos(node, c, qM, P)); r25HideTaken(); } catch (e2) { planetFail(e2); } }
+        if (ps) { try { ps.footMode = gmode === 'foot'; ps.rainSheltered = gmode === 'foot' && !!hum.underRoof; ps.update(dt, groundPos(node, c, qM, P)); r25HideTaken(); } catch (e2) { planetFail(e2); } }
         if (gmode === 'landing') {
             if (land.t === 0) {            // the flight position was placed against last frame's planet: remember the offset and fade it out over the descent
                 land.off.copy(P).sub(gA.copy(land.gDir).multiplyScalar(land.r0).applyQuaternion(qM).add(c));
@@ -7420,13 +7420,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         o.update(dt, { moving: moving, running: run, airborne: HB.air, speed: moving ? (run ? 1 : 0.5) : 0, facing: 0, jet: 0, scan: scanT > 0 ? Math.min(1, scanT / 1.2) : 0 });
         // camera: orbit behind the head, shortened until the ray is clear of walls / floor / ceiling
         hbC.set(p.x, p.y + 1.44, p.z); hbD.copy(hum.hf).applyQuaternion(HB.qi); hbD.y = 0; hbD.normalize();
-        var cp = Math.cos(hum.pitch), sp = Math.sin(hum.pitch), d, dm = 0.5, ok = true, fl2, qx, qy, qz;
-        for (d = 0.5; d <= 5.5 && ok; d += 0.4) {
+        var cp = Math.cos(hum.pitch), sp = Math.sin(hum.pitch), d, dm = 0.2, ok = true, fl2, qx, qy, qz;
+        var rm0 = I.roomAt([p.x, p.y + 0.3, p.z]), bx = rm0 && rm0.box, ins = bx ? Math.max(0, Math.min(0.5, p.x - bx.min[0], bx.max[0] - p.x, p.z - bx.min[2], bx.max[2] - p.z)) : 0;      // ins: a head already within 0.5 m of a wall lets the lens sit as close as the head      // B1 (hub): the lens stays inside the room the head is in (0.3 H = 0.5 m from the walls, 0.2 H = 0.35 m under the ceiling; hub metres, H = 1.75)
+        for (d = 0.2; d <= 5.5 && ok; d += 0.4) {
             qx = hbC.x - hbD.x * cp * d; qy = hbC.y + sp * d; qz = hbC.z - hbD.z * cp * d;
             fl2 = I.floorAt([qx, qy, qz]);
-            if (fl2 == null || qy < fl2 + 0.3 || qy > hubCeil(qx, qy - 0.3, qz) - 0.2 || !hubFree(qx, qy - 0.9, qz, 0.2)) ok = false; else dm = d;
+            if (fl2 == null || qy < fl2 + 0.3 || qy > hubCeil(qx, qy - 0.3, qz) - 0.2 || !hubFree(qx, qy - 0.9, qz, 0.2) || (bx && (qx < bx.min[0] + ins || qx > bx.max[0] - ins || qz < bx.min[2] + ins || qz > bx.max[2] - ins || qy > bx.max[1] - 0.35))) ok = false; else dm = d;
         }
-        if (dm < HB.camD) HB.camD = dm; else HB.camD += (dm - HB.camD) * damp(3, dt);
+        if (dm < HB.camD) HB.camD = Math.max(dm, HB.camD - 28 * dt); else HB.camD += (dm - HB.camD) * damp(3, dt);
         d = HB.camD; hbE.set(hbC.x - hbD.x * cp * d, hbC.y + sp * d, hbC.z - hbD.z * cp * d);
         hubToLocal(hbC, hbA); hubToLocal(hbE, hbB);
         gC.copy(hbA).applyQuaternion(qM).add(c); gD.copy(hbB).applyQuaternion(qM).add(c);
@@ -7985,6 +7986,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             hud.style.setProperty('--hud-ink', ground ? ink : ''); hud.style.setProperty('--hud-line', ground ? 'rgba(' + (ah >> 16 & 255) + ',' + (ah >> 8 & 255) + ',' + (ah & 255) + ',0.55)' : '');
             hud.style.setProperty('--hud-dim', ground ? 'rgba(' + ik.join(',') + ',0.7)' : '');
         }
+        var wnow = performance.now(), wdt = Math.min(1, Math.max(0, (wnow - (palS.w || wnow)) / 1000)); palS.w = wnow; if (wdt > dt) dt = wdt;      // idle timers run on wall-clock: the engine caps dt at 0.05 so a slow live frame loop lagged real time (fast-forward steps keep dt)
         if (hum.moving || hum.air || hum.running) idleS.t = 0; else idleS.t += dt;
         var want = ground && idleS.t > 6 && !document.body.classList.contains('sh-fight');
         if (want !== idleS.on) { idleS.on = want; hud.classList.toggle('is-idle', want); }
@@ -9501,9 +9503,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     // Rules are pure in js/pokemans-wild.js; this block is the world glue + HUD (chip, lock reticle, MISSED / BREAK OUT / CAUGHT text).
     var WL = { m: Object.create(null), n: 0, cw: new THREE.Vector3(), pw: new THREE.Vector3(), pend: [], msgT: 0, sig: '', foc: '' };
     var elWC = document.createElement('div'), elWLk = document.createElement('div'), elWM = document.createElement('div');
-    elWC.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:6;min-width:96px;padding:3px 7px 5px;text-align:center;white-space:nowrap;font:600 10px/1.25 ui-monospace,monospace;letter-spacing:0.05em;color:#e8dcff;background:rgba(13,2,33,0.72);border-bottom:2px solid #a855f7';
+    elWC.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:6;min-width:96px;padding:3px 7px 5px;text-align:center;white-space:nowrap;font:600 10px/1.25 var(--hud-font);letter-spacing:0.05em;color:#e8dcff;background:rgba(13,2,33,0.72);border-bottom:2px solid #a855f7';
     elWLk.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:6;width:46px;height:46px;margin:-23px 0 0 -23px;border:2px solid #C8A0FF;border-radius:50%;box-shadow:0 0 12px rgba(200,160,255,0.7), inset 0 0 8px rgba(200,160,255,0.4)';
-    elWM.style.cssText = 'position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);opacity:0;pointer-events:none;z-index:7;font:700 24px/1 ui-monospace,monospace;letter-spacing:0.12em;color:#fff;text-shadow:0 0 14px #a855f7,0 2px 0 #1B1033;transition:opacity 0.25s';
+    elWM.style.cssText = 'position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);opacity:0;pointer-events:none;z-index:7;font:700 24px/1 var(--hud-font);letter-spacing:0.12em;color:#fff;text-shadow:0 0 14px #a855f7,0 2px 0 #1B1033;transition:opacity 0.25s';
     elWC.className = 'sh-wc'; elWLk.className = 'sh-wl'; elWM.className = 'sh-wm';      // hooks for the real-input catch test (js/ship-catch-tests.js)
     hud.appendChild(elWC); hud.appendChild(elWLk); hud.appendChild(elWM);
     function wlMsg(text, col) { elWM.textContent = text; elWM.style.color = col || '#fff'; elWM.style.opacity = '1'; WL.msgT = 1.7; addRow('', '', text, 'is-sys'); }
@@ -9801,12 +9803,12 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         r27R.set(1, 0, 0).applyQuaternion(hq); r27U.set(0, 1, 0).applyQuaternion(hq); r27F.set(0, 0, -1).applyQuaternion(hq);
         if (f.init) f.pp.copy(f.lpp).applyQuaternion(ps.active.mesh.quaternion).add(ps.active.anchor.position);      // the planet moves: the pet lives in its LOCAL frame between frames
         if (!f.init || f.pp.distanceToSquared(hum.w) > (10 * H) * (10 * H)) { f.pp.copy(hum.w).addScaledVector(r27R, 1.1 * H).addScaledVector(r27F, -0.9 * H); f.init = true; }
-        var hx = Math.max(0, (f.hs || 0.4) - 0.4);      // a big POKEMANS trails further back
-        r27G.copy(hum.w).addScaledVector(r27R, -(0.9 + 0.8 * hx) * H).addScaledVector(r27F, -(0.8 + 0.8 * hx) * H);
+        var hx = Math.min(1, Math.max(0, (f.hs || 0.4) - 0.4));      // a big POKEMANS trails a little further back; capped at 1 so a 2-3 H mon still stands within 3.5 H (spec: beside)
+        r27G.copy(hum.w).addScaledVector(r27R, -(0.9 + 0.5 * hx) * H).addScaledVector(r27F, -(0.8 + 0.5 * hx) * H);
         f.holder.position.copy(f.pp); f.holder.quaternion.copy(hq); f.holder.scale.setScalar(H);
         r27T.subVectors(r27G, f.pp).applyQuaternion(r27Qi.copy(hq).invert()).divideScalar(H); r27T.y = 0;
         f.pet.group.position.set(0, 0, 0);
-        f.pet.follow(r27T, dt, { dist: 0.45 + 0.5 * Math.max(0, (f.hs || 0.4) - 0.4), rate: 3 });
+        f.pet.follow(r27T, dt, { dist: 0.45 + 0.5 * hx, rate: 3, catchUp: 2 });
         r27D.copy(f.pet.group.position).multiplyScalar(H).applyQuaternion(hq); f.pp.add(r27D); f.pet.group.position.set(0, 0, 0);
         try {
             var fo = ps.floorAt(f.pp, r27Fo);
@@ -10808,7 +10810,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             var st0 = sk.mode === 'deck' && STN() && STN().interior.stores[0]; if (!st0) return false;
             STN().toLocal(st0.counter.pos, skA); sk.hp.set(skA.x, 0, skA.z); return true;
         }, gotoShelf: function (i) { var sh = sk.mode === 'deck' && STN() && STN().shelves && STN().shelves.shelves[i | 0]; if (!sh) return false; sk.hp.set(sh.pos.x + 0.1, 0, sh.pos.z); sk.yaw = Math.PI / 2; return true; },      // B-A25 harness: stand in front of bay i
-        shelfState: function () { var W = STN() && STN().shelves; return W ? { shelves: W.shelves.map(function (q) { return { id: q.id, name: q.item.name, id2: q.item.id, n: q.n, price: q.item.price }; }), cart: W.cart.length, total: W.cartTotal() } : null; },
+        shelfState: function () { var W = STN() && STN().shelves; return W ? { shelves: W.shelves.map(function (q) { return { id: q.id, name: q.item.name, id2: q.item.id, n: q.n, price: q.item.price }; }), cart: W.cart.length, total: W.cartTotal() } : ((world && world.shelfState && world.shelfState()) || null); },      // W2: planet racks when not on the station
         markers: function () { var o = [], i; try { guideTick(0); } catch (eg0) { /* stale rows are better than none */ } for (i = 0; i < gdShown; i++) o.push({ kind: gdItems[i].kind, name: gdItems[i].name, distL: Math.sqrt(gdItems[i].d) / L, q: gdItems[i].q, hide: gdItems[i].hide }); return o; },
         launchInfo: function () { return { T: sk.T, lenA: sk.lenA, len: sk.len, t: sk.t, mode: sk.mode, beam: dkBeam.visible }; },
         gotoShip: function () { if (sk.mode !== 'deck') return false; sk.hp.set(sk.shipL.x + (sk.shipL.x > 0 ? -1.2 : 1.2), 0, sk.shipL.z + 0.3); return true; }, profile: function () { return curProfile(); },

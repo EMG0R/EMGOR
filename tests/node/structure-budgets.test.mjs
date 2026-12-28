@@ -10,10 +10,66 @@ const D = W._dev;
 const skip = real ? false : 'real three not resolvable (npm i three@0.160.0 --no-save, or NMG_THREE_DIR)';
 const budget = (name, n, max, todo) => test(`${name}: ${n} tris (budget <= ${max})`, todo && n > max ? { todo } : {}, () => assert.ok(n <= max, `${name} ${n} > ${max}`));
 
-const store = D.buildStoreGeomsH(THREE, { dims: D.PD }).tris;
+// W2-W (A3/A6/B2): 7/11 2066 baked (was 3124: the stock blocks moved to an instanced mesh, the apron slab to a terrain skin), Burger House 3914 (was 3660: R 0.55 m corner columns, 0.9 m pillow roof, door 2.2 H),
+// CVS 2426 (was 2410: columns + roof + solid counters). Budgets unchanged. The instanced stock is counted on its own below.
+const storeG = D.buildStoreGeomsH(THREE, { dims: D.PD }), burgerG = D.buildBurgerGeoms(THREE), cvsG = D.buildCvsGeoms(THREE), store = storeG.tris;
 budget('7/11', store, 3500);
-budget('Burger House', D.buildBurgerGeoms(THREE).tris, 4000);
-budget('CVS', D.buildCvsGeoms(THREE).tris, 3000);
+budget('Burger House', burgerG.tris, 4000);
+budget('CVS', cvsG.tris, 3000);
+
+// ── W2-W contracts ──
+const HMET = 1.75;
+test('CVS: roof solid + solid service counters (g29 CVS ledge, camera containment)', () => {
+  const roof = cvsG.walls.find((w) => w.name === 'roof'), led = cvsG.walls.filter((w) => /^ledge/.test(w.name));
+  assert.ok(roof && roof.min[1] === 3.6 && roof.max[0] >= 5.3 && roof.max[2] >= 3.3, 'roof box covers the 10.6 x 6.6 m roof at y 3.6');
+  assert.equal(led.length, 2);
+  for (const l of led) { assert.ok(l.min[1] <= 0.2 + 1e-6, 'ledge reaches the lot (no gap under it)'); assert.ok(l.max[1] >= 1.3, 'ledge top at the old 1.34 m'); }
+});
+test('Burger House: door 2.2 H tall (lintel starts >= 2.2 H over the floor), ceiling unchanged 2.8 H', () => {
+  const lin = burgerG.walls.find((w) => w.name === 'lintel'), back = burgerG.walls.find((w) => w.name === 'back');
+  assert.ok((lin.min[1] - 0.2) / HMET >= 2.2 - 1e-6, 'door height ' + ((lin.min[1] - 0.2) / HMET).toFixed(3) + ' H');
+  assert.ok(Math.abs((back.max[1] - 0.2) / HMET - 2.8) < 1e-6, 'ceiling 2.8 H');
+});
+test('7/11: door 2.4 H, ceiling 4.2 H, corner columns solid, roof overhang soft (0.7 m), apron is a skin (spec, not baked)', () => {
+  const lin = storeG.walls.find((w) => w.name === 'lintelW'), roof = storeG.walls.find((w) => w.name === 'roof');
+  assert.ok(Math.abs((lin.min[1] - 0.2) / HMET - 2.4) < 1e-6);
+  assert.ok(Math.abs((roof.min[1] - 0.2) / HMET - 4.2) < 1e-6);
+  assert.equal(storeG.walls.filter((w) => /^col[LR][BF]$/.test(w.name)).length, 4);
+  assert.ok(storeG.apron && storeG.apron.w === D.PD.W + 4 && storeG.apron.bevel > 0, 'apronSpec present');
+  assert.equal(storeG.floors.length, 6, 'apron rect still registered (floors[2])');
+});
+test('7/11 stock: >= 20 shelf rows, every row long enough for >= 2 blocks; accent palette = 3 accent tones + 2 neutrals', () => {
+  assert.ok(storeG.stockRows.length >= 20, 'rows ' + storeG.stockRows.length);
+  for (const r of storeG.stockRows) assert.ok(r.z1 - r.z0 >= 1.6 && r.depth > 0.2);
+  const kinds = new Set(storeG.stockRows.map((r) => r.kind.replace(/\d|[ab]$/g, '')));
+  assert.ok(kinds.has('gondola') && kinds.has('wallL') && kinds.has('wallR'));
+});
+
+// ── F1: Burger House plaza (D5 pending; BURGER_ON_PLAZA is the one-line flip) ──
+const GEN = await import('../../js/ship-planet-gen.js');
+test('F1: BURGER_ON_PLAZA defaults true', () => assert.equal(W.BURGER_ON_PLAZA, true));
+test('F1: on every planet whose spec lists burger, the plaza candidates are 20-40 L from the 7/11 door, within 40 L of the pad, on the pad side, door-to-door line clear of the store body', () => {
+  const RAMP = [0x3C2960, 0x8B6FC2, 0xA28AD3, 0xB9A5E3, 0xF0ECF9], look = (b) => ({ biome: b, palette: { ramp: RAMP, accent: 0xFF9AA8, sea: 0x3E6C99, atmo: 0xA8D8FF } });
+  const L = 1, OS = 2.5, padR = 6 * OS * L, apo = 0.8660254 * padR, off = apo + 1.2 * L + (D.PD.parkZ1 - D.PD.HD) * (0.27 * L / 1.75), doorX = -0.75 * OS * L, BIOMES = ['lush', 'rocky', 'icy', 'sea'];
+  let planets = 0;
+  for (let i = 0; i < 200; i++) {
+    const spec = GEN.planetSpec(i * 7919 + 3, look(BIOMES[i % 4]));
+    if (!GEN.hasStructure(spec, 'burger')) continue; planets++;
+    const c = W.burgerPlazaCands(L, padR, off, doorX);
+    assert.ok(c.length >= 8, 'candidates ' + c.length);
+    for (const q of c) {
+      const dd = Math.hypot(q.x - doorX, q.z + off) / L, dp = Math.hypot(q.x, q.z) / L;
+      assert.ok(dd >= 20 && dd <= 40, 'door distance ' + dd.toFixed(1));
+      assert.ok(dp <= 38, 'pad distance ' + dp.toFixed(1));
+      assert.ok(q.z >= -14 * L && q.z > -off, 'pad side of the store front (z ' + (q.z / L).toFixed(1) + ')');
+      // door -> Burger line (store-local metres: z grows toward the pad): never re-enters the store body |x| < HW, |z| < HD
+      const k = 0.27 * L / 1.75, sx = (q.x - doorX) / k, sz = (q.z + off) / k;
+      for (let t = 0.02; t <= 1; t += 0.02) assert.ok(!(Math.abs(sx * t) < D.PD.HW && D.PD.HD + sz * t < D.PD.HD - 0.01), 'line clear');
+      assert.ok(Math.hypot(q.x, q.z) > padR * 0.9, 'off the plate');
+    }
+  }
+  assert.ok(planets >= 40, 'planets with a burger in the sample: ' + planets);
+});
 
 if (real) {
   const root = '../../js/';

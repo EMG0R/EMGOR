@@ -27,3 +27,44 @@ test('hut count scales, floor 4', () => {
   assert.equal(scaledHutCount(9, 99), 14);
 });
 test('unbuiltIn', () => { assert.deepEqual(unbuiltIn({ structures: ['hub', 'well', 'tower'] }), ['well', 'tower']); });
+
+// ── W2-P A1 / P1: material contrast. planetSpec(...).materials {a, b, accent} must never collapse into one hue. ──
+import fs from 'node:fs';
+import { planetSpec as pSpec, labDist, MAT_MIN_DE } from '../../js/ship-planet-gen.js';
+import * as GL from '../../js/galaxy-layout.js';
+import * as PAL from '../../js/galaxy-pal.js';
+
+const galaxy = JSON.parse(fs.readFileSync(new URL('../../galaxy.json', import.meta.url), 'utf8'));
+const tree = GL.buildTree(galaxy, () => {});
+const allNodes = tree.drawOrder.slice();      // the 54 planets (the root is the black hole)
+// same per-node ramp as js/galaxy3d.js:185: the family ramp with one shared hue (+-0.025) / lightness (+-0.04) wobble from the node's own '::tint' stream
+function rgb2hsl(h) { const r = ((h >> 16) & 255) / 255, g = ((h >> 8) & 255) / 255, b = (h & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; let hh = 0, s = 0; if (mx !== mn) { const d = mx - mn; s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn); hh = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hh /= 6; } return [hh, s, l]; }
+function hsl2hex(h, s, l) { const f = (n) => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return (Math.round(f(0) * 255) << 16) | (Math.round(f(8) * 255) << 8) | Math.round(f(4) * 255); }
+function nodePalette(id) {
+  const fam = PAL.PALETTES[PAL.familyIndexForId(id)], rng = GL.mulberry32(GL.hash32(id + '::tint')), dh = (rng() - 0.5) * 0.05, dl = (rng() - 0.5) * 0.08;
+  const ramp = fam.ramp.map((c) => { const [h, s, l] = rgb2hsl(c); return hsl2hex(((h + dh) % 1 + 1) % 1, s, Math.max(0.05, Math.min(0.95, l + dl))); });
+  return { ramp, accent: fam.acc, family: fam.name };
+}
+test('A1: every galaxy node x 200 seeds: Lab(a,b), Lab(a,accent), Lab(b,accent) >= 25; ground vs canopy >= 20', () => {
+  assert.equal(allNodes.length, 54, 'galaxy node count');
+  let worst = 1e9, worstAt = '', n = 0;
+  for (const node of allNodes) {
+    const pal = nodePalette(String(node.id));
+    for (let s = 0; s < 200; s++) {
+      const m = pSpec(String(node.id) + (s ? '#' + s : ''), { biome: 'lush', palette: pal }).materials, ab = labDist(m.a, m.b), aa = labDist(m.a, m.accent), ba = labDist(m.b, m.accent);
+      const mn = Math.min(ab, aa, ba); n++;
+      if (mn < worst) { worst = mn; worstAt = node.id + '#' + s + ' ' + pal.family; }
+      assert.ok(ab >= MAT_MIN_DE && aa >= MAT_MIN_DE && ba >= MAT_MIN_DE, `${node.id}#${s} ${pal.family}: a-b ${ab.toFixed(1)} a-acc ${aa.toFixed(1)} b-acc ${ba.toFixed(1)}`);
+      assert.ok(ab >= 20, 'ground (a) vs canopy (b)');
+    }
+  }
+  console.log(`# materials: ${n} (node, seed) pairs, worst pairwise Lab distance ${worst.toFixed(1)} at ${worstAt}`);
+});
+test('A1: materials stay inside the pinned family (a, b are mixes of the planet\'s own deep / lo stops)', () => {
+  for (const f of PAL.PALETTES) {
+    const m = pSpec('hue', { biome: 'lush', palette: { ramp: f.ramp, accent: f.acc } }).materials, hue = (h) => rgb2hsl(h)[0];
+    const d = (x, y) => { const e = Math.abs(x - y); return Math.min(e, 1 - e); };
+    assert.ok(d(hue(m.a), hue(f.ramp[1])) < 0.03 && d(hue(m.b), hue(f.ramp[0])) < 0.03, f.name);
+    assert.equal(m.accent, f.acc);
+  }
+});

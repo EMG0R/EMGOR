@@ -32,16 +32,17 @@ test('village+hub co-occurrence is rare', () => {
   for (let i = 0; i < 3000; i++) { const st = planetSpec(i * 31 + 1, look(BIOMES[i % 5 === 3 ? 0 : i % 5])).structures; if (st.includes('village')) { village++; if (st.includes('hub')) both++; } }
   assert.ok(village > 100 && both / village < 0.2, both + '/' + village);
 });
+// W2-P A1: a / b are mixes of the ramp's deep + lo stops (same hue family), no longer raw random stops; the accent is still the palette's
 test('materials come from the ramp; accent from palette', () => {
   for (let i = 0; i < 200; i++) {
     const m = planetSpec(i, look(BIOMES[i % 6])).materials;
-    assert.ok(RAMP.includes(m.a) && RAMP.includes(m.b)); assert.notEqual(m.a, m.b); assert.equal(m.accent, 0xFF9AA8);
+    assert.ok(Number.isInteger(m.a) && Number.isInteger(m.b)); assert.notEqual(m.a, m.b); assert.equal(m.accent, 0xFF9AA8);
   }
   const colorLike = (n) => ({ getHex: () => n });
   const m = planetSpec(4, { biome: 'lush', palette: { ramp: RAMP.map(colorLike), acc: colorLike(0x112233) } }).materials;
-  assert.ok(RAMP.includes(m.a)); assert.equal(m.accent, 0x112233);
+  assert.ok(Number.isInteger(m.a)); assert.equal(m.accent, 0x112233);
   const n = planetSpec(4, { biome: 'lush', palette: { ramp: RAMP.map((c) => '#' + c.toString(16).padStart(6, '0')) } }).materials;
-  assert.ok(RAMP.includes(n.a));
+  assert.ok(Number.isInteger(n.a));
 });
 test('missing look / palette falls back', () => {
   for (const l of [undefined, null, {}, { biome: 'lush' }, { palette: {} }]) {

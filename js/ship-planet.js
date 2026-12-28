@@ -1,3 +1,4 @@
+import * as PGEN from './ship-planet-gen.js';
 var humanMod = null; import('./ship-human.js').then(function (m) { humanMod = m; }).catch(function () { humanMod = null; });      // lazy: node tests load this file without three/addons
 // ship-planet.js — fly-in planet surfaces for ship mode (docs/ship-mode.md, rev 12 A).
 // The surface IS the orbital planet shader: the noise/height functions below are copied
@@ -62,7 +63,7 @@ var PATCH_MIN_L = 2600;                   // rev 20: the patch always reaches at
 var BIAS = 0.0015;                        // minimum radius above the orbital sphere (no z-fight)
 var GAS_DECK = 0.15;                      // rev 19: a gas giant has no surface: its 'floor' is a cloud deck at 1.15 R (the patch grows to it between 1.75 R and 1.45 R)
 var FLORA_MAX = 700, CREAT_MAX = 40, ROCK_MAX = 400, SPORE_MAX = 60;
-var Q_RAIN = [500, 900, 1400, 1800];
+var Q_RAIN = [250, 450, 700, 900];      // W2-P A8: halved (was 500 / 900 / 1400 / 1800)
 var FLORA_R = 1.3, CREAT_R = 1.2;         // x R
 var NPADU = 6;                           // 2026-10-14: shader pad slots = NPAD outposts + 3 site pads (village, hub arch, Q14 POKEMANS CVS): flat ground under every structure
 var NPAD = 3;                             // outposts per planet (max)
@@ -246,7 +247,7 @@ var LIGHT_GLSL = [
     '}'
 ].join('\n');
 var PATCH_FRAG = [
-    'uniform vec3 uColHigh; uniform vec3 uColLow; uniform vec3 uColSea; uniform vec3 uAtmo; uniform vec3 uAccent; uniform vec3 uRDeep; uniform vec3 uRMid; uniform vec3 uRSky;',
+    'uniform vec3 uColHigh; uniform vec3 uColLow; uniform vec3 uColSea; uniform vec3 uAtmo; uniform vec3 uAccent; uniform vec3 uRDeep; uniform vec3 uRMid; uniform vec3 uRSky; uniform vec3 uMatA; uniform vec3 uMatB;',
     'uniform float uBiome; uniform float uBandFreq; uniform float uSpeckle; uniform vec3 uLightDir;',
     'uniform vec3 uSeed; uniform float uFreq; uniform float uWarp; uniform float uSeaLevel;',
     'uniform float uFade; uniform float uSurf; uniform vec3 uFogCol; uniform float uFogK; uniform float uLook; uniform float uDetD; uniform float uDetK; uniform float uTime;',
@@ -298,7 +299,8 @@ var PATCH_FRAG = [
     '    float hh = smoothstep(0.03, 0.2, vH);',
     '    float steep = smoothstep(0.035, 0.2, slope);',
     '    if (uBiome < 0.5) {',                                                   // A1/A13: one ramp, slope pushes one stop darker (no grey), no per-look colour hacks
-    '        vec3 cliff = mix(uRDeep, uColLow, 0.45);',
+    '        col = mix(col, mix(uMatA, uMatB, 0.9 * smoothstep(0.0, 0.1, vH)), 0.92 * (1.0 - seaM));',      // W2-P A1: the planet's two materials: a on the plains, b creeping up the hills (never all the way: hills stay a different tone from the canopy)
+    '        vec3 cliff = mix(uRDeep, uMatA, 0.45);',
     '        col = mix(col, cliff, steep * 0.8);',
     '        col = mix(col, col * 1.12 + 0.02, hh * (1.0 - steep) * 0.6);',
     '        if (uLook > 1.5) col = mix(col, mix(uRSky, uColHigh, 0.5), (1.0 - steep) * 0.25);',          // icy: pale plains in the sky stop
@@ -306,14 +308,14 @@ var PATCH_FRAG = [
     '    }',
     // rev 19: height bands (lowland -> highland hue shift, pale cap above 70 % of the amplitude), 2-octave ground detail, stronger slope + sun shading
     '    if (uBiome < 0.5) {',
-    '        vec3 bandC = mix(uColLow, uColHigh, smoothstep(0.02, 0.17, vH));',
+    '        vec3 bandC = mix(uMatA, uMatB, 0.9 * smoothstep(0.0, 0.1, vH));',
     '        col = mix(col, bandC * (0.55 + 0.9 * dot(col, vec3(0.33))) , 0.28 * (1.0 - seaM));',
     '        float cap = smoothstep(0.7, 0.92, hh) * (1.0 - steep * 0.75);',
-    '        col = mix(col, mix(uColHigh, uRSky, 0.7), cap * 0.75 * (1.0 - seaM));',
+    '        col = mix(col, mix(uMatB, uRSky, 0.7), cap * 0.5 * (1.0 - seaM));',
     '        vec3 dpC = uRDeep;',                    // look rev 28: violet-anchored 4-stop height ramp, smooth bands
-    '        vec3 rmp = mix(dpC, uColLow, smoothstep(-0.02, 0.05, vH));',
+    '        vec3 rmp = mix(dpC, uMatA, smoothstep(-0.02, 0.05, vH));',
     '        rmp = mix(rmp, uRMid, smoothstep(0.04, 0.11, vH));',
-    '        rmp = mix(rmp, uColHigh, smoothstep(0.1, 0.2, vH));',
+    '        rmp = mix(rmp, mix(uMatA, uMatB, 0.9), smoothstep(0.1, 0.2, vH));',
     '        rmp = mix(rmp, uRSky, smoothstep(0.2, 0.32, vH) * 0.55);',
     '        col = mix(col, rmp * (0.7 + 0.6 * dot(col, vec3(0.33))), 0.5 * (1.0 - seaM));',
     '    }',
@@ -401,7 +403,7 @@ var FLORA_FRAG = INST_FRAG.replace('varying vec3 vCol;', 'uniform float uGlow; u
     .replace('vec3 col = litHemiKey(vCol, N, uUpW, uLightDir, uFogCol, uNightF);', 'vec3 col = litHemiKey(vCol, N, uUpW, uLightDir, uFogCol, uNightF); float bsp = smoothstep(0.5, 0.72, sin(vLP.x * 13.0 + vLP.y * 9.0) * sin(vLP.z * 11.0 - vLP.y * 7.0) * 0.5 + 0.5); float bk = max(vBio.r, max(vBio.g, vBio.b)) * uBioN * (0.3 + 0.7 * bsp); col = mix(col, vBio * (1.2 + 0.5 * bsp), min(bk, 0.92));');
 var FLORA_VERT = [
     'attribute float aVar; attribute float aPart; attribute float aSel; attribute vec3 aCol; attribute vec3 aBio;',
-    'uniform float uFadeA; uniform float uFadeB; uniform float uNearA; uniform float uNearB;',
+    'uniform float uFadeA; uniform float uFadeB; uniform float uNearA; uniform float uNearB; uniform vec3 uTrunk; uniform float uTrunkOn;',
     'varying vec3 vCol; varying vec3 vN; varying vec3 vView; varying float vTop; varying vec3 vBio; varying vec3 vLP;',
     '#include <common>',
     '#include <logdepthbuf_pars_vertex>',
@@ -416,7 +418,7 @@ var FLORA_VERT = [
     '    mat4 M = modelMatrix * instanceMatrix;',
     '    vec4 wp = M * vec4(pos, 1.0);',
     '    vN = normalize(mat3(M) * normal);',
-    '    vCol = aPart < 0.5 ? aCol * 0.32 : aCol;',
+    '    vCol = aPart < 0.5 ? (uTrunkOn > 0.5 ? uTrunk : aCol * 0.32) : aCol;',      // W2-P A1: trunks = material a, darkened (uTrunk); rocks are part 1, untouched
     '    vView = cameraPosition - wp.xyz;',
     '    gl_Position = projectionMatrix * viewMatrix * wp;',
     '    #include <logdepthbuf_vertex>',
@@ -1349,7 +1351,8 @@ function creatGB() {
 }
 function rockGB() {
         var rk = new GeoBuilder();
-        rk.sphere(0, 0.2, 0, 0.74, 0.46, 0.62, 14, 9, 0, Math.PI, 0, 1, 0, 0, 0);        // look rev 28: one smooth pebble (a soft rounded stone), sizes come from the instance scale
+        rk.sphere(0, 0.36, 0, 0.8, 0.36, 0.62, 10, 6, 0, Math.PI, 0, 1, 0, 0, 0);        // W2-P A2: two smooth rounded forms, both with the bottom at y = 0 (sunk 0.1 H by the seeding): 0 a low boulder
+        rk.sphere(0, 0.5, 0, 0.5, 0.5, 0.44, 10, 6, 0, Math.PI, 1, 1, 0, 0, 0);          // 1 a taller egg; sizes come from the instance scale
     return rk;
 }
 function sporeGB() {
@@ -1536,7 +1539,7 @@ export function createPlanetSurface(engine, L) {
         a.patchU = {
             uSeed: { value: new THREE.Vector3() }, uColHigh: { value: new THREE.Color() }, uColLow: { value: new THREE.Color() },
             uColSea: { value: new THREE.Color() }, uAtmo: { value: new THREE.Color() }, uAccent: { value: new THREE.Color() },
-            uRDeep: { value: new THREE.Color() }, uRMid: { value: new THREE.Color() }, uRSky: { value: new THREE.Color() },
+            uRDeep: { value: new THREE.Color() }, uRMid: { value: new THREE.Color() }, uRSky: { value: new THREE.Color() }, uMatA: { value: new THREE.Color() }, uMatB: { value: new THREE.Color() },
             uBiome: { value: 0 }, uLook: { value: 0 }, uFreq: { value: 3 }, uWarp: { value: 1 }, uBandFreq: { value: 8 }, uSeaLevel: { value: 0.5 },
             uSpeckle: { value: 0 }, uLightDir: SH.uLightDir, uFogCol: SH.uFogCol, uFogK: SH.uFogK, uNightF: SH.uNight,
             uSeaH: { value: 0.5 }, uAmp: { value: AMP }, uBias: { value: BIAS }, uEps: { value: 0.0012 }, uTime: SH.uTime, uR: { value: 1 }, uDetD: { value: 140 * L }, uDetK: { value: 3000 },
@@ -1564,7 +1567,7 @@ export function createPlanetSurface(engine, L) {
         a.floraSel = new THREE.InstancedBufferAttribute(fs, 1);
         fg.setAttribute('aCol', a.floraCol); fg.setAttribute('aSel', a.floraSel);
         a.floraBio = new THREE.InstancedBufferAttribute(new Float32Array(FLORA_MAX * 3), 3); fg.setAttribute('aBio', a.floraBio);
-        a.floraU = { uTime: SH.uTime, uSway: { value: 0.1 }, uFadeA: { value: 130 * L }, uFadeB: { value: 190 * L }, uNearA: { value: 0 }, uNearB: { value: 1e-4 }, uGlow: SH.uNight, uBioN: SH.uBio, uLightDir: SH.uLightDir, uFogCol: SH.uFogCol, uFogK: SH.uFogK, uUpW: SH.uUpW, uNightF: SH.uNight };
+        a.floraU = { uTime: SH.uTime, uSway: { value: 0.1 }, uFadeA: { value: 130 * L }, uFadeB: { value: 190 * L }, uNearA: { value: 0 }, uNearB: { value: 1e-4 }, uGlow: SH.uNight, uBioN: SH.uBio, uLightDir: SH.uLightDir, uFogCol: SH.uFogCol, uFogK: SH.uFogK, uUpW: SH.uUpW, uNightF: SH.uNight, uTrunk: { value: new THREE.Color(0.2, 0.2, 0.2) }, uTrunkOn: { value: 0 } };
         a.flora = new THREE.InstancedMesh(fg, new THREE.ShaderMaterial({
             uniforms: a.floraU, vertexShader: FLORA_VERT_SW, fragmentShader: FLORA_FRAG, side: THREE.DoubleSide, toneMapped: false
         }), FLORA_MAX);
@@ -1610,7 +1613,7 @@ export function createPlanetSurface(engine, L) {
         a.rockSel = new THREE.InstancedBufferAttribute(new Float32Array(ROCK_MAX), 1);
         rg.setAttribute('aCol', a.rockCol); rg.setAttribute('aSel', a.rockSel);
         a.rockBio = new THREE.InstancedBufferAttribute(new Float32Array(ROCK_MAX * 3), 3); rg.setAttribute('aBio', a.rockBio);
-        a.rockU = { uFadeA: { value: 90 * L }, uFadeB: { value: 150 * L }, uNearA: { value: 1.6 }, uNearB: { value: 3.0 }, uGlow: { value: 0 }, uBioN: SH.uBio, uLightDir: SH.uLightDir, uFogCol: SH.uFogCol, uFogK: SH.uFogK, uUpW: SH.uUpW, uNightF: SH.uNight };
+        a.rockU = { uFadeA: { value: 90 * L }, uFadeB: { value: 150 * L }, uNearA: { value: 1.6 }, uNearB: { value: 3.0 }, uGlow: { value: 0 }, uBioN: SH.uBio, uLightDir: SH.uLightDir, uFogCol: SH.uFogCol, uFogK: SH.uFogK, uUpW: SH.uUpW, uNightF: SH.uNight, uTrunk: { value: new THREE.Color(0.2, 0.2, 0.2) }, uTrunkOn: { value: 0 } };
         a.rocks = new THREE.InstancedMesh(rg, new THREE.ShaderMaterial({
             uniforms: a.rockU, vertexShader: FLORA_VERT, fragmentShader: FLORA_FRAG, side: THREE.DoubleSide, toneMapped: false
         }), ROCK_MAX);
@@ -1679,7 +1682,7 @@ export function createPlanetSurface(engine, L) {
         rg2.setAttribute('position', new THREE.BufferAttribute(new Float32Array(RN * 2 * 3), 3)); rg2.setAttribute('aS', new THREE.BufferAttribute(rs, 3)); rg2.setAttribute('aEnd', new THREE.BufferAttribute(re, 1));
         rg2.setDrawRange(0, 0);
         a.rainU = { uTime: SH.uTime, uUp: { value: new THREE.Vector3(0, 1, 0) }, uRt: { value: new THREE.Vector3(1, 0, 0) }, uFw: { value: new THREE.Vector3(0, 0, 1) }, uWind: { value: new THREE.Vector3() },
-            uW: { value: 70 * L }, uH: { value: 45 * L }, uFall: { value: 55 * L }, uLen: { value: 0.09 }, uCol: { value: new THREE.Color(0.62, 0.76, 1.0) }, uAlpha: { value: 0 } };
+            uW: { value: 70 * L }, uH: { value: 45 * L }, uFall: { value: 55 * L }, uLen: { value: 0.4 * 0.27 * L }, uCol: { value: new THREE.Color(0.62, 0.76, 1.0) }, uAlpha: { value: 0 } };
         a.rain = new THREE.LineSegments(rg2, new THREE.ShaderMaterial({ uniforms: a.rainU, vertexShader: RAIN_VERT, fragmentShader: RAIN_FRAG,
             transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, toneMapped: false }));
         a.rain.frustumCulled = false; a.rain.renderOrder = 17; a.rain.visible = false; a.rainN = RN;
@@ -1987,7 +1990,7 @@ export function createPlanetSurface(engine, L) {
     ps.globeInfo = function () { return { on: !!hiOn, id: hiOn ? hiOn.id : null, seg: hiGeoN, tris: hiGeo ? hiGeo.index.count / 3 : 0 }; };
     // ─── rev 27: landmarks. Layout (direction space, seeded per planet id) is cached; matrices rebuild on every (re)seed so a pilot rescale re-lays them at the new radius.
     var cpSuit = [0, 0, 0], cpDeep = [0, 0, 0], cpOn = false, _cc = new THREE.Color();
-    var rampC = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], lmCache = {}, lmList = [], bioC = [0.6, 1, 0.8], ffC = new THREE.Vector3(), ffSet = false, ffLook = -1, hazeClear = 0;
+    var matC = { a: [0.5, 0.5, 0.5], b: [0.3, 0.3, 0.3], accent: [1, 1, 1], hex: null }, rampC = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], lmCache = {}, lmList = [], bioC = [0.6, 1, 0.8], ffC = new THREE.Vector3(), ffSet = false, ffLook = -1, hazeClear = 0;
     var hC = new THREE.Vector3(0, 1, 0), hT1 = new THREE.Vector3(1, 0, 0), hT2 = new THREE.Vector3(0, 0, 1), ringQ = new THREE.Quaternion();
     function bioColor() {
         var ac = col3(node.mesh.material.uniforms.uAccent.value), m = Math.max(ac[0], ac[1], ac[2], 1e-3);
@@ -2160,7 +2163,7 @@ export function createPlanetSurface(engine, L) {
         amp = isGas ? AMP_GAS : AMP; bias = isGas ? GAS_DECK : BIAS;
         pu.uAmp.value = amp; pu.uBias.value = isGas ? 0 : bias; pu.uDetK.value = R / L;
         look = lookFromPalette(col3(u.uColLow.value), col3(u.uColHigh.value)); pu.uLook.value = look;
-        var A = col3(u.uAtmo.value), pl = node.pal;
+        var A = col3(u.uAtmo.value), pl = node.pal, lo0m = col3(u.uColLow.value), hi0m = col3(u.uColHigh.value);
         alloc.domeU.uAtmo.value.setRGB(A[0], A[1], A[2]);
         if (pl && pl.ramp) {      // A1: the landed shaders, flora, rocks, water and sky all sample the same 5-stop ramp
             pu.uRDeep.value.copy(pl.deep); pu.uRMid.value.copy(pl.mid); pu.uRSky.value.copy(pl.sky);
@@ -2173,6 +2176,12 @@ export function createPlanetSurface(engine, L) {
             pu.uRDeep.value.setRGB(lo0[0] * 0.5, lo0[1] * 0.4, lo0[2] * 0.7); pu.uRMid.value.setRGB((lo0[0] + hi0[0]) / 2, (lo0[1] + hi0[1]) / 2, (lo0[2] + hi0[2]) / 2); pu.uRSky.value.setRGB(hi0[0] * 0.5 + 0.5, hi0[1] * 0.5 + 0.5, hi0[2] * 0.5 + 0.5);
             rampC[0] = col3(pu.uRDeep.value); rampC[1] = lo0; rampC[2] = col3(pu.uRMid.value); rampC[3] = hi0; rampC[4] = col3(pu.uRSky.value); ps.palette = null; cpOn = false;
         }
+        // W2-P A1/P1: planetSpec(...).materials {a, b, accent} are the surface's two materials + accent (same call + seed as ship.js specOf: id string + the planet's own ramp)
+        var mHex = null; try { if (node.pal) mHex = PGEN.planetSpec(String(node.id), { biome: look === 0 ? 'rocky' : look === 1 ? 'lush' : 'icy', palette: node.pal }).materials; } catch (eM) { mHex = null; }
+        if (mHex) { _cc.setHex(mHex.a); pu.uMatA.value.copy(_cc); matC.a = col3(_cc); _cc.setHex(mHex.b); pu.uMatB.value.copy(_cc); matC.b = col3(_cc); _cc.setHex(mHex.accent); matC.accent = col3(_cc); matC.hex = mHex; }
+        else { pu.uMatA.value.setRGB(lo0m[0], lo0m[1], lo0m[2]); pu.uMatB.value.setRGB(hi0m[0], hi0m[1], hi0m[2]); matC.a = lo0m; matC.b = hi0m; matC.accent = col3(u.uAccent.value); matC.hex = null; }
+        alloc.floraU.uTrunk.value.setRGB(matC.a[0] * 0.42, matC.a[1] * 0.42, matC.a[2] * 0.42); alloc.floraU.uTrunkOn.value = 1;
+        alloc.rainU.uCol.value.setRGB(matC.b[0] * 0.5 + 0.5 * 0.62, matC.b[1] * 0.5 + 0.5 * 0.76, matC.b[2] * 0.5 + 0.5 * 1.0);      // W2-P A8: the rain wears the planet's b material (half) over the old pale blue
         for (var dbi = 0; dbi < discs.length; dbi++) if (discs[dbi]) discBind(discs[dbi]);
         floraSet = false; rockSet = false; sporeSet = false; ffSet = false;
     }
@@ -2446,7 +2455,7 @@ export function createPlanetSurface(engine, L) {
             mat[o + 12] = dx * rad; mat[o + 13] = dy * rad; mat[o + 14] = dz * rad; mat[o + 15] = 1;
             // palette tint: lerp lo/hi, with an occasional accent-coloured tree
             var tt = 0.25 + 0.75 * r2, base = null;      // look rev 28: no accent-coloured confetti trees
-            for (var q = 0; q < 3; q++) ca[cnt * 3 + q] = look === 2 ? rampC[4][q] * (0.78 + 0.25 * r2) : ((base ? base[q] * 0.5 : (lo[q] * (1 - tt) + hi[q] * tt)) * 0.82 + 0.02);
+            for (var q = 0; q < 3; q++) ca[cnt * 3 + q] = look === 2 ? (matC.b[q] * 0.6 + rampC[4][q] * 0.4) * (0.85 + 0.25 * r2) : Math.min(1, matC.b[q] * (0.88 + 0.3 * r2) + 0.02);      // W2-P A1: canopy = material b (ice spires: b pulled toward the sky stop)
             sa[cnt] = variant;
             var bio = hash01(cd[4], cd[5], cd[6], seed + 11) < (look === 1 ? 0.38 : (look === 2 ? 0.3 : 0.14)) ? 0.6 + 0.4 * r3 : 0, bb = a.floraBio.array;
             bb[cnt * 3] = bioC[0] * bio; bb[cnt * 3 + 1] = bioC[1] * bio; bb[cnt * 3 + 2] = bioC[2] * bio;
@@ -2460,6 +2469,24 @@ export function createPlanetSurface(engine, L) {
         floraSet = true;
     }
 
+    // W2-P A2: prop keep-out from the registered floor sets (ps.floorPut: 7/11 + apron, CVS, Burger House, hut floors + doorsteps, hub arch). A candidate is rejected inside any floor rect grown by 1 H on
+    // every side (the doorway is a floor rect too), and inside the whole village disc (bounding radius of its rects + 1 H: the plaza ring r 7 m + the door ribbons live in it). Pure math on floorSets, no per-frame use.
+    function inKeepOut(dx, dy, dz, Rr) {
+        var H = HUM_H * L;
+        for (var key in floorSets) {
+            var S = floorSets[key], ddx = dx - S.cx, ddy = dy - S.cy, ddz = dz - S.cz, dd = Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz) * Rr;
+            if (dd > S.br + 2 * H) continue;
+            if (key === 'village' && dd < S.br + H) return true;
+            var nd = S.ny0 * dx + S.ny1 * dy + S.ny2 * dz; if (nd < 0.3 || !S.ie) continue;
+            var m = H / S.K, ie = S.ie;
+            for (var i = 0; i < S.rects.length; i++) {
+                var q = S.rects[i], rT = (S.np + q.top * S.len) / nd, px = dx * rT, py = dy * rT, pz = dz * rT;
+                var lx = ie[0] * px + ie[4] * py + ie[8] * pz + ie[12], lz = ie[2] * px + ie[6] * py + ie[10] * pz + ie[14];
+                if (lx >= q.x0 - m && lx <= q.x1 + m && lz >= q.z0 - m && lz <= q.z1 + m) return true;
+            }
+        }
+        return false;
+    }
     // ─── rocks: lattice-hashed on the shell like the flora (stable per place), land only, smaller cells, size 0.6-2.2 L with the odd boulder
     function seedRocks() {
         var a = alloc, Rr = R, cell = 7 * L, E = 130 * L, m = Math.ceil(E / cell);
@@ -2481,9 +2508,10 @@ export function createPlanetSurface(engine, L) {
             var h = hFrac(dx, dy, dz);
             if (isGas || _lastN < sea + 0.004) continue;                      // dry land only
             if (pads.length && nearPad(dx, dy, dz, 3)) continue;
+            if (inKeepOut(dx, dy, dz, Rr)) continue;      // W2-P A2: structure footprint + 1 H, village disc, hut doorway
             var r1 = hash01(cd[4], cd[5], cd[6], seed + 4), r2 = hash01(cd[4], cd[5], cd[6], seed + 5), r3 = hash01(cd[4], cd[5], cd[6], seed + 6);
-            var big = 1, sw = (0.3 + (Math.floor(r2 * 3) + 0.5) / 3 * 1.2) * 1.5 * L * big, sh = sw * (0.55 + r3 * 0.5);
-            var rad = Rr * (1 + h) - 0.2 * sh;
+            var big = 1, sw = (0.3 + (Math.floor(r2 * 3) + 0.5) / 3 * 1.2) * 1.5 * L * big, rv = r1 < 0.55 ? 0 : 1, sh = sw * (rv === 0 ? 0.55 + r3 * 0.4 : 0.9 + r3 * 0.5);
+            var rad = Rr * (1 + h) - 0.1 * 0.27 * L;      // W2-P A2: two rounded forms (0 low boulder, 1 tall egg), the geometry bottom is y = 0, so the stone sits INTO the ground by exactly 0.1 H
             var ref0 = Math.abs(dy) < 0.9 ? 0 : 1, rx, ry, rz;
             if (ref0 === 0) { rx = dz; ry = 0; rz = -dx; } else { rx = 0; ry = -dz; rz = dy; }
             var rl2 = Math.hypot(rx, ry, rz); rx /= rl2; ry /= rl2; rz /= rl2;
@@ -2498,15 +2526,17 @@ export function createPlanetSurface(engine, L) {
             mat[o + 12] = dx * rad; mat[o + 13] = dy * rad; mat[o + 14] = dz * rad; mat[o + 15] = 1;
             var tt = 0.7 + 0.6 * r2, hi2 = hFrac(dx, dy, dz) > 0.07;
             for (var q = 0; q < 3; q++) {
-                var base = rampC[0][q] * 0.45 + rampC[2][q] * 0.55 + 0.05;      // A1: stones sit between the deep and mid stops of the planet ramp
-                ca[cnt * 3 + q] = Math.min(1, (base * 0.72 + 0.04) * tt * (hi2 ? 1.15 : 1));
+                // W2-P A1/A2: stones are material a lightened (75 %) or material b pulled halfway to a (25 %): two tones, never white (the old family ran up to 1.3 x a mid-stop mix)
+                var rkc = r1 < 0.75 ? matC.a[q] * 0.72 + rampC[4][q] * 0.28 : matC.b[q] * 0.5 + matC.a[q] * 0.5;
+                ca[cnt * 3 + q] = Math.min(1, rkc * (0.92 + 0.16 * r2) * (hi2 ? 1.06 : 1));
             }
             var rb = hash01(cd[4], cd[5], cd[6], seed + 11) < (look === 1 ? 0.25 : (look === 2 ? 0.2 : 0.12)) ? 0.5 + 0.5 * r3 : 0, rbb = a.rockBio.array;
             rbb[cnt * 3] = bioC[0] * rb; rbb[cnt * 3 + 1] = bioC[1] * rb; rbb[cnt * 3 + 2] = bioC[2] * rb;
+            a.rockSel.array[cnt] = rv;
             cnt++;
         }
         a.rocks.count = cnt;
-        a.rocks.instanceMatrix.needsUpdate = true; a.rockCol.needsUpdate = true; a.rockBio.needsUpdate = true;
+        a.rockSel.needsUpdate = true; a.rocks.instanceMatrix.needsUpdate = true; a.rockCol.needsUpdate = true; a.rockBio.needsUpdate = true;
         rockSet = true;
     }
 
@@ -2818,6 +2848,8 @@ export function createPlanetSurface(engine, L) {
     };
 
     // ─── weather (rev 26) ──────────────────────────────────────────────────────────
+    var rainShelter = 0;
+    ps.rainSheltered = false;
     var wxForce = null, wxForceT = 0, wxSnap = false, wxCold = false, wxSeed = 0, wxPeriod = 180, wxStreakA = 0, wxAurA = 0, rainN = 0;
     var wxI = { wind: 0, storm: 0, aur: 0 }, wflow = new THREE.Vector3(), wxAxis = new THREE.Vector3(), wxRt = new THREE.Vector3(), wxFw = new THREE.Vector3();
     ps.weather = { state: 'clear', t: 0, wind: 0, storm: 0, aurora: 0 };
@@ -2855,10 +2887,11 @@ export function createPlanetSurface(engine, L) {
         // storm: darker dome + denser darker fog + rain
         a.domeU.uStorm.value = wxI.storm * eff;
         SH.uFogCol.value.multiplyScalar(1 - 0.5 * wxI.storm * eff); SH.uFogK.value *= 1 + 1.3 * wxI.storm * eff;
+        rainShelter += ((ps.rainSheltered ? 1 : 0) - rainShelter) * Math.min(1, 6 * Math.max(dt || 0.016, 0.001));
         rainN = Math.floor(a.rainN * Math.min(1, wxI.storm * eff * 1.05));
         a.rain.geometry.setDrawRange(0, rainN * 2);
         if (rainN > 0) {
-            var ru = a.rainU; ru.uUp.value.copy(tmpV); ru.uRt.value.copy(wxRt); ru.uFw.value.copy(wxFw); ru.uWind.value.copy(ps.wind); ru.uAlpha.value = 0.3 * Math.min(1, wxI.storm * eff);
+            var ru = a.rainU; ru.uUp.value.copy(tmpV); ru.uRt.value.copy(wxRt); ru.uFw.value.copy(wxFw); ru.uWind.value.copy(ps.wind); ru.uAlpha.value = 0.3 * Math.min(1, wxI.storm * eff) * (1 - rainShelter);      // W2-P A8: a roof over the head hides the rain (ps.rainSheltered, set by the foot camera / roof probe; eased)
         }
         // aurora: a curtain over the pole, night side only (a forced aurora shows regardless of the sun)
         var nightK = wxForce === 'aurora' ? 1 : smoothstep(0.35, 0.85, 1 - sunTerm);
@@ -3342,6 +3375,7 @@ export function createPlanetSurface(engine, L) {
       }
       return best;
     }
+    ps.materials = function () { return matC.hex ? { a: matC.hex.a, b: matC.hex.b, accent: matC.hex.accent } : null; };      // W2-P A1: the live planet's planetSpec materials (hex ints)
     ps.rockCount = function () { return alloc && node ? alloc.rocks.count : 0; };
     ps.rockId = function (i) { return alloc && i >= 0 && i < alloc.rocks.count ? rockIds[i] : -1; };
     // out: Vector3 receiving the world centre; returns the bounding radius (world units), or -1 for a bad slot

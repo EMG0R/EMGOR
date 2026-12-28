@@ -305,11 +305,12 @@ export function createVillage(engine, u, opts) {
       for (let i = r0; i < RPo.length; i += 3) { RF.push(cx, cz, hx - TW / 2, hz - TW / 2); RY.push(y1); } }
     // 2026-11-05: the hut FLOOR is a drawn slab (top = yb) AND the foot collision surface (village.solid.floors -> ship.js mFloor): inside the walls plus a doorstep out to door.front,
     // so the visible floor and the walkable floor are the same numbers and the sill is flush (yb = the highest ground under the hut, the terrain never pokes through).
+    // W2-P A2: the doorstep is flush (top = yb, same as the floor) and wears the hut's WALL material (it was the dark roof tone x 1.3, a second tone in the doorway).
     { const fx0 = cx - hx + TW, fx1 = cx + hx - TW, fz0 = cz - hz + TW, fz1 = cz + hz - TW, fy = yb - 0.3, pc = tint(ROOF, 1.3);
       rng(); fbox(LP, LC, fx0, fy, fz0, fx1, yb, fz1, pc); floorRects.push({ x0: fx0, x1: fx1, z0: fz0, z1: fz1, top: yb });
       const dx0 = Math.min(dr.c[0], dr.front[0]), dx1 = Math.max(dr.c[0], dr.front[0]), dz0 = Math.min(dr.c[1], dr.front[1]), dz1 = Math.max(dr.c[1], dr.front[1]), sw = DOOR_W / 2 + 0.1;
       const sx0 = dr.d[0] !== 0 ? dx0 - TW : dx0 - sw, sx1 = dr.d[0] !== 0 ? dx1 + TW : dx1 + sw, sz0 = dr.d[1] !== 0 ? dz0 - TW : dz0 - sw, sz1 = dr.d[1] !== 0 ? dz1 + TW : dz1 + sw;
-      rng(); fbox(LP, LC, sx0, fy, sz0, sx1, yb, sz1, pc); floorRects.push({ x0: sx0, x1: sx1, z0: sz0, z1: sz1, top: yb }); }
+      rng(); fbox(LP, LC, sx0, fy, sz0, sx1, yb, sz1, tint(WALL, 0.92)); floorRects.push({ x0: sx0, x1: sx1, z0: sz0, z1: sz1, top: yb }); }
     furnish(h, dr, yb, y1);
     h.walls = hw;
     h.boxOut = { min: [cx - hx, y0, cz - hz], max: [cx + hx, y1 + 0.35, cz + hz] };

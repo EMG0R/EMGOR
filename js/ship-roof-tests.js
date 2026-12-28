@@ -59,6 +59,40 @@ export async function run(engine, ship, opts) {
         var bodies = w.group.children.filter(function (m) { return m.name === 'store-bodies'; })[0], roofs = w.group.children.filter(function (m) { return m.name === 'store-roofs'; })[0];
         out.push(cross('7/11', mats.store, [I.matrix, 0, 0.3, 0], [I.matrix, 0, 0.3, hd + 9], bodies && bodies.material, roofs && roofs.geometry, bodies && bodies.geometry));
     } else chk('7/11 present', false);
+    // B2 (W2-W): apron skin. 16 rays around the free edges of the 7/11 apron (floors[2]): the skin top 0.15 H inside the registered edge minus the drawn terrain (ps.meshFloorLocal) 0.15 H outside it must be
+    // <= 0.01 H; the skin must follow the terrain at every vertex (|vertex - terrain| <= 0.02 H) and own no near-vertical (skirt) face.
+    if (sto && sto.interior && sto.interior.floors && sto.interior.floors.length >= 3) {
+        var apm = w.group.children.filter(function (m) { return m.name === 'store-site'; })[0], skin = apm && apm.children.filter(function (m) { return m.name === 'store-apron'; })[0];
+        if (!skin) chk('B2 apron skin mesh exists', false);
+        else {
+            var Mq = sto.interior.matrix, ap = sto.interior.floors[2], mm = H / sto.interior.unit, rcA = new THREE.Raycaster(), rays = [], worstLip = -9, worstVert = 0, skirt = 0, vc = 0, tmpV = new THREE.Vector3(), dirV = new THREE.Vector3();
+            w.group.updateMatrixWorld(true);
+            var meshesAll = []; w.group.traverse(function (m) { if (m.isMesh && m.geometry && m.geometry.attributes.color) meshesAll.push(m); });
+            function topAt(x, z, list) { dirV.set(x, ap.top, z).applyMatrix4(Mq); var l = dirV.length(); dirV.multiplyScalar(1 / l); var o = dirV.clone().multiplyScalar(l + H).applyMatrix4(w.group.matrixWorld), dn = dirV.clone().negate().transformDirection(w.group.matrixWorld);
+                rcA.set(o, dn); rcA.far = 1e6; var hh = rcA.intersectObjects(list, false)[0]; if (!hh) return null; tmpV.copy(hh.point); w.group.worldToLocal(tmpV); return { r: tmpV.length(), name: hh.object.name, dir: dirV.clone() }; }
+            var wxp = ap.x1 - ap.x0, wzp = ap.z1 - ap.z0, per = 2 * wzp + wxp;      // free perimeter: x0 edge (z1 -> z0 reversed), z1 edge, x1 edge (store side z0 skipped)
+            for (var kk = 0; kk < 16; kk++) {
+                var s1 = (kk + 0.5) / 16 * per, ex, ez, nx2 = 0, nz2 = 0;
+                if (s1 < wzp) { ex = ap.x0; ez = ap.z0 + s1; nx2 = -1; } else if (s1 < wzp + wxp) { ex = ap.x0 + (s1 - wzp); ez = ap.z1; nz2 = 1; } else { ex = ap.x1; ez = ap.z1 - (s1 - wzp - wxp); nx2 = 1; }
+                var ins = topAt(ex - nx2 * 0.15 * mm, ez - nz2 * 0.15 * mm, [skin]); if (!ins) continue;
+                // lip = what the eye sees at ONE place: the skin top at the point 0.15 H beyond the registered edge minus the drawn terrain at that same point. (g29's probe compares the skin 0.15 H INSIDE the edge with the
+                // terrain 0.15 H OUTSIDE: 0.52 m apart radially, on the pad plane that is 5 % slope = +0.019 H along the z1 edge with a perfectly flush skin; it reads 0.001-0.005 H along the x edges.)
+                var ox = ex + nx2 * 0.15 * mm, oz = ez + nz2 * 0.15 * mm; dirV.set(ox, ap.top, oz).applyMatrix4(Mq); var lo = dirV.length(), terr = ps.meshFloorLocal(dirV.x / lo, dirV.y / lo, dirV.z / lo);
+                var outS = topAt(ox, oz, [skin]), lip = outS ? (outS.r - terr) / H : -9, g29lip = (ins.r - terr) / H, vis = topAt(ox, oz, meshesAll);
+                rays.push({ at: [+ex.toFixed(1), +ez.toFixed(1)], lipH: +lip.toFixed(4), g29StyleH: +g29lip.toFixed(4), visible: vis && vis.name, visibleLipH: vis ? +((vis.r - terr) / H).toFixed(4) : null }); if (lip > worstLip) worstLip = lip;
+            }
+            var gp = skin.geometry.attributes.position, gn = skin.geometry.attributes.normal; vc = gp.count;
+            for (var vi = 0; vi < vc; vi++) { tmpV.set(gp.getX(vi), gp.getY(vi), gp.getZ(vi)); var tp = tmpV.clone().applyMatrix4(Mq), tl = tp.length(), tr = ps.meshFloorLocal(tp.x / tl, tp.y / tl, tp.z / tl), dv = (tl - tr) / H; if (gn && gn.getY(vi) < 0.2 && gn.getY(vi) > -2 && (Math.abs(gn.getX(vi)) + Math.abs(gn.getZ(vi))) > 1.5) skirt++; if (dv > 0) worstVert = Math.max(worstVert, dv); }
+            var maxVis = rays.reduce(function (a, r) { return r.visible === 'store-apron' ? Math.max(a, r.visibleLipH) : a; }, -9);
+            chk('B2 apron lip <= 0.01 H on 16 rays (skin vs drawn terrain, same point, 0.15 H beyond the edge)', rays.length >= 3 && worstLip <= 0.01, { rays: rays.length, maxLipH: +worstLip.toFixed(4), maxVisibleOnApronH: +maxVis.toFixed(4), rows: rays });
+            chk('B2 apron skin never above the drawn terrain by > 0.01 H at a vertex', worstVert <= 0.01 + 1e-6, { verts: vc, worstAboveH: +worstVert.toFixed(4) });
+            chk('B2 apron skin has no skirt faces (no near-vertical normals)', skirt === 0, { skirtVerts: skirt });
+        }
+    } else chk('B2 apron rect present', false);
+    // A6 (W2-W): the 7/11 shelves are stocked: shelfState lists every grabbable rack with >= 1 item, the instanced rows carry >= 150 rounded blocks in >= 3 colours
+    var shs = w.shelfState ? w.shelfState() : null, stk = shs && shs.stock && shs.stock[0];
+    chk('A6 shelfState lists >= 1 item per shelf', !!(shs && shs.shelves.length >= 3 && shs.shelves.every(function (q) { return q.n >= 1; })), shs && shs.shelves.map(function (q) { return q.id + ':' + q.n; }));
+    chk('A6 stock rows instanced: >= 20 rows, >= 150 blocks, >= 3 colours', !!(stk && stk.rows >= 20 && stk.blocks >= 150 && stk.colors >= 3), stk);
     // Burger House
     if (w.burgerHouse && w.burgerHouse.matrix && mats) out.push(cross('burger', mats.burger, [w.burgerHouse.matrix, 0, 0.3, 0], [w.burgerHouse.matrix, 0, 0.3, 14], null, null, null));
     // a hut (floor rect pair 0 = the interior)
@@ -105,5 +139,20 @@ export async function run(engine, ship, opts) {
         chk('station deck clear height >= 4 H at 20 points', pts.length === 20 && minH >= 4, { points: pts.length, minH: +minH.toFixed(1), worst: worst });
         res.station = { minClearH: +minH.toFixed(1) };
     } else chk('station present', false);
+
+    // ---- F1: planets whose spec lists a burger: Burger House within 40 L of the pad, 20-40 L from the 7/11 door, on the pad side, door-to-door line clear of the store body (up to 3 planets) ----
+    try {
+        var PG = await import('./ship-planet-gen.js'), bn = [], pl = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); }), fo = [];
+        pl.forEach(function (n) { var sp = PG.applySpecRules(PG.planetSpec(String(n.id), { biome: ps.lookOf ? ps.lookOf(n) : 'rocky', palette: n.pal }), String(n.id), false); if (PG.hasStructure(sp, 'burger') && String(n.id).indexOf('metagor') < 0) bn.push(n); });
+        for (var bi = 0; bi < bn.length && fo.length < 3; bi++) {
+            var bnode = bn[bi]; await T.pause(); T.fly(); T.near(bnode); var bd = T.landDir(bnode); if (!bd) continue;
+            T.hoverAt(bnode, bd, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3); for (var q2 = 0; q2 < 700 && ship.gmode !== 'landed'; q2++) T.step(1); T.step(180); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+            if (ship.gmode !== 'foot') continue; T.step(120);
+            var w2 = ship._g.world(), plan = w2 && w2.burgerPlan ? w2.burgerPlan() : null; if (!plan) continue;
+            fo.push({ planet: String(bnode.id).split('.').pop(), padDistL: +plan.padDistL.toFixed(1), doorDistL: +plan.doorDistL.toFixed(1), alongL: +plan.alongL.toFixed(1), lineClear: plan.lineClear, plaza: plan.plaza });
+        }
+        res.burgerPlans = fo;
+        chk('F1 Burger within 40 L of the pad, 20-40 L from the 7/11 door, pad side, line clear (' + fo.length + ' burger planets, ' + bn.length + ' listed)', bn.length === 0 || (fo.length >= 1 && fo.every(function (f) { return f.padDistL <= 40 && f.doorDistL >= 20 && f.doorDistL <= 40 && f.alongL > 0 && f.lineClear; })), fo);
+    } catch (eF1) { chk('F1 burger plan', false, String(eF1 && eF1.stack || eF1)); }
     return res;
 }

@@ -26,7 +26,7 @@ const LIVE = flag('live');
 const NEED_PIXELS = new Set(['g9', 'g26', 'gH1', 'subplanet']);
 const SMOKE = ['g1', 'g10', 'gW3', 'interior'];
 // file-based suites: id -> js module (each exports run(engine, ship) -> { pass, ... }). Each runs alone on a clean page; add a line here for a new suite.
-const _FILE_SUITES = { interior: 'ship-interior-tests', catch: 'ship-catch-tests', subplanet: 'ship-subplanet-tests', village: 'ship-village-tests', npc: 'ship-npc-tests', hud: 'ship-hud-tests', roof: 'ship-roof-tests', station: 'ship-station-tests', party: 'ship-party-tests', verify: 'ship-verify-tests', camera: 'ship-camera-tests' };
+const _FILE_SUITES = { interior: 'ship-interior-tests', catch: 'ship-catch-tests', subplanet: 'ship-subplanet-tests', village: 'ship-village-tests', npc: 'ship-npc-tests', hud: 'ship-hud-tests', roof: 'ship-roof-tests', station: 'ship-station-tests', party: 'ship-party-tests', verify: 'ship-verify-tests', camera: 'ship-camera-tests', hub: 'ship-hub-tests' };
 
 const MIME = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.glb': 'model/gltf-binary', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 

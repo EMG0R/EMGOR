@@ -31,8 +31,9 @@ export async function run(engine, ship, opts) {
     T.kd('KeyF'); T.ku('KeyF'); T.step(1, dt);
     chk('F in flight -> gmode ifoot', ship.gmode === 'ifoot', ship.gmode);
     chk('interior flag + ship hidden', ship.rev25.ix === true && ship.shipRoot.visible === false);
+    var pA2 = P.clone(), tw60 = performance.now();      // live: frames are real-dt (engine caps 0.05), so measure real elapsed seconds, not frames * 0.016
     T.step(60, dt);
-    var ixf = ship.rev25.ixf, moved = P.distanceTo(pA), expect = s0 * 61 * dt;
+    var ixf = ship.rev25.ixf, moved = P.distanceTo(pA2), expect = s0 * (window.__LIVE ? (performance.now() - tw60) / 1000 : 60 * dt);
     chk('ship keeps moving on autopilot', Math.abs(moved - expect) < 0.05 * expect + 1e-6, { moved: moved, expect: expect });
     chk('velocity vector unchanged', ixf.vel.distanceTo(v0) < 1e-6 * Math.max(1, s0), { dv: ixf.vel.distanceTo(v0) });
     chk('heading unchanged', Math.abs(ship.shipRoot.quaternion.dot(q0)) > 0.999999);
@@ -81,9 +82,12 @@ export async function run(engine, ship, opts) {
         var gB0 = gap(), enteredB = ship.rev25.enterInteriorFlight();
         chk('low case: entered inside the hold radius', enteredB && gB0 < 0, { g0L: gB0 / L });
         var maxV = 0;
-        for (i = 0; i < 3000; i++) { T.step(1, dt); maxV = Math.max(maxV, ship.rev25.ixf.vel.length()); }
+        var twB = performance.now(), simB = 0;      // 3000 frames of dt = 48 s of sim time; live counts real seconds
+        for (i = 0; i < 4000 && simB < 3000 * dt; i++) { T.step(30, dt); maxV = Math.max(maxV, ship.rev25.ixf.vel.length()); simB = window.__LIVE ? (performance.now() - twB) / 1000 : (i + 1) * 30 * dt; if (window.__LIVE && ship.rev25.ixf.climb === null) break; }      // live: planets orbit in real time and the autopilot holds the RADIAL gap only, so judge the moment the climb ends
         chk('low case: climbed out to >= 2.9 L outside the hard sphere and held there', gap() >= 2.9 * L && gap() < 6 * L, { gapL: gap() / L });
-        chk('low case: at rest after the climb', ship.rev25.ixf.vel.length() < 0.1 * L, { vL: ship.rev25.ixf.vel.length() / L });
+        var cB0 = c.clone(), twR = performance.now(); T.step(10, dt); var elR = window.__LIVE ? (performance.now() - twR) / 1000 : 10 * dt;
+        var relB = ship.rev25.ixf.vel.clone().addScaledVector(c.clone().sub(cB0), -1 / elR).length();      // live: at rest relative to the (orbiting) planet, as case A does
+        chk('low case: at rest after the climb', relB < 0.1 * L, { vL: relB / L });
         chk('low case: climb speed <= 60 L/s', maxV <= 60.5 * L, { maxVL: maxV / L });
         ship.rev25.leaveInteriorFlight(); T.step(5, dt);
     } else chk('planet available', false, 'none');
@@ -94,8 +98,10 @@ export async function run(engine, ship, opts) {
         for (var rd = 0; rd < 5; rd++) {
             try {
                 T.fly(); T.clearKeys(); var d5 = T.landDir(pl5); if (!d5) { chk('I1 round ' + rd + ': land dir', false, 'none'); continue; }
-                T.hoverAt(pl5, d5, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
-                for (var i5 = 0; i5 < 700 && ship.gmode !== 'landed'; i5++) T.step(1);
+                T.hoverAt(pl5, d5, 2); var twH = performance.now(); T.step(40); if (window.__LIVE) { var wH = 700 - (performance.now() - twH); if (wH > 0) await new Promise(function (r) { setTimeout(r, wH); }); }      // 40 frames of 0.016 = 0.64 s of settle; live frames are shorter
+                T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+                var tw5 = performance.now();      // 700 frames of 0.016 = 11 s; live counts real seconds
+                for (var i5 = 0; i5 < 7000 && ship.gmode !== 'landed' && (window.__LIVE ? performance.now() - tw5 < 14000 : i5 < 700); i5++) T.step(1);
                 T.step(30);
                 if (ship.gmode !== 'landed') { chk('I1 round ' + rd + ': landed', false, ship.gmode); continue; }
                 T.kd('KeyW'); T.ku('KeyW'); T.step(2 + rd);      // 2..6 frames after lift-off (the exact first presses the owner hit)

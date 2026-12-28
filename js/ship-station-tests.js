@@ -39,6 +39,9 @@ export async function run(engine, ship, opts) {
     // 3. shelves
     var sh = ship.dbg.shelfState(), ids = sh ? sh.shelves.map(function (q) { return q.id2; }) : [];
     chk('>= 3 shelf bays incl. GOR BALL 1-3, fries, parts', !!sh && sh.shelves.length >= 3 && [1, 2, 3].every(function (t) { return ids.indexOf('gorball-' + t) >= 0; }) && ids.some(function (x) { return /^fries/.test(x); }) && sh.shelves.some(function (q) { return !/^gorball|^fries|^lure/.test(q.id2); }), ids);
+    chk('A6 every deck shelf lists >= 1 item (shelfState)', !!sh && sh.shelves.length >= 3 && sh.shelves.every(function (q) { return q.n >= 1; }), sh && sh.shelves.map(function (q) { return q.id2 + ':' + q.n; }));
+    var sm = ship.station && ship.station.group && ship.station.group.children.filter(function (m) { return m.name === 'station-shelves'; })[0];
+    chk('A6 deck stock is instanced rounded blocks (48 tris each, not a 12-tri box)', !!sm && sm.geometry.attributes.position.count / 3 === 48 && sm.instanceColor && sm.count >= 24, sm && { trisPerBlock: sm.geometry.attributes.position.count / 3, count: sm.count });
     pf.gor = 1000;
     var gi = ids.indexOf('gorball-1'), n0 = owned('gorball-1'), g0 = pf.gor;
     chk('walk to the GOR BALL rack', ship.dbg.gotoShelf(gi)); T.step(4);

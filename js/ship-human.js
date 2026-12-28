@@ -801,6 +801,11 @@ export function createPet(THREE, o = {}) {
     emi.push(sph(0.5, 5, 4, 0.055, 0.055, 0.03, 0, 0.38, -0.19, new THREE.Color(1, 1, 1)), sph(0.5, 4, 3, 0.05, 0.03, 0.05, 0, 0.3, 0.19, glowC));
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => legs.push(pivot(sx * 0.08, 0.26, sz * 0.09, paint(new THREE.CylinderGeometry(0.012, 0.007, 0.26, 3).translate(0, -0.13, 0), dark))));
   }
+  // C2: one small rounded prop per graft (rec.grafts = count, the graft part names are the last rec.grafts entries of rec.sig), in the accent colour; positions spread round the body so two grafts never overlap
+  if (shape && o.rec && o.rec.grafts > 0 && Array.isArray(o.rec.sig)) {
+    const gp = o.rec.sig.slice(o.rec.sig.length - o.rec.grafts), GS = { fin: [0.045, 0.025, 0.06], spike: [0.025, 0.05, 0.025], shell: [0.07, 0.04, 0.06], glow: [0.04, 0.04, 0.04], lungs: [0.04, 0.05, 0.04] };
+    gp.forEach((part, i) => { const sz = GS[part] || GS.glow, a = 0.9 + i * 2.2, ky = 0.2 + 0.07 * (i % 3); emi.push(sph(0.5, 6, 4, sz[0] * 2, sz[1] * 2, sz[2] * 2, Math.sin(a) * 0.12, ky + (part === 'spike' ? 0.1 : 0), Math.cos(a) * 0.1, glowC)); });
+  }
   mesh(lit, litMat, bodyG); const emiMesh = mesh(emi, emiMat, bodyG);
   let tris = 0; geoms.forEach(g => { tris += g.attributes.position.count / 3; });
   const size = o.size > 0 ? Math.max(0.3, Math.min(10, +o.size)) : 1; if (size !== 1) root.scale.setScalar(size);      // o.size = height in H (nominal kit height ~0.4 H, so size 1 = a 0.4 H critter; ship.js passes sp.h / 0.4)
@@ -823,12 +828,12 @@ export function createPet(THREE, o = {}) {
     root.rotation.y += (yawT - root.rotation.y) * Math.min(1, dt * 8);
   }
   function update(dt) { if (followed) { followed = false; return; } spd = lerp(spd, 0, Math.min(1, dt * 6)); anim(dt); }
-  // follow(target Vector3 | Object3D in the pet's parent space, dt, {dist, rate}): lerp toward a spot `dist` short of the target, face it, bounce while moving. Also animates (update() then skips that frame).
+  // follow(target Vector3 | Object3D in the pet's parent space, dt, {dist, rate}): lerp toward a spot `dist` short of the target (f.catchUp: extra rate per H of lag beyond dist + 1, so a first-order chaser does not trail a running player), face it, bounce while moving. Also animates (update() then skips that frame).
   function follow(target, dt, f = {}) {
     const tp = target && target.isObject3D ? target.position : target; if (!tp) return;
     const dist = f.dist != null ? f.dist : 0.28, rate = f.rate != null ? f.rate : 3.5;
     const dx = tp.x - root.position.x, dz = tp.z - root.position.z, d = Math.hypot(dx, dz) || 1e-6;
-    const k = 1 - Math.exp(-rate * Math.min(dt, 0.1)), want = Math.max(0, d - dist), mx = dx / d * want * k, mz = dz / d * want * k;
+    const rt = rate + (f.catchUp || 0) * Math.max(0, d - dist - 1), k = 1 - Math.exp(-rt * Math.min(dt, 0.1)), want = Math.max(0, d - dist), mx = dx / d * want * k, mz = dz / d * want * k;
     root.position.x += mx; root.position.z += mz; root.position.y = lerp(root.position.y, tp.y, k);
     spd = lerp(spd, Math.hypot(mx, mz) / Math.max(dt, 1e-4), Math.min(1, dt * 10));
     if (d > 0.02) yawT = Math.atan2(-dx, -dz);

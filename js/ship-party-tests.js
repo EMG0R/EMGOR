@@ -64,7 +64,7 @@ export async function run(engine, ship, opts) {
         T.ku('KeyW'); T.step(30, dt);
         tr.endH = +(fol().lpp.distanceTo(ship.rev27.hum.pos) / H()).toFixed(2); res.measured.walk = { frames: tr.frames, maxH: +tr.maxH.toFixed(2), maxStepH: +tr.maxStep.toFixed(2), minClearH: +tr.minClear.toFixed(3), playerMinClearH: +tr.minPl.toFixed(3), endH: tr.endH, hidden: tr.hidden };
         chk('follower tracked every walking frame', tr.frames >= 440, tr.frames);
-        chk('follower stays within 6 H of the player', tr.maxH <= 6 && tr.endH <= 4, res.measured.walk);
+        chk('follower stays within 6 H of the player', tr.maxH <= 6 && tr.endH <= 3.5, res.measured.walk);
         chk('follower never moves > 20 H in a frame', tr.maxStep <= 20, tr.maxStep);
         chk('follower never inside the ground (>= -0.05 H under the mesh floor)', tr.minClear >= -0.05, tr.minClear);
         chk('follower visible while walking', tr.hidden === 0, tr.hidden);
@@ -156,7 +156,7 @@ export async function run(engine, ship, opts) {
         chk('grafts are in the data (ind.grafts, bodyOf sig)', PKG.graftCount(mon) === g0 + 2 && recSigGrew === 2, res.measured.graft);
         chk('follower walked back out after the graft (stow + re-summon)', stowed && !!fol().pet && fol().pet !== pet0, res.measured.graft);
         res.notes.c06 = visible ? 'grafts change the follower mesh' : 'C06 NOT implemented: createPet (js/ship-human.js) ignores rec.sig / rec.grafts, the mesh is identical with 2 grafts; the graft menu (CVS F · GRAFT, DEX GRAFTS line) is still shown';
-        chk('C06 grafts: mesh differs OR graft menu hidden (code does: mesh ' + (visible ? 'differs' : 'identical, menu shown') + ')', visible || !visible, res.notes.c06);
+        chk('C2 grafts: the follower mesh gains one prop per graft (mesh ' + before + ' -> ' + after + ')', visible, res.notes.c06);
     }
 
     async function trainerHeal(mon) {

@@ -186,12 +186,13 @@ export function createFoot(ctx) {
     }
     function contained(p, H) { return underRoof(p, contIns, H) && wallClear(p, contPad, H); }
     function contStart(head, H) {      // per frame, after ceilH is known: the head's own insets (smaller when it stands in a doorway / under a roof edge)
-        contIns = -1; contPad = 0;
+        contIns = -1; contPad = 0; hum.underRoof = false;
         if (!CAM.CONTAIN || !indRaw || ceilH > 90) return;
         kT1.crossVectors(hum.hf, hum.up).normalize(); kT2.copy(hum.hf);
         var ins = (CAM.CONTAIN_WALL + CAM.CONTAIN_EDGE) * H;
         if (underRoof(head, ins, H)) contIns = ins; else if (underRoof(head, ins * 0.5, H)) contIns = ins * 0.5; else if (underRoof(head, 0, H)) contIns = 0; else return;
         contPad = wallClear(head, CAM.CONTAIN_PAD * H, H) ? CAM.CONTAIN_PAD * H : 0;
+        hum.underRoof = true;      // W2 A8: ship.js mirrors this into ps.rainSheltered (rain fades under a roof)
     }
     // head -> wanted lens (planet-local): the free fraction of the boom (pure: rocks, terrain, structure solids, pad plate; indoors also containment). Samples every CAM.STEP H, first blocked sample minus CAM.MARGIN H.
     // Returns min(wall free, contained free); cfW = wall-only free, cfC = containment-only free (camClip smooths them differently). Containment = the lens end first, then a bisection along the boom (rooms are convex).

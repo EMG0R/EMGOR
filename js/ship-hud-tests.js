@@ -64,9 +64,9 @@ export async function run(engine, ship, opts) {
         // 5 hotbar
         var hot = hud.querySelector('.sh-hot'); T.step(400, 1 / 60); await sleep(700);
         chk('hotbar hidden at rest', +getComputedStyle(hot).opacity === 0, getComputedStyle(hot).opacity);
-        T.kd('Digit2'); T.ku('Digit2'); await sleep(300);
+        T.kd('Digit2'); T.ku('Digit2'); var tHot = performance.now(); await sleep(300);
         var shown = +getComputedStyle(hot).opacity; chk('hotbar shows after a slot key', shown >= 0.99, shown);
-        T.step(400, 1 / 60); await sleep(700);
+        T.step(400, 1 / 60); if (window.__LIVE) { var hw = 6600 - (performance.now() - tHot); if (hw > 0) await sleep(hw); } await sleep(700);      // live: 400 frames are 3.3 s at 120 Hz; the 6 s idle timer is wall-clock, so wait real time
         chk('hotbar hides again', +getComputedStyle(hot).opacity === 0, getComputedStyle(hot).opacity);
 
         // 6 one font on every visible HUD element

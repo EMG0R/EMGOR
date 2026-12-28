@@ -33,8 +33,8 @@ const HW = 4.5, HH = 4.8, HD = 26;          // hangar inner half-width, height, 
 const MOUTH_HW = 4.5, MOUTH_HH = 2.4;       // mouth half extents (opening is 9 x 4.8 L; centre y = 2.4)
 const HUMAN_H = 0.09;                 // station deck is its own space, modelled at the old human size (ship-scale.js H_RATIO governs planets)
 
-// ship-look.js ramp (dusk-lav) + the accent: the hangar is hull tones + two light colours (pale lavender, warm accent), the 7/11 violet keeps its brand
-const C = { hull: mixHex(TONES.dark, TONES.shelfD, 0.55), hull2: mixHex(TONES.dark, TONES.shelfD, 0.3), hull3: TONES.dark, panel: mixHex(TONES.shelfD, TONES.floor, 0.3), violet: TONES.mid, cyan: TONES.sky, mag: TONES.accent, amber: TONES.glow, white: TONES.wall, floor: mixHex(TONES.floor, TONES.mid, 0.3), wall: mixHex(TONES.shelfD, TONES.mid, 0.3), dark: mixHex(TONES.dark, 0x000000, 0.4) };
+// ship-look.js ramp (dusk-lav) + the accent: the hangar is hull tones + ONE accent (W2-W A3: the old cyan / violet / amber light colours are the accent and its light tone now)
+const C = { hull: mixHex(TONES.dark, TONES.shelfD, 0.55), hull2: mixHex(TONES.dark, TONES.shelfD, 0.3), hull3: TONES.dark, panel: mixHex(TONES.shelfD, TONES.floor, 0.3), violet: TONES.accent, cyan: TONES.glow, mag: TONES.accent, amber: TONES.glow, white: TONES.wall, floor: mixHex(TONES.floor, TONES.mid, 0.3), wall: mixHex(TONES.shelfD, TONES.mid, 0.3), dark: mixHex(TONES.dark, 0x000000, 0.4) };
 
 function mul(seed) { let a = seed | 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
@@ -234,6 +234,8 @@ export function createStation(engine, L, opts) {
   // ── B-A25 deck shelves: the 7/11's stock racks on the hangar deck, left wall beside the store. One mechanism with the planet store: the object has the same
   // shape as world.nearShelf / grabShelf / cart / cartTotal / checkout / heat, so ship.js r28Grab / r28Checkout run on either. 8 bays: GOR BALL 1-3, 2 fries, 3 parts. ──
   const SH = { n: 8, bay: 0.15, x0: -4.47, x1: -4.31, cx: -4.38, base: 0.05, box: 0.028 };
+  const STOCK_TONES = [TONES.accent, mixHex(TONES.accent, TONES.floor, 0.5), mixHex(TONES.accent, 0xFFFFFF, 0.5), TONES.wall, mixHex(TONES.floor, TONES.dark, 0.4)];      // A6: 3 accent tones + 2 neutrals (same palette as the planet 7/11 stock)
+  const rUnitBox = () => { const tp = bevelTemplate(1, 1, 1, 0.2, 1), g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(tp.pos.slice(), 3)); g.setAttribute('normal', new T.BufferAttribute(tp.nrm.slice(), 3)); g.computeBoundingSphere(); return g; };      // rounded stock block (48 tris)
   const shelfBank = { shelves: [], cart: [], heat: 0, heatStore: null, lastCheckout: [], z0: 0, z1: 0 };
   let shelfMesh = null; const SH_ZERO = new T.Matrix4().makeScale(0, 0, 0), _sv = new T.Vector3();
   function shelfShow(sh, k, on) { if (shelfMesh) { shelfMesh.setMatrixAt(sh._base + k, on ? sh._slots[k] : SH_ZERO); shelfMesh.instanceMatrix.needsUpdate = true; } }
@@ -244,7 +246,7 @@ export function createStation(engine, L, opts) {
   shelfBank.layout = (zc) => {      // station-local; zc = deck z of the rack centre. Builds the instanced mesh once, re-poses it after every rebuild (the hangar z moves with the station length)
     const q = new T.Quaternion(), sc = new T.Vector3(), ps = new T.Vector3(), col = new T.Color(), m = new T.Matrix4();
     if (!shelfMesh) {
-      shelfMesh = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshBasicMaterial({ color: 0xffffff }), SH.n * 7); shelfMesh.name = 'station-shelves'; shelfMesh.frustumCulled = false;
+      shelfMesh = new T.InstancedMesh(rUnitBox(), new T.MeshBasicMaterial({ color: 0xffffff }), SH.n * 7); shelfMesh.name = 'station-shelves'; shelfMesh.frustumCulled = false;
       for (let i = 0; i < SH.n * 7; i++) shelfMesh.setColorAt(i, col.set(C.panel));
       group.add(shelfMesh);
     }
@@ -257,7 +259,7 @@ export function createStation(engine, L, opts) {
       sh._slots.length = 0;
       for (let k = 0; k < 6; k++) {
         const mm = new T.Matrix4().compose(ps.set(SH.cx + (Math.floor(k / 3) - 0.5) * 0.065, SH.base + SH.box * 0.55, zb + (k % 3 - 1) * 0.042), q, sc.set(SH.box * 0.9, SH.box, SH.box * 0.9));
-        sh._slots.push(mm); shelfMesh.setColorAt(sh._base + k, col.set(sh.item.color || 0xFF5CE1).multiplyScalar(1.15));
+        sh._slots.push(mm); shelfMesh.setColorAt(sh._base + k, col.set(STOCK_TONES[(i + k) % 5]).multiplyScalar(1.15));
         shelfMesh.setMatrixAt(sh._base + k, k < sh.n ? mm : SH_ZERO);
       }
     });
