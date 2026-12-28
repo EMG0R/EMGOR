@@ -20,7 +20,7 @@ export const CAM = {
   MARGIN: 0.3,          // pulled in to the first hit minus this (H), on top of the probe radius (0.26 H)
   FLOOR: 0.4,           // the lens is never lower than floor + this (H); floor = ground truth (pad plane, slabs) and the pad plate top
   PLATE: 0.12,          // pad plate height above the pad plane (H) (ship-planet PAD_T)
-  FADE_R: 1.2,          // H: structure surfaces closer than this to the lens dissolve (ship-look NEAR_FADE)
+  FADE_R: 0.4,          // H (W4f-L: was 1.2, stippled everything at arm's length): only surfaces clipping the lens dissolve (ship-look NEAR_FADE)
   MIN: 0.12,            // B-A16: the camera never comes closer than this to the head (was 0.3: in a jam the 0.3 H lens sat inside a gondola / wall; the head is always >= 0.26 H clear of solids, so 0.12 H back is clear too; the walker mesh hides under BODY_HIDE)
   STEP: 0.15,           // wall probe spacing along the boom
   EASE_OUT: 6,          // H/s the boom grows back after a wall pull-in; pull-IN is instant

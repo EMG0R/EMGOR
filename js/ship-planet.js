@@ -2880,7 +2880,7 @@ export function createPlanetSurface(engine, L) {
         wflow.copy(T1).multiplyScalar(Math.cos(ang)).addScaledVector(T2, Math.sin(ang)).applyQuaternion(node.mesh.quaternion).normalize();
         ps.wind.copy(wflow).multiplyScalar((wxI.wind * 4 + wxI.storm * 3) * L * gust * eff);
         a.floraU.uSway.value = 0.1 + wxI.wind * 0.9 * eff + wxI.storm * 0.4 * eff;
-        wxStreakA = Math.min(0.45, wxI.wind * 0.26 + wxI.storm * 0.1) * eff;
+        wxStreakA = 0;      // W4f-L: the weather no longer feeds the streak pool (it drew 100-300 px white diagonals on foot at rest); rain is the one storm streak mechanism
         // storm: darker dome + denser darker fog + rain
         a.domeU.uStorm.value = wxI.storm * eff;
         SH.uFogCol.value.multiplyScalar(1 - 0.5 * wxI.storm * eff); SH.uFogK.value *= 1 + 1.3 * wxI.storm * eff;
@@ -2916,10 +2916,7 @@ export function createPlanetSurface(engine, L) {
         if (spd < 2 * L) flow.lerp(tmpV.set(shipPos.x - node.anchor.position.x, shipPos.y - node.anchor.position.y, shipPos.z - node.anchor.position.z).normalize(), Math.min(1, dt * 3));
         flow.normalize();
         var wA = wxStreakA, F = flow, alp = rimI * 0.9, hk = rimI, spdU = spd;
-        if (rimI < 0.002) {            // rev 26: no rim pass -> the weather's wind haze reuses the same pool (streaks drift along the wind)
-            if (wA < 0.02 || ps.depth < 0.25) { a.streaks.visible = false; return; }
-            F = wflow; alp = wA; hk = 0.3; spdU = ps.wind.length() * 3;
-        }
+        if (rimI < 0.002) { a.streaks.visible = false; return; }      // W4f-L: speed / rim streaks only (flight); nothing on the ground, they are gone the frame the rim pass ends
         a.streaks.visible = ps.visible;
         a.stU.uAlpha.value = alp;
         var Ac = col3(node.mesh.material.uniforms.uAtmo.value);

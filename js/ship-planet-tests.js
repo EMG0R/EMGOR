@@ -2367,3 +2367,37 @@ async function gF4(T, o) {
     return res;
 }
 tests.gF4 = gF4;
+
+// ── gF5 (W4f-L): white diagonal streaks. Fly in fast (rim / speed streaks on), land, step 60 frames: the streak pool (the ShaderMaterial whose fragment is 'vE * vE * uAlpha') must draw
+//    nothing (0 segments with alpha > 0.05); then on foot in a forced storm 120 frames: still 0 (rain is its own LineSegments and is not counted). ──
+async function gF5(T, o) {
+    var ship = T.ship, out = { tries: [] }, scene = T.engine.scene;
+    function streakSegs() {
+        var n = 0;
+        scene.traverse(function (m) {
+            var mt = m.material; if (!mt || !mt.fragmentShader || mt.fragmentShader.indexOf('vE * vE * uAlpha') < 0) return;
+            var vis = true, p = m; while (p) { if (p.visible === false) { vis = false; break; } p = p.parent; }
+            if (vis && mt.uniforms.uAlpha.value > 0.05) n += 60;      // NSTREAK quads share one uAlpha: all draw or none
+        });
+        return n;
+    }
+    var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); });
+    for (var ni = 0; ni < nodes.length && ni < 4 && ship.gmode !== 'foot'; ni++) {
+        var node = nodes[ni]; await T.pause(); T.fly(); T.near(node);
+        var d = T.landDir(node); if (!d) { out.tries.push(node.id + ': no land dir'); continue; }
+        T.hoverAt(node, d, 400); T.step(10);
+        ship.lf.entryT = 2; ship.lf.cap = true; T.step(6);
+        out.flightSegs = 0; for (var f = 0; f < 30; f++) { T.step(1); out.flightSegs = Math.max(out.flightSegs, streakSegs()); }
+        T.hoverAt(node, d, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+        for (var i = 0; i < 700 && ship.gmode !== 'landed'; i++) T.step(1);
+        T.step(60); out.landed60 = streakSegs();
+        T.step(120); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+        if (ship.gmode !== 'foot') out.tries.push(node.id + ': not on foot');
+    }
+    if (ship.gmode !== 'foot') { out.pass = false; out.error = 'never reached foot: ' + out.tries.join('; '); return out; }
+    ship.ps.setWeather('storm'); var worst = 0; for (var k = 0; k < 120; k++) { T.step(1); worst = Math.max(worst, streakSegs()); }
+    out.stormFoot = worst; ship.ps.setWeather(null);
+    out.pass = out.landed60 === 0 && out.stormFoot === 0;
+    return out;
+}
+tests.gF5 = gF5;
