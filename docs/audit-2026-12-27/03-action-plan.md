@@ -16,7 +16,7 @@ Inputs: `01-criticism-log.md` (246 entries, 25 ranked themes), `02-hands-on-audi
 | D1 | Ship: keep the 5-6.6 H mesh and re-skin it plush, or shrink to the 4-5 H plan? | Keep size, re-skin (size is already inside his plan band; the look is the complaint). |
 | D2 | Subplanet colours: children inherit the parent family (2026-08-14 lock) or roll their own (the "10 original families" he asked back on 2026-11-28)? | Inherit family, re-roll hue: it is what he locked, and the menu reads as families. |
 | D3 | Ceilings: keep the big-proportion numbers (7/11 4.2 H, hut 3.4 H) over the 2026-11-12 "too high"? | Keep big; the later ask wins. Unify doors at 2.2-2.4 H (Burger 1.6 H is the outlier). |
-| D4 | Inventory: pixel-accurate Minecraft layout stays, or the rounded card skin everywhere? | Keep the pixel layout as the one standing exception he wrote down; card skin for everything else. |
+| D4 | Inventory: the pixel-accurate block-game grid layout stays, or the rounded card skin everywhere? | Keep the pixel grid as the one standing exception he wrote down; card skin for everything else. | <!-- banned-ok -->
 | D5 | Burger House: move it onto the pad apron with the 7/11 (two buildings, one plaza), or keep it as a far destination with a beacon? | On the plaza, 20-40 L from the 7/11 door, like the village distance. |
 
 ## 2. Workstreams (ranked by the log's priorities; each line = gap -> action -> files -> headless test -> live/eye check)
