@@ -24,15 +24,24 @@ export const CAM = {
   MIN: 0.12,            // B-A16: the camera never comes closer than this to the head (was 0.3: in a jam the 0.3 H lens sat inside a gondola / wall; the head is always >= 0.26 H clear of solids, so 0.12 H back is clear too; the walker mesh hides under BODY_HIDE)
   STEP: 0.15,           // wall probe spacing along the boom
   EASE_OUT: 6,          // H/s the boom grows back after a wall pull-in; pull-IN is instant
-  INDOOR_BOOM: 2.2,     // boom under a roof (store, hut, Burger House, awning)
+  INDOOR_BOOM: 2.6,     // B4 (2026-12-27): boom under a roof (store, hut, Burger House, awning); was 2.2 (the hut shot had the player covering a third of the frame)
+  INDOOR_LENS: 1.2,     // B4: default lens height over the floor indoors (H): the indoor pitch floor is asin((INDOOR_LENS - INDOOR_HEAD) / INDOOR_BOOM), so the room is seen past the head, not from above
+  INDOOR_SIDE: 0.4,     // B4: indoor right-shoulder offset (H, absolute; replaces SHOULDER * INDOOR_SHOULDER): the player stands 0.4 H left of the view axis so the room is visible past them
+  CONTAIN: true,        // B1 (2026-12-27): when the head is under a roof the lens must stay under the same roof (see camContain); false = the old LOS-only camera (test baseline)
+  CONTAIN_WALL: 0.3,    // B1: the lens stays this far (H) inside the roof footprint (4 offset columns around the lens each need a roof overhead); the head's own inset is used when it is nearer an edge than this (doorway)
+  CONTAIN_PAD: 0.1,     // B1: wall clearance probes sit this far (H) beside the lens: walls stay >= 0.26 + this away
+  CONTAIN_EDGE: 0.9,    // B1: the roof solid reaches past the OUTER wall face (7/11 roof +0.5 m, probe capsule +0.26 H, wall 0.3-0.9 m): this H is added to CONTAIN_WALL for the roof columns so the 0.3 H counts from the inner wall face
+  CONTAIN_CEIL: 0.2,    // B1: the lens stays this far (H) under the ceiling (CEIL_GAP 0.45 already holds it; asserted by ship-camera-tests)
+  SWING_UP: 4, SWING_DOWN: 2,   // B1: rad/s the containment pitch swing eases in / out (1.2 rad in 0.3 s)
+  CONTAIN_RATE: 16,     // B1: H/s the boom may shrink because of containment (monotone blend: 2.6 H in 0.16 s, <= 0.27 H per frame at 60 fps); wall pull-in stays instant
   INDOOR_HEAD: 0.85,    // focus height under a roof
   INDOOR_PITCH: 0.6,    // pitch scale under a roof (keeps the lens under the ceiling)
-  INDOOR_SHOULDER: 0.5, // shoulder scale under a roof
+  INDOOR_SHOULDER: 0.5, // (unused since B4: INDOOR_SIDE) shoulder scale under a roof
   INDOOR_FOV: 8,       // degrees added to the foot FOV under a roof (ship.js reads S.fovAdd, see changes-world.md)
   INDOOR_EASE: 0.15,    // seconds for the indoor blend
-  ROOF_PROBES: [2.6, 2.9, 3.2, 3.6, 3.9, 4.3, 4.8, 5.4],  // B-A16: denser (was 2.9 / 3.6 / 3.9 / 4.3) so any roof from 2.6 H up is found and its height is known (CEIL cap below); hut ceiling 3.4 H, 7/11 4.2 H  // heights above the feet (H) probed for a roof / ceiling (hut ceiling 3.4 H is hit by the first three, the 7/11 4.2 H ceiling by the last two); >= 2 hits = indoors
+  ROOF_PROBES: [2.0, 2.3, 2.6, 2.9, 3.2, 3.6, 3.9, 4.3, 4.8, 5.4],  // B-A16: denser (was 2.9 / 3.6 / 3.9 / 4.3) so any roof from 2.6 H up is found and its height is known (CEIL cap below); hut ceiling 3.4 H, 7/11 4.2 H  // heights above the feet (H) probed for a roof / ceiling (hut ceiling 3.4 H is hit by the first three, the 7/11 4.2 H ceiling by the last two); >= 2 hits = indoors
   CEIL_GAP: 0.45,       // B-A16: indoors the lens stays at least this far (H) under the lowest roof probe that hit (pitch cap, so the roof never crosses the view)
-  INDOOR_PITCH_MIN: 0.05, // B-A16: indoor pitch floor (rad): the lens never sinks below the head height under a roof (floor / counters stay out of the view)
+  INDOOR_PITCH_MIN: 0.05, // B-A16: ceiling-cap pitch floor (rad); the indoor pitch floor itself is the INDOOR_LENS pitch (B4)
   TERRAIN_PROBE: 0.3,   // B-A16: a boom sample closer than this (H) to the terrain / slab under it blocks the boom (the lens itself is lifted to FLOOR)
   ROCK_PAD: 0.3,        // B-A16: boom samples closer than this (H) to a rock's bounding sphere block the boom
   COLLAPSE: 1.2,        // B-A16: a free boom shorter than this (H) triggers the up-and-over pitch search
@@ -152,24 +161,70 @@ export function createFoot(ctx) {
         return moved;
     }
     // head -> wanted lens (planet-local): the free fraction of the boom (pure: rocks, terrain, structure solids, pad plate). Samples every CAM.STEP H, first blocked sample minus CAM.MARGIN H.
+    // B1 containment: is planet-local point p inside the room the head is in? (a) under the same roof: the centre and four columns +-inset (H) along right / forward each need a solid overhead at the roof
+    // height ceilH (the probe indoorTick uses); this is what closes an open front (glass, doorway), where no wall solid exists. (b) clear of wall solids: four capsule probes +-CONTAIN_PAD H around p (the
+    // capsule itself is 0.26 H, so walls stay >= 0.26 + CONTAIN_PAD H away: the 0.3 H wall inset). contIns < 0 = off (head not under a roof / CAM.CONTAIN false); contPad 0 = head already nearer a wall.
+    var contIns = -1, contPad = 0, kC = new THREE.Vector3(), kN = new THREE.Vector3(), kT1 = new THREE.Vector3(), kT2 = new THREE.Vector3(), kQ2 = new THREE.Vector3(), cfW = 1, cfC = 1;
+    var COL = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, 0.7071], [-0.7071, -0.7071]];      // 8 columns around p (the room axes are unknown: 22.5 deg worst case, so the radius is ins / 0.924)
+    function underRoof(p, ins, H) {
+        var rr = hum.hr + ceilH * H, k, ri = ins > 0 ? ins / 0.924 : 0;
+        kN.copy(p).normalize(); kC.copy(kN).multiplyScalar(rr);
+        if (!probeHit(kC, kN, H)) return false;
+        if (ri <= 0) return true;
+        for (k = 0; k < 8; k++) {
+            kC.copy(kN).multiplyScalar(rr).addScaledVector(kT1, COL[k][0] * ri).addScaledVector(kT2, COL[k][1] * ri);
+            if (!probeHit(kC, kN, H)) return false;
+        }
+        return true;
+    }
+    function wallClear(p, pad, H) {
+        var k;
+        if (pad <= 0) return true;
+        kN.copy(p).normalize();
+        for (k = 0; k < 4; k++) { kC.copy(p).addScaledVector(k < 2 ? kT1 : kT2, (k & 1 ? -pad : pad)); if (probeHit(kC, kN, H)) return false; }
+        return true;
+    }
+    function contained(p, H) { return underRoof(p, contIns, H) && wallClear(p, contPad, H); }
+    function contStart(head, H) {      // per frame, after ceilH is known: the head's own insets (smaller when it stands in a doorway / under a roof edge)
+        contIns = -1; contPad = 0;
+        if (!CAM.CONTAIN || !indRaw || ceilH > 90) return;
+        kT1.crossVectors(hum.hf, hum.up).normalize(); kT2.copy(hum.hf);
+        var ins = (CAM.CONTAIN_WALL + CAM.CONTAIN_EDGE) * H;
+        if (underRoof(head, ins, H)) contIns = ins; else if (underRoof(head, ins * 0.5, H)) contIns = ins * 0.5; else if (underRoof(head, 0, H)) contIns = 0; else return;
+        contPad = wallClear(head, CAM.CONTAIN_PAD * H, H) ? CAM.CONTAIN_PAD * H : 0;
+    }
+    // head -> wanted lens (planet-local): the free fraction of the boom (pure: rocks, terrain, structure solids, pad plate; indoors also containment). Samples every CAM.STEP H, first blocked sample minus CAM.MARGIN H.
+    // Returns min(wall free, contained free); cfW = wall-only free, cfC = containment-only free (camClip smooths them differently). Containment = the lens end first, then a bisection along the boom (rooms are convex).
     function camFreeT(head, want, up, H) {
-        var len = head.distanceTo(want), n = Math.max(3, Math.min(24, Math.ceil(len / (CAM.STEP * H)))), i, t = 1;
-        if (len < 1e-9) return 1;
+        var len = head.distanceTo(want), n = Math.max(3, Math.min(24, Math.ceil(len / (CAM.STEP * H)))), i, t = 1, tc = 1, fl0 = Math.min(1, CAM.MIN * H / len), lo, hi, mid, it;
+        if (len < 1e-9) { cfW = cfC = 1; return 1; }
         for (i = 1; i <= n; i++) {
             kP.lerpVectors(head, want, i / n);
             if (rockHit(kP, H)) { CAMDBG.rockHit++; t = Math.max(0, (i - 1) / n - CAM.MARGIN * H / len); break; }
             if (kP.length() < mFloor(kP.x, kP.y, kP.z) + CAM.TERRAIN_PROBE * H) { CAMDBG.terrHit++; t = Math.max(0, (i - 1) / n - CAM.MARGIN * H / len); break; }
             if (probeHit(kP, up, H) || plateHit(kP, H)) { t = Math.max(0, (i - 1) / n - CAM.MARGIN * H / len); break; }
         }
-        return Math.max(t, Math.min(1, CAM.MIN * H / len));
+        if (contIns >= 0) {
+            kQ2.copy(want); kQ2.sub(head).multiplyScalar(t).add(head);      // only the wall-free part of the boom needs the containment test
+            if (!contained(kQ2, H)) {
+                lo = 0; hi = t;
+                for (it = 0; it < 7; it++) { mid = (lo + hi) / 2; kQ2.copy(want).sub(head).multiplyScalar(mid).add(head); if (contained(kQ2, H)) lo = mid; else hi = mid; }
+                tc = Math.max(0, lo - CAM.MARGIN * H / len);
+            }
+        }
+        cfW = Math.max(t, fl0); cfC = Math.max(tc, fl0);
+        return Math.min(cfW, cfC);
     }
     // smoothing: pull-in is instant (the smoother follows faster so the lens never lags through the wall), the boom grows back at CAM.EASE_OUT H/s. Returns the fraction to apply to (want - head).
+    var camTc = 1, pBoostC = 0;
     function camClip(dt, head, want, up, H) {
-        var len = head.distanceTo(want), t = camFreeT(head, want, up, H);
+        var len = head.distanceTo(want), t = camFreeT(head, want, up, H), tw = cfW, tcn = cfC;
         if (len < 1e-9) return 1;
-        camSnap = t < camT;
-        if (camSnap) camT = t; else camT = Math.min(t, camT + CAM.EASE_OUT * H * dt / len);
-        return camT;
+        camSnap = tw < camT;
+        if (camSnap) camT = tw; else camT = Math.min(tw, camT + CAM.EASE_OUT * H * dt / len);
+        // B1: containment shrinks the boom at <= CONTAIN_RATE H/s (monotone, no pop when the head steps under a roof), grows back at EASE_OUT like a wall pull-in
+        if (tcn < camTc) camTc = Math.max(tcn, camTc - CAM.CONTAIN_RATE * H * dt / len); else camTc = Math.min(tcn, camTc + CAM.EASE_OUT * H * dt / len);
+        return Math.min(camT, camTc);
     }
     // roof / ceiling above the head? three vertical probes, >= 2 hits, debounced; indK is the 0..1 smoothed blend (CAM.INDOOR_EASE s)
     function indoorTick(dt, up, hr, H) {
@@ -327,7 +382,7 @@ export function createFoot(ctx) {
         // the FOV widens 10 degrees. A wall / roof between the head and the lens pulls it in instantly (probes along the boom against the structure solids), it eases back out at 6 H/s. Never under the floor.
         var ik = indoorTick(dt, up, hum.hr, H), seatK = SEAT.k;
         camDip *= Math.exp(-9 * dt); if (camDip < 1e-6) camDip = 0;
-        var pRaw = Math.max(hum.pitch, -0.3 + (CAM.INDOOR_PITCH_MIN + 0.3) * ik), pch = pRaw * (1 - (1 - CAM.INDOOR_PITCH) * ik), boom = (camZoom + (CAM.INDOOR_BOOM - camZoom) * ik) * 1, headH = (CAM.HEAD + (CAM.INDOOR_HEAD - CAM.HEAD) * ik) * (1 - 0.28 * seatK) * H - camDip, shl = CAM.SHOULDER * (1 - (1 - CAM.INDOOR_SHOULDER) * ik) * H;
+        var pOut = Math.max(hum.pitch, -0.3), pIn = Math.max(Math.asin(clamp((CAM.INDOOR_LENS - CAM.INDOOR_HEAD) / CAM.INDOOR_BOOM, -1, 1)), hum.pitch * CAM.INDOOR_PITCH), pch = pOut + (pIn - pOut) * ik, boom = (camZoom + (CAM.INDOOR_BOOM - camZoom) * ik) * 1, headH = (CAM.HEAD + (CAM.INDOOR_HEAD - CAM.HEAD) * ik) * (1 - 0.28 * seatK) * H - camDip, shl = (CAM.SHOULDER + (CAM.INDOOR_SIDE - CAM.SHOULDER) * ik) * H;      // B4: indoors the pitch floor puts the lens INDOOR_LENS H over the floor, the player 0.4 H off the view axis
         if (ik > 0 && ceilH < 90) {      // B-A16: under a roof the lens stays CEIL_GAP H under it: cap the pitch so head + boom * sin(pitch) <= ceiling - gap (blended in with ik, never below the floor pitch)
             var sinMax = (ceilH - CAM.CEIL_GAP - headH / H - (hum.vh - hum.hr) / H) / Math.max(0.1, boom), pMax = Math.asin(clamp(sinMax, -1, 1));
             pch = Math.min(pch, Math.max(CAM.INDOOR_PITCH_MIN * 0.5, pMax * ik + pch * (1 - ik)));
@@ -338,23 +393,41 @@ export function createFoot(ctx) {
         kW.copy(kH).addScaledVector(kD, boom * H).addScaledVector(kR, shl);                                   // planet-local wanted lens
         var lifted = liftLocal(kW, H), ct, c0;                                                                // floor + 0.4 H (and the plate top) first, then the line of sight head -> lens
         var tms = typeof performance !== 'undefined' ? performance.now() : 0;
-        rocksTick(dt, kH, H);
-        c0 = camFreeT(kH, kW, up, H) * kH.distanceTo(kW);
+        rocksTick(dt, kH, H); contStart(kH, H);
+        camFreeT(kH, kW, up, H); c0 = cfW * kH.distanceTo(kW);      // B1: the jam test uses the wall-free part only (containment shortens the boom smoothly, it never triggers the instant up-and-over swing)
         if (c0 < CAM.COLLAPSE * H) {      // B-A16: the straight-back boom is jammed (wall / shelf / rock / slope behind): try swinging the lens up and over (pitch + 0.4 / 0.8 / 1.2), keep the longest free boom that beats the jam by >= 0.4 H
             var bestC = c0 + 0.4 * H, pa, ci, cc, bp = -1, pcap = ceilH < 90 && ik > 0 ? Math.asin(clamp((ceilH - CAM.CEIL_GAP - headH / H - (hum.vh - hum.hr) / H) / Math.max(0.1, boom), -1, 1)) : 1.45;
             for (ci = 1; ci <= 3; ci++) {
                 pa = Math.min(pch + 0.4 * ci, Math.max(pch, pcap), 1.45); if (pa <= pch + 0.05) break;
                 kD.copy(hum.hf).negate().multiplyScalar(Math.cos(pa)).addScaledVector(up, Math.sin(pa));
                 kQ.copy(kH).addScaledVector(kD, boom * H).addScaledVector(kR, shl); liftLocal(kQ, H);
-                cc = camFreeT(kH, kQ, up, H) * kH.distanceTo(kQ);
+                camFreeT(kH, kQ, up, H); cc = cfW * kH.distanceTo(kQ);
                 if (cc > bestC) { bestC = cc; bp = pa; }
             }
             if (bp >= 0) { pch = bp; kD.copy(hum.hf).negate().multiplyScalar(Math.cos(pch)).addScaledVector(up, Math.sin(pch)); kW.copy(kH).addScaledVector(kD, boom * H).addScaledVector(kR, shl); lifted = liftLocal(kW, H) || lifted; }
         }
+        // B1: containment-only jam (the straight-back boom would leave the room, no wall in the way): swing the lens up (pitch + 0.4 / 0.8 / 1.2) toward the longest contained boom, EASED (CAM.SWING_UP / SWING_DOWN rad/s,
+        // state pBoostC) so a doorway never pops the view; the shortening in camClip still guarantees the lens stays inside while the swing catches up
+        var tgtB = 0, pcapC = ceilH < 90 && ik > 0 ? Math.asin(clamp((ceilH - CAM.CEIL_GAP - headH / H - (hum.vh - hum.hr) / H) / Math.max(0.1, boom), -1, 1)) : 1.45;
+        if (contIns >= 0) {
+            camFreeT(kH, kW, up, H); var cb0 = Math.min(cfW, cfC) * kH.distanceTo(kW);
+            if (cfC < cfW && cb0 < CAM.COLLAPSE * H) {
+                var bestB = cb0 + 0.4 * H, pb, cj, cq;
+                for (cj = 1; cj <= 3; cj++) {
+                    pb = Math.min(pch + 0.4 * cj, Math.max(pch, pcapC), 1.45); if (pb <= pch + 0.05) break;
+                    kD.copy(hum.hf).negate().multiplyScalar(Math.cos(pb)).addScaledVector(up, Math.sin(pb));
+                    kQ.copy(kH).addScaledVector(kD, boom * H).addScaledVector(kR, shl); liftLocal(kQ, H);
+                    camFreeT(kH, kQ, up, H); cq = Math.min(cfW, cfC) * kH.distanceTo(kQ);
+                    if (cq > bestB) { bestB = cq; tgtB = pb - pch; }
+                }
+            }
+        }
+        pBoostC += clamp(tgtB - pBoostC, -CAM.SWING_DOWN * dt, CAM.SWING_UP * dt);
+        if (pBoostC > 1e-4) { pch += pBoostC; kD.copy(hum.hf).negate().multiplyScalar(Math.cos(pch)).addScaledVector(up, Math.sin(pch)); kW.copy(kH).addScaledVector(kD, boom * H).addScaledVector(kR, shl); lifted = liftLocal(kW, H) || lifted; }
         ct = camClip(dt, kH, kW, up, H);
         if (tms) { CAMDBG.ms += performance.now() - tms; CAMDBG.msN++; }
         { var bh = kH.distanceTo(kW) * ct < CAM.BODY_HIDE * H && !SEAT.on; if (o.group.visible === bh && (bh || hidBody)) { o.group.visible = !bh; hidBody = bh; } }
-        CAMDBG.ik = ik; CAMDBG.boom = boom; CAMDBG.ceilH = ceilH;
+        CAMDBG.ik = ik; CAMDBG.boom = boom; CAMDBG.ceilH = ceilH; CAMDBG.cIns = contIns / H; CAMDBG.cPad = contPad / H; CAMDBG.tW = cfW; CAMDBG.tC = cfC;
         if (!CAMDBG.head) { CAMDBG.head = new THREE.Vector3(); CAMDBG.lens = new THREE.Vector3(); }
         CAMDBG.head.copy(kH); CAMDBG.lens.copy(kW).sub(kH).multiplyScalar(ct).add(kH); CAMDBG.t = ct; CAMDBG.lifted = lifted;
         gE.copy(kR).applyQuaternion(qM);                                                                      // world right

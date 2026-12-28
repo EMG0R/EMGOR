@@ -3,7 +3,8 @@
 // Zero npm deps: own static server + raw Chrome DevTools Protocol over node's global WebSocket.
 //   node tools/test-browser.mjs [--only g1,g2] [--full] [--smoke] [--render] [--batch N] [--timeout MIN] [--keep]
 //   node tools/test-browser.mjs --perf [--perf-frames N]   H03: rendering ON, 1280x720 DPR 1, per pose 60 warm-up + 240 rendered frames: renderer.info calls/tris (whole frame + per composer pass), rAF cadence, GPU ms (EXT_disjoint_timer_query_webgl2 when the GPU path has it), dynRes -> ~/nmg-builder/perf-<ts>.json
-//   node tools/test-browser.mjs --shots [--shots-out DIR]   rendering ON, 1280x720 DPR 1, 14 posed PNGs + index.html contact sheet (default ~/nmg-builder/shots/<ts>/)
+//   node tools/test-browser.mjs --shots [--shots-out DIR]   rendering ON, 1280x720 DPR 1, 20 posed PNGs (W7-T2: seven-exterior, burger-exterior, cvs, station-approach, catch-ring, partner-walk added) + index.html gallery with a YES / NO / note column per row (default ~/nmg-builder/shots/<ts>/)
+//   node tools/test-browser.mjs --live --only interior,catch,hud   W7-T1: ONE visible (non-headless) Chrome window 1280x720, rendering ON, the page's own rAF loop, no fast-forward. File suites run through a source transform (liveTransform): T.kd/T.ku/T.step become awaited T.lkd/T.lku/T.lstep, which send REAL keys via CDP Input.dispatchKeyEvent (node-side bridge, Runtime.addBinding) and wait N real rAF frames. g-tests in --only run as in headless. A suite that passes headless and fails live is a FAIL.
 // Chrome: env NMG_CHROME, else /Applications/Google Chrome.app, else `chromium`/`google-chrome` on PATH.
 // Default (no flag) = --smoke. Rendering is skipped (window.EMGOR_NORENDER=1) except for ids that need pixels.
 // Full JSON -> ~/nmg-builder/browser-<ts>.json. Exit 1 on any hard FAIL.
@@ -21,10 +22,11 @@ const val = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv[
 const ONLY = val('only', null);
 const BATCH = Math.max(1, +val('batch', 4) || 4);
 const TIMEOUT_MS = (+val('timeout', 25) || 25) * 60000;
+const LIVE = flag('live');
 const NEED_PIXELS = new Set(['g9', 'g26', 'gH1', 'subplanet']);
 const SMOKE = ['g1', 'g10', 'gW3', 'interior'];
 // file-based suites: id -> js module (each exports run(engine, ship) -> { pass, ... }). Each runs alone on a clean page; add a line here for a new suite.
-const _FILE_SUITES = { interior: 'ship-interior-tests', catch: 'ship-catch-tests', subplanet: 'ship-subplanet-tests', village: 'ship-village-tests', npc: 'ship-npc-tests', hud: 'ship-hud-tests', roof: 'ship-roof-tests', station: 'ship-station-tests', party: 'ship-party-tests', verify: 'ship-verify-tests' };
+const _FILE_SUITES = { interior: 'ship-interior-tests', catch: 'ship-catch-tests', subplanet: 'ship-subplanet-tests', village: 'ship-village-tests', npc: 'ship-npc-tests', hud: 'ship-hud-tests', roof: 'ship-roof-tests', station: 'ship-station-tests', party: 'ship-party-tests', verify: 'ship-verify-tests', camera: 'ship-camera-tests' };
 
 const MIME = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.glb': 'model/gltf-binary', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 
@@ -33,6 +35,11 @@ const server = http.createServer((req, res) => {
   try {
     let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (p.endsWith('/')) p += 'index.html';
+    const lm = LIVE && p.match(/^\/__live\/(ship-[a-z0-9-]+)\.js$/);
+    if (lm) {      // --live: the file suite with T.kd/T.ku/T.step rewritten to the awaited live bridge
+      const src = liveTransform(fs.readFileSync(path.join(ROOT, 'js', lm[1] + '.js'), 'utf8'));
+      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }); return res.end(src);
+    }
     const f = path.join(ROOT, p);
     if (!f.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
     fs.stat(f, (e, st) => {
@@ -65,9 +72,9 @@ function killChrome() {
 async function launch(extra) {
   killChrome();
   userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nmg-chrome-'));
-  const args = ['--headless=new', '--mute-audio', '--autoplay-policy=user-gesture-required', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=' + VIEW.w + ',' + VIEW.h, '--remote-debugging-port=0', '--user-data-dir=' + userDir,
+  const args = [...(LIVE ? [] : ['--headless=new']), '--mute-audio', '--autoplay-policy=user-gesture-required', '--no-sandbox', '--disable-dev-shm-usage', '--window-size=' + VIEW.w + ',' + VIEW.h, '--remote-debugging-port=0', '--user-data-dir=' + userDir,
     '--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-    '--autoplay-policy=no-user-gesture-required', ...extra, 'about:blank'];
+    ...(LIVE ? [] : ['--autoplay-policy=no-user-gesture-required']), ...extra, 'about:blank'];
   chrome = spawn(findChrome(), args, { stdio: ['ignore', 'ignore', 'pipe'] });
   const url = await new Promise((resolve, reject) => {
     let buf = ''; const to = setTimeout(() => reject(new Error('chrome: no DevTools URL in 30 s')), 30000);
@@ -94,6 +101,7 @@ function send(method, params = {}, sessionId) {
 let sid = null, consoleErrors = [], VIEW = { w: 960, h: 540 };
 const onEvent = (m) => {
   if (m.sessionId !== sid) return;
+  if (m.method === 'Runtime.bindingCalled' && m.params.name === '__liveSend') { liveCall(m.params.payload); return; }
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') consoleErrors.push(m.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
   else if (m.method === 'Runtime.exceptionThrown') { const d = m.params.exceptionDetails; consoleErrors.push((d.exception && d.exception.description) || d.text || 'exception'); }
 };
@@ -106,6 +114,99 @@ async function newPage() {
   ({ sessionId: sid } = await send('Target.attachToTarget', { targetId, flatten: true }));
   await send('Runtime.enable', {}, sid); await send('Page.enable', {}, sid);
   await send('Emulation.setDeviceMetricsOverride', { width: VIEW.w, height: VIEW.h, deviceScaleFactor: 1, mobile: false }, sid);
+  if (LIVE) {
+    await send('Runtime.addBinding', { name: '__liveSend' }, sid);
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sid).catch(() => {});
+    await send('Page.bringToFront', {}, sid).catch(() => {});
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: LIVE_PAGE }, sid);
+  }
+}
+// ---------- --live bridge: page __LIVE.kd/ku/mouse -> CDP Input events from node; the page awaits the ack ----------
+const KEYMAP = { Space: [' ', 32], ShiftLeft: ['Shift', 16, 1], ShiftRight: ['Shift', 16, 2], ControlLeft: ['Control', 17, 1], ControlRight: ['Control', 17, 2], AltLeft: ['Alt', 18, 1], AltRight: ['Alt', 18, 2], Escape: ['Escape', 27], Enter: ['Enter', 13], Tab: ['Tab', 9], Backspace: ['Backspace', 8], ArrowLeft: ['ArrowLeft', 37], ArrowUp: ['ArrowUp', 38], ArrowRight: ['ArrowRight', 39], ArrowDown: ['ArrowDown', 40], Backquote: ['`', 192], Minus: ['-', 189], Equal: ['=', 187], Slash: ['/', 191], Period: ['.', 190], Comma: [',', 188] };
+const MODBIT = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+let liveMods = 0; const liveStats = { keys: 0, mouse: 0, unknown: new Set() };
+function keyInfo(code) {
+  if (KEYMAP[code]) return { key: KEYMAP[code][0], vk: KEYMAP[code][1], loc: KEYMAP[code][2] || 0 };
+  let m = code.match(/^Key([A-Z])$/); if (m) return { key: m[1].toLowerCase(), vk: m[1].charCodeAt(0), loc: 0 };
+  m = code.match(/^Digit([0-9])$/); if (m) return { key: m[1], vk: 48 + +m[1], loc: 0 };
+  liveStats.unknown.add(code); return { key: code, vk: 0, loc: 0 };
+}
+async function liveCall(payload) {
+  let o; try { o = JSON.parse(payload); } catch (e) { return; }
+  try {
+    if (o.t === 'key') {
+      const k = keyInfo(o.code); liveStats.keys++;
+      if (MODBIT[k.key]) liveMods = o.down ? (liveMods | MODBIT[k.key]) : (liveMods & ~MODBIT[k.key]);
+      await send('Input.dispatchKeyEvent', { type: o.down ? 'rawKeyDown' : 'keyUp', code: o.code, key: k.key, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, location: k.loc, modifiers: liveMods }, sid);
+    } else if (o.t === 'mouse') {
+      liveStats.mouse++;
+      await send('Input.dispatchMouseEvent', { type: o.type, x: o.x, y: o.y, button: o.button || 'none', buttons: o.buttons || 0, clickCount: o.clickCount || 0, modifiers: liveMods }, sid);
+    }
+  } catch (e) { process.stderr.write('[live] ' + e.message + '\n'); }
+  try { await send('Runtime.evaluate', { expression: '__LIVE._ack(' + (+o.id) + ')', returnByValue: true }, sid); } catch (e) {}
+}
+// page side: window.__LIVE. kd/ku resolve one rAF after node dispatched the event (a real key is held for >= 1 frame); step(n) = n real rAF frames; nothing here calls engine.step.
+const LIVE_PAGE = String.raw`window.__LIVE = (function () {
+  var pend = {}, seq = 0;
+  function raf1() { return new Promise(function (r) { requestAnimationFrame(function () { r(); }); }); }
+  function send(o) { return new Promise(function (res) { var id = ++seq; pend[id] = res; o.id = id; window.__liveSend(JSON.stringify(o)); }); }
+  return {
+    _ack: function (id) { var r = pend[id]; delete pend[id]; if (r) r(); },
+    step: function (n) { if (!(n > 0)) return Promise.resolve(); return new Promise(function (res) { var k = 0; requestAnimationFrame(function f() { if (++k >= n) res(); else requestAnimationFrame(f); }); }); },
+    kd: function (c) { return send({ t: 'key', down: true, code: c }).then(raf1); },
+    ku: function (c) { return send({ t: 'key', down: false, code: c }).then(raf1); },
+    mouse: function (type, x, y, button, clickCount) { return send({ t: 'mouse', type: type, x: x, y: y, button: button || 'none', buttons: button === 'left' ? 1 : 0, clickCount: clickCount || 0 }); }
+  };
+})();`;
+// ---------- --live source transform ----------
+// Rewrites a file suite so its T.step/T.kd/T.ku calls await the live bridge. Light tokenizer (strings, templates, comments, regex literals, brace/function scopes, no arrows in the target suites);
+// functions that contain such a call (directly or through a promoted named helper) become async and their named call sites get an await.
+function liveTransform(src) {
+  const n = src.length, fns = [], tev = [], cev = [], stack = [];
+  let i = 0, pend = null, lastSig = '', lastWord = '', lastWordPos = -1;
+  const isId = (c) => c && /[A-Za-z0-9_$]/.test(c), curFn = () => { for (let k = stack.length - 1; k >= 0; k--) if (stack[k]) return stack[k]; return null; };
+  while (i < n) {
+    const c = src[i], d = src[i + 1];
+    if (c === '/' && d === '/') { const e = src.indexOf('\n', i); if (e < 0) break; i = e; continue; }
+    if (c === '/' && d === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? n : e + 2; continue; }
+    if (c === '"' || c === "'") { i++; while (i < n && src[i] !== c) { if (src[i] === '\\') i++; i++; } i++; lastSig = '"'; lastWord = ''; continue; }
+    if (c === '`') { i++; let dep = 0; while (i < n) { if (src[i] === '\\') { i += 2; continue; } if (src[i] === '`' && dep === 0) break; if (src[i] === '$' && src[i + 1] === '{') { dep++; i += 2; continue; } if (src[i] === '}' && dep > 0) { dep--; i++; continue; } i++; } i++; lastSig = '"'; lastWord = ''; continue; }
+    if (c === '/' && (lastSig === '' || '(,=:[!&|?{};+-*%<>~^'.includes(lastSig) || lastWord === 'return' || lastWord === 'typeof')) {      // regex literal
+      i++; let cls = false; while (i < n && (src[i] !== '/' || cls)) { if (src[i] === '\\') i++; else if (src[i] === '[') cls = true; else if (src[i] === ']') cls = false; i++; } i++;
+      while (isId(src[i])) i++; lastSig = '"'; lastWord = ''; continue;
+    }
+    if (/\s/.test(c)) { i++; continue; }
+    if (/[A-Za-z_$]/.test(c)) {
+      let j = i; while (isId(src[j])) j++; const w = src.slice(i, j), prev = src[i - 1];
+      if (w === 'function') {
+        const f = { kw: i, isAsync: lastWord === 'async' && lastWordPos >= 0, asyncPos: lastWordPos, name: null }; fns.push(f);
+        let k = j; while (/\s/.test(src[k])) k++; if (src[k] === '*') k++; while (/\s/.test(src[k])) k++;
+        const m = src.slice(k, k + 80).match(/^([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/); if (m) f.name = m[1];
+        if (!f.name) { const lb = src.slice(Math.max(0, i - 80), i).match(/([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s+)?$/); if (lb) f.name = lb[1]; }      // var name = function () {}
+        pend = f;
+      } else if (w === 'T' && prev !== '.' && !isId(prev)) {
+        const m = src.slice(j, j + 8).match(/^\.(step|kd|ku)\(/); if (m) tev.push({ pos: i, len: 1 + m[0].length, what: m[1], fn: curFn() });
+      } else if (prev !== '.' && src[j] === '(' && lastWord !== 'function') cev.push({ pos: i, name: w, fn: curFn() });
+      lastWord = w; lastWordPos = i; lastSig = 'a'; i = j; continue;
+    }
+    if (c === '{') { stack.push(pend); pend = null; } else if (c === '}') stack.pop();
+    lastSig = c; lastWord = ''; lastWordPos = -1; i++;
+  }
+  const need = new Set(); tev.forEach((e) => { if (e.fn) need.add(e.fn); });
+  for (let ch = true; ch;) {
+    ch = false;
+    const names = new Set(); need.forEach((f) => { if (f.name && !f.isAsync) names.add(f.name); });
+    cev.forEach((e) => { if (e.fn && names.has(e.name) && !need.has(e.fn)) { need.add(e.fn); ch = true; } });
+  }
+  const names = new Set(); need.forEach((f) => { if (f.name && !f.isAsync) names.add(f.name); });
+  const edits = [];
+  tev.forEach((e) => edits.push({ pos: e.pos, del: e.len, ins: 'await T.l' + e.what + '(' }));
+  cev.forEach((e) => { if (names.has(e.name)) edits.push({ pos: e.pos, del: 0, ins: 'await ' }); });
+  need.forEach((f) => { if (!f.isAsync) edits.push({ pos: f.kw, del: 0, ins: 'async ' }); });
+  edits.sort((a, b) => b.pos - a.pos);
+  let out = src; edits.forEach((e) => { out = out.slice(0, e.pos) + e.ins + out.slice(e.pos + e.del); });
+  out = out.replace(/(\bfrom\s*|\bimport\s*\(\s*)(['"])\.\/([^'"]+)\2/g, '$1$2/js/$3$2');
+  return out;
 }
 async function evalJs(expr, awaitPromise = true) {
   const r = await send('Runtime.evaluate', { expression: expr, awaitPromise, returnByValue: true }, sid);
@@ -159,7 +260,7 @@ async function runBatch(ids, norender) {
         out[ids[i]] = r[ids[i]] || { pass: false, error: 'id not run (unknown?)' }; out[ids[i]].seconds = +((performance.now() - _s) / 1000).toFixed(1); } }
     var suites = ${suitesJ};
     for (var k = 0; k < suites.length; k++) { var sid = suites[k][0], _t = performance.now();
-      try { var m = await import('./js/' + suites[k][1] + '.js'); out[sid] = await m.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out[sid] = { pass: false, error: String(e && e.stack || e) }; }
+      try { var m = await import('./${LIVE ? '__live' : 'js'}/' + suites[k][1] + '.js'); out[sid] = await m.run(EMGOR_GALAXY.engine, EMGOR_SHIP); } catch (e) { out[sid] = { pass: false, error: String(e && e.stack || e) }; }
       out[sid].seconds = +((performance.now() - _t) / 1000).toFixed(1); }
     return out;
   })().then(function(r){ window.__gres = r; }, function(e){ window.__gres = { __error: String(e && e.stack || e) }; }); return 1; })()`, false);
@@ -296,6 +397,63 @@ const SHOT_PAGE = String.raw`(function(){
     T.kd('KeyF'); T.ku('KeyF'); T.step(1); if (ship.gmode !== 'ifoot') return { ok: false, why: 'F did not enter the interior: ' + ship.gmode };
     await settle(80); return { ok: true };
   };
+  // ---- W7-T2 poses ----
+  function groundAt(v) { var d = v.clone().normalize(), r = S.ship.ps.groundTruth(d.x, d.y, d.z); return d.multiplyScalar(r); }
+  function standAt(pt, look, pitch) { var hum = S.ship._g.hum; hum.pos.copy(pt); hum.hr = hum.gr = hum.vh = pt.length(); hum.air = false; hum.vv = 0; S.T.step(30); face(look); hum.pitch = pitch; }
+  // a pose needing a structure the landed planet may not have. One landing attempt per call (a call must stay under the runner's 60 s CDP cap); the runner repeats while the answer says retry.
+  // Candidates are the rocky/lush planets whose planetSpec lists the kind (PGEN.applySpecRules + hasStructure), not embedded sub-planets.
+  async function withStructure(kind, get) {
+    var T = S.T, ship = S.ship, PGEN = await import('./js/ship-planet-gen.js'), st = S.cands || (S.cands = {}), c = st[kind]; if (!S.home) S.home = S.node;
+    if (ship.gmode === 'foot' && get()) return 'found';
+    if (!c) {
+      var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); }), list = [], rest = [];
+      nodes.forEach(function (n) { try { var nid = String(n.id), sp = PGEN.applySpecRules(PGEN.planetSpec(nid, { biome: ship.ps.lookOf(n), palette: n.pal }), nid, /metagor$/.test(nid)); if (PGEN.hasStructure(sp, kind)) list.push(n); else rest.push(n); } catch (e) { rest.push(n); } });
+      list = list.concat(rest).slice(0, 10);      // planets whose spec lists the kind first, the rest as a fallback
+      c = st[kind] = { list: list, i: 0, log: [] };
+    }
+    if (c.i >= c.list.length) { S.lastWhy = c.log.join('; '); return 'none'; }
+    var n2 = c.list[c.i++];
+    try { if (!(await landOn(n2))) { c.log.push(String(n2.id).split('.').pop() + ': no foot (' + ship.gmode + ')'); T.fly(); return 'more'; } } catch (e) { c.log.push(String(n2.id).split('.').pop() + ': ' + String(e.message).slice(0, 50)); try { T.fly(); } catch (e2) {} return 'more'; }      // embedded sub-planets throw 'cannot approach'
+    T.step(90); if (get()) { S.node = n2; return 'found'; }
+    c.log.push(String(n2.id).split('.').pop() + ': on foot, none here'); T.fly(); return 'more';
+  }
+  P.sevenExt = async function () {      // 5 L outside the 7/11 door (the door is local +z of the interior frame), facing the counter, 0.05 pitch
+    var ship = S.ship, sto = ship.world && ship.world.stores[0], I = sto && sto.interior; if (!I) return { ok: false, why: 'no 7/11 on this planet' };
+    var hd = I.size.d / 2, door = new S.THREE.Vector3(0, 0, hd).applyMatrix4(I.matrix), out = new S.THREE.Vector3(0, 0, 1).transformDirection(I.matrix), cnt = sto.counter.pos.clone();
+    var pt = groundAt(door.addScaledVector(out, 5 * S.L)); standAt(pt, cnt, 0.05); await settle(60);
+    return { ok: true, why: 'inside=' + !!(I.inside && I.inside(ship._g.hum.pos)) + ' dist ' + (ship._g.hum.pos.distanceTo(cnt) / S.L).toFixed(1) + ' L from counter' };
+  };
+  async function ext(kind, get, label) {
+    var ship = S.ship, got = await withStructure(kind, function () { return !!get(); });
+    if (got === 'more') return { ok: false, retry: true, why: 'trying the next ' + label + ' planet' };
+    if (got === 'none') return { ok: false, why: 'no ' + label + ': the landed planet has none and none of 10 reachable rocky/lush planets tried (spec-listed first) has one [' + S.lastWhy + ']' };
+    var b = get(), pos = b.pos.clone(), out = new S.THREE.Vector3(0, 0, 1).transformDirection(b.matrix);
+    standAt(groundAt(pos.clone().addScaledVector(out, 4 * S.L)), pos, 0.05); await settle(60);
+    return { ok: true, why: label + ' on ' + S.node.id + ', ' + (ship._g.hum.pos.distanceTo(pos) / S.L).toFixed(1) + ' L' };
+  }
+  P.burgerExt = function () { return ext('burger', function () { return S.ship.world.burgerHouse; }, 'Burger House'); };
+  P.cvsExt = function () { return ext('cvs', function () { return S.ship.world.cvs; }, 'CVS'); };
+  P.stationApproach = async function () {      // fly mode, gotoStation puts the nose 40 L from the dock mouth: back off along the line to 60 L, facing it. The station drifts, so re-place right before the capture (no long settle).
+    var ship = S.ship, T = S.T; T.fly(); await T.pause();
+    function place() { if (!ship.dbg.gotoStation()) return false; ship.shipRoot.position.addScaledVector(new S.THREE.Vector3(0, 0, -1).applyQuaternion(ship.shipRoot.quaternion), -20 * S.L); return true; }
+    if (!place()) return { ok: false, why: 'gotoStation refused (station not visible here)' };
+    hideStart(); T.step(2); await sleep(150); T.step(1); hideStart(); place(); T.step(1); await sleep(50); hideStart();
+    var st = ship.dbg.stationState(); return { ok: true, why: 'dock ' + st.dist.toFixed(1) + ' L (target 60)' };
+  };
+  P.catchRing = async function () { return { ok: false, why: 'skipped: js/ship-catch-tests.js exports only run() (no pose helper); the catch ring needs a wild at < 6 H and a thrown ball, which only that suite drives' }; };
+  P.partnerWalk = async function () {      // party mon active, 120 frames of W, the partner should be beside the player
+    var ship = S.ship, T = S.T, PKF = await import('./js/pokemans-fighter.js'), PKP = await import('./js/pokemans-party.js');
+    if (ship.gmode !== 'foot') { var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); }); if (!nodes.length || !(await landOn(S.node || nodes[0]))) return { ok: false, why: 'could not land on foot' }; }
+    var pf = ship.dbg.profile(), mon = PKF.trainerTeam('shots-partner', 11, 'villager', 1)[0]; mon.level = 12; mon.hp = PKP.maxHp(mon);
+    if (!pf.pokemans.some(function (m) { return m.id === mon.id; })) pf.pokemans.push(mon); pf.party = [mon.id]; pf.activeMon = mon.id;
+    var fol = function () { return ship.rev27.R.follow; };
+    for (var w = 0; w < 200 && !(fol().pet && fol().pp); w++) T.step(1);
+    T.step(30); T.kd('KeyW'); for (var f = 0; f < 120; f++) { T.step(1); if (f % 20 === 0) await T.pause(); } T.ku('KeyW'); T.clearKeys();
+    await settle(20); var F = fol(), hum = ship._g.hum; if (!F.pet) return { ok: false, why: 'partner never walked out' };
+    return { ok: true, why: mon.sp.name + ' ' + (F.lpp.distanceTo(hum.pos) / S.H).toFixed(1) + ' H from the player' };
+  };
+  P.goHome = async function () { var T = S.T; if (S.home && S.node !== S.home) { try { await landOn(S.home); S.node = S.home; } catch (e) {} } T.fly(); T.step(10); return { ok: true, why: S.ship.gmode }; };
+  P.interiorEnd = async function () { var ship = S.ship, T = S.T; try { if (ship.gmode === 'ifoot') { ship.rev25.leaveInteriorFlight && ship.rev25.leaveInteriorFlight(); T.step(10); T.kd('KeyF'); T.ku('KeyF'); T.step(5); } } catch (e) {} T.fly(); T.step(10); return { ok: true, why: ship.gmode }; };
   P.reset = async function () { try { S.ship.ps.sunElev = null; } catch (e) {} return { ok: true }; };
 })()`;
 
@@ -306,18 +464,20 @@ async function runShots() {
   fs.mkdirSync(dir, { recursive: true });
   await ensureReady(false);   // rendering ON; falls back to swiftshader on its own
   await evalJs(SHOT_PAGE, false);
-  const call = async (name) => {
+  const call1 = async (name) => {
     try { return await evalJs(`window.__P.${name}()`); } catch (e) { return { ok: false, why: 'threw ' + String(e.message).split('\n')[0].slice(0, 160) }; }
   };
+  const call = async (name) => { let r = await call1(name); for (let k = 0; r && r.retry && k < 14; k++) r = await call1(name); return r; };      // a pose may answer { retry } (one landing attempt per call)
   const init = await call('init');
   if (!init.ok) { console.log('SHOTS: 0 written to ' + dir + ' (init failed: ' + init.why + ')'); return 1; }
   // [number, name, pose, post-step (restores state after the capture)]
   const plan = [
     [1, 'orbit', 'orbit'], [2, 'descent', 'descent'],
     [3, 'landed-noon', 'noon'], [14, 'player-beside-ship', 'beside'], [4, 'dusk', 'dusk'], [5, 'night', 'night'],
-    [6, 'village', 'village'], [7, 'seven-eleven-inside', 'seven'], [9, 'hut-inside', 'hut'],
+    [6, 'village', 'village'], [7, 'seven-eleven-inside', 'seven'], [15, 'seven-exterior', 'sevenExt'], [9, 'hut-inside', 'hut'],
     [10, 'hub-room', 'hub', 'hubExit'], [12, 'brawl', 'brawl', 'brawlEnd'],
-    [11, 'station-deck', 'station', 'stationEnd'], [13, 'interior', 'interior'],
+    [20, 'partner-walk', 'partnerWalk'], [16, 'burger-exterior', 'burgerExt'], [17, 'cvs', 'cvsExt', 'goHome'],      // burger/cvs may re-land on another planet: goHome lands back on the first one for the station poses
+    [18, 'station-approach', 'stationApproach'], [11, 'station-deck', 'station', 'stationEnd'], [19, 'catch-ring', 'catchRing'], [13, 'interior', 'interior', 'interiorEnd'],      // burger/cvs may re-land on another planet, so they come after everything that needs the first one
   ];
   const rows = [{ n: 8, name: 'shore', skipped: 'skipped: needs sea-level search on a walkable shoreline, not worth the cost' }];
   let written = 0;
@@ -337,11 +497,34 @@ async function runShots() {
   await call('reset');
   rows.sort((a, b) => a.n - b.n);
   const esc = (x) => String(x).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const gal = rows.map((r) => r.file ? `<figure data-k="${String(r.n).padStart(2, '0')}-${r.name}"><a href="${r.file}"><img src="${r.file}" loading="lazy"></a><figcaption>${String(r.n).padStart(2, '0')} ${r.name} ${r.bytes}b ${esc(r.note)}</figcaption>
+<div class="a"><label><input type="radio" name="r${r.n}" value="YES"> YES</label> <label><input type="radio" name="r${r.n}" value="NO"> NO</label> <input class="nt" type="text" placeholder="note" size="30"></div></figure>` : `<figure class="s"><figcaption>${String(r.n).padStart(2, '0')} ${r.name}: ${esc(r.skipped)}</figcaption></figure>`).join('\n');
   fs.writeFileSync(path.join(dir, 'index.html'), `<!doctype html><meta charset="utf-8"><title>shots ${ts}</title>
-<style>body{background:#12081c;color:#d8c8f0;font:14px/1.4 monospace;margin:16px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}figure{margin:0;background:#1d1030;padding:8px}img{width:100%;display:block}figcaption{padding-top:6px}.s{opacity:.6}</style>
-<h2>shots ${ts} (1280x720)</h2><div class="g">
-${rows.map((r) => r.file ? `<figure><a href="${r.file}"><img src="${r.file}" loading="lazy"></a><figcaption>${String(r.n).padStart(2, '0')} ${r.name} ${r.bytes}b ${esc(r.note)}</figcaption></figure>` : `<figure class="s"><figcaption>${String(r.n).padStart(2, '0')} ${r.name}: ${esc(r.skipped)}</figcaption></figure>`).join('\n')}
-</div>`);
+<style>body{background:#12081c;color:#d8c8f0;font:14px/1.4 monospace;margin:16px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}figure{margin:0;background:#1d1030;padding:8px}img{width:100%;display:block}figcaption{padding-top:6px}.s{opacity:.6}.a{padding-top:6px}.nt{background:#12081c;color:#d8c8f0;border:1px solid #4a2a78;font:inherit}#sum{width:100%;height:5em;background:#12081c;color:#d8c8f0;border:1px solid #4a2a78;font:inherit}button{font:inherit}figure.y{outline:2px solid #4c9}figure.n{outline:2px solid #c46}</style>
+<h2>shots ${ts} (1280x720)</h2>
+<p>Answer each row YES or NO (add a note if NO). Answers are saved in this browser (localStorage). The summary line below is what to paste back.</p>
+<div class="g">
+${gal}
+</div>
+<p><button id="b">copy summary</button> <span id="m"></span></p><textarea id="sum" readonly></textarea>
+<script>
+(function(){
+  var KEY = 'shots-${ts}', st = {}; try { st = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) {}
+  var figs = [].slice.call(document.querySelectorAll('figure[data-k]'));
+  function sum() {
+    var parts = figs.map(function (f) { var k = f.getAttribute('data-k'), v = st[k] || {}; return k + '=' + (v.a || '?') + (v.n ? ' (' + v.n.replace(/[;()]/g, ',') + ')' : ''); });
+    var t = 'SHOTS ${ts}: ' + parts.join('; '); document.getElementById('sum').value = t; return t;
+  }
+  figs.forEach(function (f) {
+    var k = f.getAttribute('data-k'), v = st[k] || (st[k] = {}), rs = [].slice.call(f.querySelectorAll('input[type=radio]')), nt = f.querySelector('.nt');
+    function paint() { f.className = v.a === 'YES' ? 'y' : v.a === 'NO' ? 'n' : ''; }
+    rs.forEach(function (r) { r.checked = v.a === r.value; r.onchange = function () { v.a = r.value; save(); }; }); nt.value = v.n || ''; nt.oninput = function () { v.n = nt.value; save(); }; paint();
+    function save() { localStorage.setItem(KEY, JSON.stringify(st)); paint(); sum(); }
+  });
+  document.getElementById('b').onclick = function () { var t = sum(), ta = document.getElementById('sum'); ta.select(); try { navigator.clipboard.writeText(t); } catch (e) { document.execCommand('copy'); } document.getElementById('m').textContent = 'copied'; };
+  sum();
+})();
+</script>`);
   console.log(`SHOTS: ${written} written to ${dir}`);
   console.log(`errors: ${consoleErrors.length}` + consoleErrors.slice(0, 2).map((e) => '\n  ' + e.slice(0, 200)).join(''));
   return 0;
@@ -425,6 +608,7 @@ async function runPerf() {
 async function main() {
   const t00 = Date.now();
   port = await listen();
+  if (LIVE) VIEW = { w: 1280, h: 720 };
   if (flag('shots')) return runShots();
   if (flag('perf')) return runPerf();
   // ids
@@ -436,7 +620,8 @@ async function main() {
     all = [...new Set([...all.filter((i) => /^g\d+$/.test(i)).sort((a, b) => +a.slice(1) - +b.slice(1)), ...all.filter((i) => !/^g\d+$/.test(i))]), ...Object.keys(_FILE_SUITES)];
   }
   let ids = ONLY ? ONLY.split(',').map((s) => s.trim()).filter(Boolean) : flag('full') ? all : SMOKE;
-  const forceRender = flag('render');
+  const forceRender = flag('render') || LIVE;      // --live: real rendering + the page's own rAF loop for every group
+  if (LIVE) console.log('LIVE: visible Chrome 1280x720, real CDP key events, rAF-paced steps; file suites: ' + ids.filter((i) => _FILE_SUITES[i]).join(',') + (ids.some((i) => !_FILE_SUITES[i]) ? ' (g-tests in --only run as in headless, rendering on)' : ''));
   const groups = [];   // [{render, ids}]
   const suites = ids.filter((i) => _FILE_SUITES[i]), gids = ids.filter((i) => !_FILE_SUITES[i]);
   const nr = gids.filter((i) => !forceRender && !NEED_PIXELS.has(i)), rn = gids.filter((i) => forceRender || NEED_PIXELS.has(i));
@@ -472,9 +657,10 @@ async function main() {
   }
   const total = +((Date.now() - t00) / 1000).toFixed(1);
   const dir = path.join(os.homedir(), 'nmg-builder'); fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `browser-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  const file = path.join(dir, `browser${LIVE ? '-live' : ''}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   report.summary = { pass, fail, flaky, seconds: total };
   fs.writeFileSync(file, JSON.stringify(report, null, 1));
+  if (LIVE) console.log(`live bridge: ${liveStats.keys} key events, ${liveStats.mouse} mouse events` + (liveStats.unknown.size ? ', unmapped codes: ' + [...liveStats.unknown].join(',') : ''));
   console.log(`BROWSER: ${pass} pass / ${fail} fail / ${flaky} flaky in ${total} s`);
   console.log('json: ' + file);
   return fail ? 1 : 0;

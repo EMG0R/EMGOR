@@ -75,6 +75,48 @@ export async function run(engine, ship, opts) {
         Array.prototype.slice.call(hud.querySelectorAll('[class*="sh-"], [class*="gor-"], #ship-chat, #ship-chat *')).forEach(function (el) { if (!vis(el) || !(el.textContent || '').trim() || el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return; n++; fams[getComputedStyle(el).fontFamily] = (fams[getComputedStyle(el).fontFamily] || 0) + 1; });
         chk('one font-family on visible HUD', Object.keys(fams).length <= 1, fams);
         res.visibleTextEls = n;
+
+        // 7 (W1-S F2) marker truth: every marker distance equals the measured distance from the live feet / ship to the live object, within 1 L, on foot at the ship,
+        //   after a teleport of the feet (a pose restore writes hum.pos only) and in landed state. The marker row reads the live objects, not a saved pose.
+        var Hh = ship._g.hum, Ll = ship._g.land, Lu = T.L(), Wv = new engine.THREE.Vector3();
+        var mkTruth = function (tag) {
+            var ms = ship.dbg.markers(), sm = null, i;
+            for (i = 0; i < ms.length; i++) if (ms[i].kind === 'ship') sm = ms[i];
+            var meas = Hh.w.distanceTo(ship.shipRoot.position) / Lu;
+            chk('marker truth ' + tag + ': SHIP marker present', !!sm, ms.map(function (m) { return m.kind; }));
+            if (sm) chk('marker truth ' + tag + ': SHIP distance within 1 L of measured', Math.abs(sm.distL - meas) <= 1, { marker: sm.distL, measured: meas });
+        };
+        T.step(10); mkTruth('on foot');
+        var sv = Hh.pos.clone(), tele = Hh.pos.clone().applyAxisAngle(new engine.THREE.Vector3(0, 1, 0), 0.5 * Lu / Math.max(1e-9, Hh.pos.length()) * 400);      // ~400 L around the planet
+        Hh.pos.copy(tele); Hh.hr = Hh.gr = Hh.pos.length(); Hh.vv = 0; Hh.w.copy(Hh.pos).applyQuaternion(Ll.node.mesh.quaternion).add(Ll.node.anchor.position); mkTruth('the same frame as a 400 L teleport (no step)'); T.step(2); mkTruth('2 frames after a 400 L teleport');
+        Hh.pos.copy(sv); Hh.hr = Hh.gr = Hh.pos.length(); Hh.vv = 0; T.step(2); mkTruth('2 frames after teleporting back');
+        T.step(10);
+
+        // 8 (W1-S F3) Z semantics at the ship: tap Z = board (landed), F = inside, F at the hatch does nothing and Z steps out, hold Z = lift off. The prompt names it.
+        try { ship.rev25.noInterior = false; } catch (e8) { /* harness */ }
+        for (var wk8 = 0; wk8 < 100 && !ship.rev25.modReady; wk8++) await sleep(100);
+        var pr8 = function () { T.step(24); return T.text('.gor-prompt'); };
+        T.clearKeys(); Hh.pos.copy(sv); Hh.hr = Hh.gr = Hh.pos.length(); Hh.vv = 0; T.step(6);
+        chk('Z prompt at the ship on foot names the rule', /Z\s*·\s*BOARD\s*·\s*HOLD LIFT OFF\s*·\s*F\s*·\s*INSIDE/.test(pr8()), T.text('.gor-prompt'));
+        T.kd('KeyZ'); T.ku('KeyZ'); T.step(4);
+        chk('tap Z at the ship -> landed (never the interior)', ship.gmode === 'landed', ship.gmode);
+        chk('landed prompt names Z step out, hold lift off, F inside', /Z\s*·\s*STEP OUT\s*·\s*HOLD LIFT OFF\s*·\s*F\s*·\s*INSIDE/.test(pr8()), T.text('.gor-prompt'));
+        T.kd('KeyF'); T.ku('KeyF'); T.step(4);
+        chk('F from landed -> ifoot', ship.gmode === 'ifoot', ship.gmode);
+        var tg8 = ship.rev25.ixTarget().kind, I8 = ship.rev25.int;
+        if (tg8 !== 'hatch' && I8 && I8.hatch) { var hl8 = I8.toLocal(I8.hatch.pos, new engine.THREE.Vector3()); ship.rev25.ik.hp.set(hl8.x, 0, hl8.z); T.step(4); tg8 = ship.rev25.ixTarget().kind; }
+        chk('interior hatch target reachable', tg8 === 'hatch', tg8);
+        T.kd('KeyF'); T.ku('KeyF'); T.step(2);
+        chk('F at the hatch does not leave (target ' + tg8 + ')', tg8 === 'hatch' ? ship.gmode === 'ifoot' : true, ship.gmode);
+        if (tg8 === 'hatch') { T.kd('KeyZ'); T.ku('KeyZ'); T.step(4); chk('Z at the hatch -> back to landed', ship.gmode === 'landed', ship.gmode); }
+        T.kd('KeyZ'); T.ku('KeyZ'); T.step(4);
+        chk('tap Z when landed -> foot', ship.gmode === 'foot', ship.gmode);
+        Hh.pos.copy(sv); Hh.hr = Hh.gr = Hh.pos.length(); Hh.vv = 0; T.step(6);
+        T.kd('KeyF'); T.ku('KeyF'); T.step(4);
+        chk('F at the hatch on foot -> ifoot', ship.gmode === 'ifoot', ship.gmode);
+        if (ship.gmode === 'ifoot') { ship.rev25.leaveInterior(false); T.step(3); }
+        T.kd('KeyZ'); T.step(200); T.ku('KeyZ'); T.step(3);
+        chk('hold Z at the ship on foot -> lift off (fly)', ship.gmode === 'fly', ship.gmode);
     } catch (e) { res.pass = false; res.error = String(e && e.stack || e); }
     T.clearKeys();
     return res;

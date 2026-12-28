@@ -20,6 +20,11 @@ function mk(engine, ship, opts) {
         pause: function () { return new Promise(function (r) { var c = new MessageChannel(); c.port1.onmessage = function () { c.port1.close(); r(); }; c.port2.postMessage(0); }); },     // a macrotask that background-tab timer throttling cannot stretch     // let the page breathe during long runs (a tool call can poll window.__res)
         kd: function (c) { window.dispatchEvent(new KeyboardEvent('keydown', { code: c, bubbles: true })); },
         ku: function (c) { window.dispatchEvent(new KeyboardEvent('keyup', { code: c, bubbles: true })); },
+        // W7-T1 live bridge: file suites run through tools/test-browser.mjs --live have T.kd/T.ku/T.step rewritten to these awaited forms. window.__LIVE (installed by the runner) sends real CDP key events and
+        // waits real rAF frames; without it they fall back to the synthetic key + engine.step above, so a suite behaves the same headless. The sync kd/ku/step stay for the harness's own helpers.
+        lkd: function (c) { var L = window.__LIVE; if (L) return L.kd(c); T.kd(c); return Promise.resolve(); },
+        lku: function (c) { var L = window.__LIVE; if (L) return L.ku(c); T.ku(c); return Promise.resolve(); },
+        lstep: function (n, dt) { var L = window.__LIVE; if (L) return L.step(n); T.step(n, dt); return Promise.resolve(); },
         L: function () { return ship.scale.L; },
         // B-FLAKES-1: the harness profile is a fresh 'claude' one; ship-onboard grace (gt < 300 s or chain step < 7) gates waves + night mobs. A player past the station step has none: do the same here
         endGrace: function () { var o = ship.quests && ship.quests.onb, c = o && o.c; if (c) { c.gt = 1e9; c.i = Math.max(c.i, 7); } return !!c; },
@@ -1780,7 +1785,7 @@ async function gW4(T, o) {
         for (k = 0; k < plain.length; k++) { if (plainNear(plain[k], cam.position)) { f.undither++; why = why || 'undithered ' + plain[k].n; break; } }
         if (pose.settled && footprint(S, head) && foot.CAMDBG.ceilH < 90) {
             var boomH = cl.distanceTo(head) / H; out.perKind[S.name].indoor++;
-            if (foot.CAMDBG.boom > 2.2 + 0.02) { f.boom++; why = why || 'boom ' + foot.CAMDBG.boom.toFixed(2); }
+            if (foot.CAMDBG.boom > foot.CAM.INDOOR_BOOM + 0.02) { f.boom++; why = why || 'boom ' + foot.CAMDBG.boom.toFixed(2); }
             if (boomH < out.minBoomIn) out.minBoomIn = boomH; if (boomH > out.maxBoomIn) out.maxBoomIn = boomH;
             var lensH = (cl.length() - hum.hr) / H; if (lensH > foot.CAMDBG.ceilH - 0.2) { f.roof++; why = why || 'roof lens ' + lensH.toFixed(2) + ' ceil ' + foot.CAMDBG.ceilH; }
         }
@@ -1788,7 +1793,7 @@ async function gW4(T, o) {
     }
     refreshRocks();
     var pitches = [-0.25, 0.3, 0.9], ids = 0, SK = foot.CAM;
-    out.constOk = SK.ROOF_ON + SK.INDOOR_EASE <= 0.4 + 1e-9 && SK.INDOOR_BOOM <= 2.2;
+    out.constOk = SK.ROOF_ON + SK.INDOOR_EASE <= 0.4 + 1e-9 && SK.INDOOR_BOOM <= 2.6;
     for (var si = 0; si < C.S.length; si++) {
         var S = C.S[si], r0 = S.rects[0], cx = (r0.x0 + r0.x1) / 2, cz = (r0.z0 + r0.z1) / 2; out.perKind[S.name] = { poses: 0, indoor: 0 };
         P.set(cx, r0.top, cz).applyMatrix4(S.M); var cd = P.clone().normalize(); up.copy(cd); tx.crossVectors(up, new THREE.Vector3(0.3, 1, 0.2)).normalize(); tz.crossVectors(up, tx).normalize();
@@ -1984,6 +1989,135 @@ async function g28(T, o) {
     return out;
 }
 tests.g28 = g28;
+
+// ── g29 (W7-T4, 2026-12-27): the RENDERED floor under the feet. At 12 points inside the 7/11, Burger House (if the planet has one), CVS and a hut: put the walker 0.3 H over the drawn floor, let the capsule solver settle it (14 frames),
+//   then raycast the rendered meshes (world group + village group, visible faces only) straight down from 1 H above the FEET and compare the hit radius to hum.hr: max |feet - rendered floor| in H, FAIL above 0.02 H. g27 samples the
+//   mesh against groundTruth from 1 H above the slab; this one measures what the walker stands on against what the eye sees. Also: 16 rays around the edge of the 7/11 apron (floors[2]): rendered apron top - terrain mesh height just outside
+//   = the lip a player sees ("platform off the ground"), reported (max / min / mean in H); informational, not part of pass. ──
+async function g29(T, o) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, C = await landStructs(T);
+    if (C.err) return { pass: false, error: C.err, tries: C.tries };
+    var w = C.w, grp = w.group, meshes = [], rc = new THREE.Raycaster(), tmp = mkTmp(THREE), dir = new THREE.Vector3(), org = new THREE.Vector3(), dw = new THREE.Vector3(), hp = new THREE.Vector3(), bad = [];
+    grp.updateMatrixWorld(true);
+    [grp, C.v && C.v.group].forEach(function (g) { if (g) { g.updateMatrixWorld(true); g.traverse(function (m) { if (m.isMesh && !m.isSkinnedMesh && m.geometry && m.geometry.attributes.position && m.geometry.attributes.color && meshes.indexOf(m) < 0) meshes.push(m); }); } });
+    function downHit(o3, d3) {      // first visible-from-above face along d3 (backfaces, normal.dot(ray) >= 0.2, skipped like g27); null when none
+        rc.set(o3, d3); rc.far = 1e6; var hits = rc.intersectObjects(meshes, false);
+        for (var i = 0; i < hits.length; i++) {
+            var h = hits[i], keep = true;
+            if (h.face) { var na = h.object.geometry.attributes.normal, nn = na ? new THREE.Vector3(na.getX(h.face.a), na.getY(h.face.a), na.getZ(h.face.a)) : h.face.normal.clone(); if (h.instanceId !== undefined && h.object.isInstancedMesh) { h.object.getMatrixAt(h.instanceId, tmp.inv); nn.transformDirection(tmp.inv); } nn.transformDirection(h.object.matrixWorld); keep = nn.dot(d3) < 0.2; }
+            if (keep) return h;
+        }
+        return null;
+    }
+    var out = { planet: C.node.id.split('.').pop(), checked: [], perStruct: [], floorWorstH: 0, lip: null }, seenHut = false;
+    C.S.forEach(function (S) {
+        if (S.name.indexOf('hut') === 0) { if (seenHut) return; seenHut = true; }
+        var q = S.rects[0], mPerH = (function () { var a = new THREE.Vector3(0, 0, 0).applyMatrix4(S.M), b = new THREE.Vector3(0, 0, 1).applyMatrix4(S.M); return a.distanceTo(b); })(), mm = H / mPerH;
+        var pts = [], gx = [0.2, 0.8, 0.5, 0.35, 0.65, 0.1, 0.9, 0.5, 0.25, 0.75, 0.4, 0.6], gz = [0.3, 0.7, 0.5, 0.15, 0.85, 0.5, 0.4, 0.9, 0.6, 0.2, 0.75, 0.1];
+        for (var gi = 0; gi < 12; gi++) { var x = q.x0 + (q.x1 - q.x0) * gx[gi], z = q.z0 + (q.z1 - q.z0) * gz[gi]; pts.push([x, z]); }
+        var worst = 0, n = 0, skipped = 0, worstAt = '', hitNames = {};
+        pts.forEach(function (p) {
+            if (inBox(S.boxes, p[0], p[1], q.top, 0.4)) { skipped++; return; }      // under a shelf / counter / wall: not a floor point
+            dir.set(p[0], q.top, p[1]).applyMatrix4(S.M); var l = dir.length(); dir.multiplyScalar(1 / l); var fl = drawnFloorOf(THREE, S, dir, tmp); if (!(fl > 0)) { skipped++; return; }
+            hum.pos.copy(dir).multiplyScalar(fl + 0.3 * H); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = true; hum.vv = 0; T.step(14);
+            dir.copy(hum.pos).normalize(); var feet = hum.hr;
+            org.copy(dir).multiplyScalar(feet + H).applyMatrix4(grp.matrixWorld); dw.copy(dir).negate().transformDirection(grp.matrixWorld);
+            var hit = downHit(org, dw); if (!hit) { bad.push(S.name + ' no rendered floor under feet @' + p[0].toFixed(1) + ',' + p[1].toFixed(1)); return; }
+            hp.copy(hit.point); grp.worldToLocal(hp); var er = (feet - hp.length()) / H; n++; var nm = (hit.object.name || hit.object.type) + '/' + ((hit.object.parent && hit.object.parent.name) || ''); hitNames[nm] = (hitNames[nm] || 0) + 1;
+            if (Math.abs(er) > worst) { worst = Math.abs(er); worstAt = p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm; }
+            if (Math.abs(er) > 0.02) bad.push(S.name + ' feet-vs-rendered @' + p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm);
+        });
+        out.checked.push(S.name); if (worst > out.floorWorstH) out.floorWorstH = worst;
+        out.perStruct.push({ name: S.name, points: n, skippedUnderSolids: skipped, worstH: +worst.toFixed(4), worstAt: worstAt, hit: hitNames });
+        if (S.name.indexOf('7/11') === 0 && S.rects.length >= 3 && !out.lip) {      // 16 rays around the apron (floors[2]) edge
+            var ap = S.rects[2], per = 2 * ((ap.x1 - ap.x0) + (ap.z1 - ap.z0)), lips = [], rows = [];
+            for (var k = 0; k < 16; k++) {
+                var s0 = (k + 0.5) / 16 * per, wx = ap.x1 - ap.x0, wz = ap.z1 - ap.z0, ex, ez, nx = 0, nz = 0;      // walk the perimeter: z0 edge, x1 edge, z1 edge, x0 edge
+                if (s0 < wx) { ex = ap.x0 + s0; ez = ap.z0; nz = -1; } else if (s0 < wx + wz) { ex = ap.x1; ez = ap.z0 + (s0 - wx); nx = 1; } else if (s0 < 2 * wx + wz) { ex = ap.x1 - (s0 - wx - wz); ez = ap.z1; nz = 1; } else { ex = ap.x0; ez = ap.z1 - (s0 - 2 * wx - wz); nx = -1; }
+                var inX = ex - nx * 0.15 * mm, inZ = ez - nz * 0.15 * mm, outX = ex + nx * 0.15 * mm, outZ = ez + nz * 0.15 * mm;      // 0.15 H inside the edge (apron top) and 0.15 H outside (terrain)
+                if (S.rects.some(function (r2, ri) { return ri !== 2 && outX >= r2.x0 && outX <= r2.x1 && outZ >= r2.z0 && outZ <= r2.z1; })) continue;      // that side meets the building / another slab
+                dir.set(inX, ap.top, inZ).applyMatrix4(S.M); var l1 = dir.length(); dir.multiplyScalar(1 / l1);
+                org.copy(dir).multiplyScalar(l1 + H).applyMatrix4(grp.matrixWorld); dw.copy(dir).negate().transformDirection(grp.matrixWorld);
+                var ah = downHit(org, dw); if (!ah) continue; hp.copy(ah.point); grp.worldToLocal(hp); var apTop = hp.length();
+                dir.set(outX, ap.top, outZ).applyMatrix4(S.M); var l2 = dir.length(); dir.multiplyScalar(1 / l2); var terr = ps.meshFloorLocal(dir.x, dir.y, dir.z);
+                lips.push((apTop - terr) / H); rows.push([+ex.toFixed(1), +ez.toFixed(1), +((apTop - terr) / H).toFixed(3)]);
+            }
+            if (lips.length) out.lip = { rays: lips.length, maxH: +Math.max.apply(0, lips).toFixed(3), minH: +Math.min.apply(0, lips).toFixed(3), meanH: +(lips.reduce(function (a, b) { return a + b; }, 0) / lips.length).toFixed(3), rows: rows };
+            else out.lip = { rays: 0, note: 'no free apron edge sampled' };
+        }
+    });
+    out.bad = bad.slice(0, 40); out.nBad = bad.length; out.floorWorstH = +out.floorWorstH.toFixed(4);
+    out.pass = bad.length === 0 && out.perStruct.length >= 2 && out.perStruct.every(function (s) { return s.points >= 6; });
+    T.fly();
+    return out;
+}
+tests.g29 = g29;
+
+// ── g30 (W7-T6, 2026-12-27): props vs structures. The prop generators need WebGL (InstancedMesh shaders), so this runs in the browser: for up to `o.seeds` (default 20) reachable rocky/lush planets (one planet = one seed: the rock lattice
+//   is hashed from nodeSeed), land, build the village, and read the streamed rock instances (ps.rockLocal: planet-local centre + size) around the pad, the village centre and the 7/11. Violation = a rock CENTRE
+//   (a) inside any structure footprint (7/11 floor rects incl. apron, Burger House, CVS, hut floors, each + 1 H), (b) inside a pad flat disc (ps.padsInfo flatL), (c) within 1 H (+ half the ribbon width) of a village path
+//   (plaza ring r = 7 and the ribbon from the ring to every door). Reported per planet; the A2 rule is "zero", today's seedRocks only rejects nearPad(3 L), so the expected result is non-zero: pass = the probe ran, not that it is clean. ──
+async function g30(T, o) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, rows = [], tries = [];
+    var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); });
+    nodes.sort(function (a, b) { return (a.id.indexOf('metagor') >= 0 ? -1 : 0) - (b.id.indexOf('metagor') >= 0 ? -1 : 0); });
+    var want = (o && o.seeds) || 20, p = new THREE.Vector3(), q = new THREE.Vector3(), inv = new THREE.Matrix4(), tot = { rocks: 0, inFootprint: 0, underPad: 0, onPath: 0 };
+    for (var ni = 0; ni < nodes.length && rows.length < want; ni++) {
+        var node = nodes[ni]; try {
+            await T.pause(); T.fly(); T.near(node);
+            var d = T.landDir(node); if (!d) { tries.push(node.id + ': no land dir'); continue; }
+            T.hoverAt(node, d, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+            for (var i = 0; i < 700 && ship.gmode !== 'landed'; i++) T.step(1);
+            T.step(180); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+            if (ship.gmode !== 'foot') { tries.push(node.id + ': not on foot'); continue; }
+        } catch (e) { tries.push(node.id + ': ' + String(e.message).slice(0, 60)); try { T.fly(); } catch (e2) { /* next */ } continue; }
+        T.step(120); var hasV = false; try { hasV = !!ship.village.make(); } catch (e3) { /* no village here */ } T.step(240);
+        var w = ship._g.world(), v = ship.village.v, fps = [], seen = {}, vis = [], R = ps.radius;
+        function addFp(name, M, rects) { if (M && rects && rects.length) { var e = M.elements; a0.set(0, 0, 0).applyMatrix4(M); b0.set(0, 0, 1).applyMatrix4(M); fps.push({ name: name, M: M, mPerH: a0.distanceTo(b0), rects: rects }); } }
+        var a0 = new THREE.Vector3(), b0 = new THREE.Vector3();
+        (w.stores || []).forEach(function (st, k) { var I = st.interior; if (I && I.floors && I.floors.length) addFp('7/11#' + k, I.matrix, I.floors); });
+        if (w.burgerHouse && w.burgerHouse.floors) addFp('burger', w.burgerHouse.matrix, w.burgerHouse.floors);
+        if (w.cvs && w.cvs.floors) addFp('cvs', w.cvs.matrix, w.cvs.floors);
+        if (v && v.solid && v.solid.floors) for (var hi = 0; hi < v.solid.floors.length; hi++) addFp('hut' + hi, v.solid.m, [v.solid.floors[hi]]);
+        // stand at three places so the streamed rock window (130 L around the walker) covers the pad, the village and the stores
+        var spots = [hum.pos.clone()];
+        if (hasV && v) { var vc = new THREE.Vector3(); v.toParent(new THREE.Vector3(0, 0, 0), vc); spots.push(vc); }
+        (w.stores || []).forEach(function (st) { if (st.interior) spots.push(new THREE.Vector3(0, 0, 0).applyMatrix4(st.interior.matrix)); });
+        if (w.cvs) spots.push(w.cvs.pos.clone()); if (w.burgerHouse) spots.push(w.burgerHouse.pos.clone());
+        var rk = new THREE.Vector3(), pads = ps.padsInfo(), row = { planet: node.id.split('.').pop(), structures: fps.map(function (f) { return f.name; }), village: hasV, rocks: 0, inFootprint: 0, underPad: 0, onPath: 0, nearestFootprintH: 1e9, examples: [] };
+        spots.forEach(function (sp0) {
+            var dd = sp0.clone().normalize(); hum.pos.copy(dd).multiplyScalar(Math.max(ps.groundTruth(dd.x, dd.y, dd.z), 1e-6) + 0.1 * H); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = true; hum.vv = 0; T.step(40);
+            for (var ri = 0; ri < ps.rockCount(); ri++) {
+                var rr = ps.rockLocal(ri, rk); if (rr < 0) continue; var key = Math.round(rk.x / L) + ',' + Math.round(rk.y / L) + ',' + Math.round(rk.z / L); if (seen[key]) continue; seen[key] = 1; row.rocks++;
+                var why = '';
+                for (var fi = 0; fi < fps.length && !why; fi++) {
+                    var F = fps[fi], m = H / F.mPerH; inv.copy(F.M).invert(); q.copy(rk).applyMatrix4(inv);
+                    for (var qi = 0; qi < F.rects.length; qi++) {
+                        var rc = F.rects[qi], dxr = Math.max(rc.x0 - q.x, 0, q.x - rc.x1), dzr = Math.max(rc.z0 - q.z, 0, q.z - rc.z1), dH = Math.hypot(dxr, dzr) / m; if (dH < row.nearestFootprintH) row.nearestFootprintH = dH;      // sensitivity check: how close does any rock get (H)
+                        if (!why && q.x >= rc.x0 - m && q.x <= rc.x1 + m && q.z >= rc.z0 - m && q.z <= rc.z1 + m) { why = 'footprint ' + F.name; row.inFootprint++; }
+                    }
+                }
+                if (!why) for (var pi = 0; pi < pads.length; pi++) { var pa = pads[pi], ang = Math.acos(Math.max(-1, Math.min(1, rk.clone().normalize().dot(pa.d)))); if (ang * R <= pa.flatL * L) { why = 'pad disc'; row.underPad++; break; } }
+                if (!why && hasV && v) {
+                    v.toLocal(rk, q); var mmv = (function () { var x0 = new THREE.Vector3(), x1 = new THREE.Vector3(0, 0, 1); v.toParent(new THREE.Vector3(0, 0, 0), x0); v.toParent(x1, x1); return H / x0.distanceTo(x1); })(), rr2 = Math.hypot(q.x, q.z), near = Math.abs(rr2 - 7) <= mmv + 1.0;
+                    if (!near) for (var hj = 0; hj < v.huts.length && !near; hj++) {
+                        var fr = v.huts[hj].door.front, fl = Math.hypot(fr[0], fr[1]) || 1, ax = fr[0] / fl * 7, az = fr[1] / fl * 7, bx = fr[0] - ax, bz = fr[1] - az, len2 = bx * bx + bz * bz || 1, tt = Math.max(0, Math.min(1, ((q.x - ax) * bx + (q.z - az) * bz) / len2));
+                        near = Math.hypot(q.x - (ax + bx * tt), q.z - (az + bz * tt)) <= mmv + 0.95;
+                    }
+                    if (near) { why = 'village path'; row.onPath++; }
+                }
+                if (why && row.examples.length < 3) row.examples.push(why + ' @' + (rk.length() / L).toFixed(0) + ' L r=' + (rr / L).toFixed(1) + ' L');
+            }
+        });
+        tot.rocks += row.rocks; tot.inFootprint += row.inFootprint; tot.underPad += row.underPad; tot.onPath += row.onPath; row.nearestFootprintH = +row.nearestFootprintH.toFixed(2); row.violations = row.inFootprint + row.underPad + row.onPath; rows.push(row);
+        T.fly();
+    }
+    var res = { planets: rows.length, perSeed: rows, total: tot, violations: tot.inFootprint + tot.underPad + tot.onPath, seedsWithViolations: rows.filter(function (r) { return r.violations > 0; }).length, tries: tries };
+    res.note = 'A2 target is 0 violations per seed; pass here only means the probe ran (>= 1 planet with structures and rocks sampled)';
+    res.pass = rows.length >= 1 && rows.some(function (r) { return r.rocks > 0 && r.structures.length > 0; });
+    return res;
+}
+tests.g30 = g30;
 
 // ── gF4 (B-A19 / D07 feel gates). 60 fps frames (dt 1/60). On foot beside the ship on the village planet:
 //   walk: W down -> |v| > 0 within 2 frames; W up from full speed -> |v| < 0.05 H/s within 6 frames; jump: Space -> airborne within 1 frame.

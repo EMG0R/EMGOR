@@ -5141,17 +5141,19 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function onKeyZ() {
         if (gmode === 'fly') { if (dockAssist && !dead) { dockAssist = false; beginDock(null, true); return; } if (landOk && landStill()) landReq = true; else if (!dead) ehTell(); }      // consistency: Z never leaves flight (HOLD ESC does); a failed land says why. A tap only explains: auto-land + step-out is the HOLD (ehExit)
         else if (gmode === 'landed') exitShip();
-        else if (gmode === 'foot') { if (nearShip()) { if (R25.noInt || !enterInterior()) boardShip(); } }
+        else if (gmode === 'foot') { if (nearShip()) boardShip(); }      // W1-S F3: ONE rule. tap Z at the ship = board (landed, cockpit view); hold Z = lift off; F = inside (interior toggle). Z never enters the interior by itself
         else if (gmode === 'ifoot') { if (ixTarget().kind === 'hatch') interiorF(); }
         else if (gmode === 'sfoot') { if (stationInteract().kind === 'ship') stationE(); }
     }
     function onKeyF() {
         if (gmode === 'foot') {
             var ft = footTarget();
+            if (!ft.kind && nearShip() && !R25.noInt && enterInterior()) return;      // W1-S F3: F at the hatch = step inside (same toggle as in flight)
             if (ft.kind === 'villager' || ft.kind === 'shopper' || ft.kind === 'clerk' || ft.kind === 'dealer') { fightAsk(ft); return; }
             footAct(ft);
         }
-        else if (gmode === 'fly') { enterInteriorFlight(); }      // 2026-11-27: F in flight = step inside, instantly
+        else if (gmode === 'landed') { if (!R25.noInt && !enterInterior()) addRow('', '', 'INTERIOR NOT READY', 'is-sys'); }      // W1-S F3: F from the cockpit view goes inside too
+        else if (gmode === 'fly') { if (!enterInteriorFlight() && !R25.noInt && !dead && !ix.on) R25.fWant = 1.2; }      // 2026-11-27: F in flight = step inside, instantly. W1-S: a press the guards refuse (module still loading, resume frame, menu fading) is held 1.2 s, not lost
         else if (gmode === 'ifoot') { if (ixTarget().kind !== 'hatch') interiorF(); }
         else if (gmode === 'sfoot') { if (sk.lt > 0) return; if (stationInteract().kind !== 'ship') stationE(); }
     }
@@ -5452,9 +5454,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         fx.setMotion(vel, 0, false); try { fx.setAtmo(ps && ps.active ? ps.depth : 0); } catch (e0) { /* ignore */ } fx.update(dt, camera);
         // prompt
         if (gmode === 'landing') setPrompt('', false);
-        else if (gmode === 'landed') setPrompt('Z · STEP OUT · HOLD LIFT OFF', true);
+        else if (gmode === 'landed') setPrompt(R25.mod && !R25.noInt ? 'Z · STEP OUT · HOLD LIFT OFF · F · INSIDE' : 'Z · STEP OUT · HOLD LIFT OFF', true);
         else if (gmode === 'foot' && !storeOpen && !invOpen && footTarget().kind && !((ftI.kind === 'creature' || ftI.kind === 'resource') && nearShip())) setPrompt(ftI.label, true);      // inside the hatch radius the board line wins over TAME / HARVEST (one hint line)
-        else if (nearShip()) setPrompt(R25.mod ? 'Z · ENTER SHIP · HOLD LIFT OFF' : 'Z · BOARD', true);
+        else if (nearShip()) setPrompt(R25.mod && !R25.noInt && !ftI.kind ? 'Z · BOARD · HOLD LIFT OFF · F · INSIDE' : 'Z · BOARD · HOLD LIFT OFF', true);      // W1-S F3: names the rule (tap Z = board, F = inside, hold Z = lift off)
         else setPrompt(gbHintText, false);      // GOR BALL region: 'B · THROW GOR BALL xn' / 'NO GOR BALLS · 7/11' when a catchable is within 25 H
         if (net) { net.sendPos(); net.update(dt, dockA); ghostFx(); }
         aEngine({ throttle: 0, inAtmo: true });
@@ -6698,7 +6700,9 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     var R25 = { mod: null, int: null, L: 0, craftOn: false, force: false, t: 0, ctm: null, ctF: 0, tdt: 0 };
     var ix = { on: false, snap: 0, from: '', w: new THREE.Vector3(), q: new THREE.Quaternion(), sc: 1 };
     var ik = { hp: new THREE.Vector3(), yaw: 0, pitch: 0.3, vv: 0, air: false, jumpHeld: false, moving: false, running: false };
-    import('./ship-interior.js').then(function (m) { R25.mod = m; }).catch(function (e) { console.info('[ship] ship-interior unavailable', e); });
+    // W1-S I1: the interior is built the moment the module lands (hidden), never on the first F; an F pressed before that (or during a transient guard) is held 1.2 s and fires as soon as flight allows.
+    R25.fWant = 0; R25.held = null;
+    import('./ship-interior.js').then(function (m) { R25.mod = m; try { ensureInt(); } catch (e1) { /* built on first use instead */ } }).catch(function (e) { console.info('[ship] ship-interior unavailable', e); });
     function hash25(s) { var h = 2166136261; s = String(s); for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
     function mkScrap(id, name, color, hint) { return { id: id, name: name, kind: 'junk', base: name, infusion: null, modifier: null, color: color, price: 6, tier: 1, category: 'junk', tags: ['junk'], stackKey: id, iconHint: hint, blurb: 'Bits off something that used to shoot back.', dealer: false }; }
     var R25_SCRAP = [mkScrap('scrap-plate', 'Scrap Plate', 0x9AA0AA, 'tray'), mkScrap('scrap-wire', 'Scrap Wire', 0xFFB05C, 'bar'), mkScrap('scrap-gear', 'Scrap Gear', 0xC8C0E8, 'donut')];
@@ -8110,6 +8114,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     var PART_MAP = { 'plasma-coil': 'coil', 'flux-capacitor': 'capacitor', 'hull-plate': 'plate', 'logic-chip': 'chip', 'fuel-cell': 'battery' };
     function r25Tick(dt) {
         questTick(dt); hullTick(dt); r27Tick(dt);
+        if (R25.fWant > 0) { R25.fWant -= dt; if (gmode !== 'fly') R25.fWant = 0; else if (enterInteriorFlight()) R25.fWant = 0; }
         if (tame.on) tameTick(dt);
         if (harv.on) harvTick(dt);
     }
@@ -8136,7 +8141,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function enterInterior() {
         if (ix.on) return true;
         if (state !== 'piloting' || boarding || exiting || dead) return false;
-        if (gmode === 'foot') { if (!nearShip()) return false; } else if (gmode === 'sfoot') { if (sk.mode !== 'deck') return false; } else return false;
+        if (gmode === 'foot') { if (!nearShip()) return false; } else if (gmode === 'sfoot') { if (sk.mode !== 'deck') return false; } else if (gmode !== 'landed') return false;      // W1-S F3: 'landed' (cockpit view) enters too
         var int = ensureInt(); if (!int) return false;
         jetKill(); eh.on = false; eh.t = 0; ehShow(0, '');
         if (!hum.obj) { hum.obj = makeHuman(effColor()); scene.add(hum.obj.group); }
@@ -8159,7 +8164,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (hum.obj) { hum.w.copy(ix.w); hum.obj.group.position.copy(ix.w); hum.obj.group.quaternion.copy(ix.q); hum.obj.group.scale.setScalar(ix.sc); hum.obj.group.visible = gmode === 'foot' || gmode === 'sfoot'; }
         camRelInit = false; mdx = mdy = 0; setPrompt('', false);
         camera.near = 0.01 * L; camera.updateProjectionMatrix();
-        net && net.setMode && net.setMode('foot');
+        if (gmode === 'landed') setGround(true, false);
+        net && net.setMode && net.setMode(gmode === 'landed' ? 'landed' : 'foot');
         if (fadeSound !== false) aPlay('ui', { vel: 0.5 });
     }
     var ixI = { kind: '', obj: null, label: '', i: 0 };
@@ -8199,7 +8205,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function enterInteriorFlight() {
         if (gmode !== 'fly' || ix.on || dead || state !== 'piloting' || boarding || exiting || cmdOpen || storeOpen || menuOpen || invOpen || R25.noInt || photo.on || resumePend || sk.mode) return false;
-        var int = ensureInt(); if (!int) return false;
+        var int = ensureInt(); if (!int) return false;      // module not landed yet: onKeyF holds the press (R25.fWant) and r25Tick retries
         IXF.vel.copy(vel); IXF.on = true; IXF.climb = null; IXF.held = false; landReq = false; dockAssist = false; firing = false; mdx = mdy = 0;
         jetKill(); eh.on = false; eh.t = 0; ehShow(0, '');
         if (!hum.obj) { hum.obj = makeHuman(effColor()); scene.add(hum.obj.group); }
@@ -10737,7 +10743,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         rev25: {
             set noInterior(b) { R25.noInt = !!b; },
             get snap() { return resumeSnap; }, get lfState() { return { on: lf.on, alt: lf.alt, hover: lf.hover }; },
-            get ix() { return ix.on; }, get int() { return R25.int; }, get modReady() { return !!R25.mod; }, get craftOn() { return R25.craftOn; }, get grid() { return craftGrid; },
+            get ix() { return ix.on; }, get int() { return R25.int; }, get modReady() { return !!R25.mod; }, modHold: function (b) { if (b) { R25.held = R25.mod; R25.mod = null; if (R25.int) { R25.int.dispose(); R25.int = null; } } else { R25.mod = R25.held || R25.mod; R25.held = null; try { ensureInt(); } catch (e2) { /* ignore */ } } }, get fWant() { return R25.fWant; }, get craftOn() { return R25.craftOn; }, get grid() { return craftGrid; },
             enterInterior: enterInterior, leaveInterior: leaveInterior, enterInteriorFlight: enterInteriorFlight, leaveInteriorFlight: leaveInteriorFlight, get ixf() { return IXF; }, interiorF: interiorF, ixTarget: ixTarget, forceCraft: function (b) { R25.force = !!b; r25CraftAvail(); if (invOpen) invFill(); },
             give: function (it, n) { giveItem(it, n || 1); writeSave(); return ensureProfile(userName()).items.length; }, openInv: openInv,
             petItem: petItem, tameFind: tameFind, tameStart: tameStart, get tame() { return tame; }, scrap: r25Scrap, ik: ik,
@@ -10803,7 +10809,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             STN().toLocal(st0.counter.pos, skA); sk.hp.set(skA.x, 0, skA.z); return true;
         }, gotoShelf: function (i) { var sh = sk.mode === 'deck' && STN() && STN().shelves && STN().shelves.shelves[i | 0]; if (!sh) return false; sk.hp.set(sh.pos.x + 0.1, 0, sh.pos.z); sk.yaw = Math.PI / 2; return true; },      // B-A25 harness: stand in front of bay i
         shelfState: function () { var W = STN() && STN().shelves; return W ? { shelves: W.shelves.map(function (q) { return { id: q.id, name: q.item.name, id2: q.item.id, n: q.n, price: q.item.price }; }), cart: W.cart.length, total: W.cartTotal() } : null; },
-        markers: function () { var o = [], i; for (i = 0; i < gdShown; i++) o.push({ kind: gdItems[i].kind, name: gdItems[i].name, distL: Math.sqrt(gdItems[i].d) / L, q: gdItems[i].q, hide: gdItems[i].hide }); return o; },
+        markers: function () { var o = [], i; try { guideTick(0); } catch (eg0) { /* stale rows are better than none */ } for (i = 0; i < gdShown; i++) o.push({ kind: gdItems[i].kind, name: gdItems[i].name, distL: Math.sqrt(gdItems[i].d) / L, q: gdItems[i].q, hide: gdItems[i].hide }); return o; },
         launchInfo: function () { return { T: sk.T, lenA: sk.lenA, len: sk.len, t: sk.t, mode: sk.mode, beam: dkBeam.visible }; },
         gotoShip: function () { if (sk.mode !== 'deck') return false; sk.hp.set(sk.shipL.x + (sk.shipL.x > 0 ? -1.2 : 1.2), 0, sk.shipL.z + 0.3); return true; }, profile: function () { return curProfile(); },
         shopRows: function () { return shopRows.map(function (r) { return { k: r.k, id: r.item ? r.item.id : '', name: r.name, price: r.price }; }); },

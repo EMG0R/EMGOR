@@ -34,10 +34,10 @@ Inputs: `01-criticism-log.md` (246 entries, 25 ranked themes), `02-hands-on-audi
 
 ### W2 View and floor inside structures (log #4 ground, #7 camera; live L1)
 - Gap: lens outside the 7/11 wall; apron lip visible; hub camera uncovered; prop in the hut doorway.
-- B1 Camera containment: when the head is inside a structure footprint, clamp the lens to the interior volume (inset 0.3 H) before LOS; never resolve LOS by leaving the room. Files: `js/ship-foot.js` (cam), `js/ship.js` `hubFootStep`. Test: browser, 200 random points inside 7/11 / Burger / CVS / hut / hub rooms: lens inside the same volume 100 %; `--live` run of the same.
+- B1 Camera containment: when the head is inside a structure footprint, clamp the lens to the interior volume (inset 0.3 H) before LOS; never resolve LOS by leaving the room. Files: `js/ship-foot.js` (cam), `js/ship.js` `hubFootStep`. Test: browser, 200 random points inside 7/11 / Burger / CVS / hut / hub rooms: lens inside the same volume 100 %; `--live` run of the same. [open: 7/11, hut, Burger (by suite) done 2026-12-27 in ship-foot.js; CVS needs a roof solid in ship-world.js and hub rooms need the hubFootStep patch, both in TWINK-LOG W1-C OPEN; no --live run]
 - B2 Apron lip: apron top = terrain height at every vertex (not a flat disc), skirt faces removed; by eye no lip from 2 H. Files: `js/ship-world.js`. Test: browser, 16 rays around the apron edge: apron minus ground <= 0.02 H; shot `seven-exterior`.
 - B3 Floors = rendered mesh: feet vs the RENDERED floor mesh sampled by raycast (not the registered rect) <= 0.02 H across 7/11, Burger, CVS, huts, hub, station. Files: `js/ship-planet-tests.js` (new clause), fixes where found. Test: extend g22/g25.
-- B4 Hut interior composition: indoor boom 2.6 H, lens 1.2 H over the floor, player offset 0.4 H to the side so the room is visible. Files: `js/ship-foot.js`. Shot `hut-inside`.
+- B4 Hut interior composition: indoor boom 2.6 H, lens 1.2 H over the floor, player offset 0.4 H to the side so the room is visible. Files: `js/ship-foot.js`. Shot `hut-inside`. [done 2026-12-27]
 
 ### W3 Catch, partner, fight loop (log #6 catch, #8 brawl, #14 npc)
 - Gap: all claimed done headless; never confirmed; grafts invisible; brawl hand-feel never tested by him.
@@ -48,19 +48,19 @@ Inputs: `01-criticism-log.md` (246 entries, 25 ranked themes), `02-hands-on-audi
 
 ### W4 Findability and the first minutes (log #2 fun, #11 village, #20 station; live L4, L5)
 - F1 Burger House on the plaza (after D5): site rule shared with the 7/11 (`keepOut`), 20-40 L from the door, marker + beacon column. Files: `js/ship-world.js`, `js/ship-village.js` site search. Test: node, 200 seeds, Burger within 40 L of the pad and not behind the store; browser `village`-style walk.
-- F2 Marker truth: markers compute from the live ship/pad objects, not from the saved pose; a node test fails if any marker distance differs from the measured one by > 1 L. Files: `js/ship.js` markers. 
-- F3 Z semantics: at the ship, tap Z = board (landed), hold Z = lift off, F inside = interior; one prompt that names the result. Files: `js/ship.js`. Test: npc/hud suites.
-- F4 Station: approach beam + marker from anywhere (B-A25 OPEN), first-steps points at the station (regressed in the 12-12 full run). Files: `js/ship-station.js`, `js/ship-onboard.js`. Test: station suite green in `--full` again.
+- F2 Marker truth: markers compute from the live ship/pad objects, not from the saved pose; a node test fails if any marker distance differs from the measured one by > 1 L. Files: `js/ship.js` markers.  [done 2026-12-27]
+- F3 Z semantics: at the ship, tap Z = board (landed), hold Z = lift off, F inside = interior; one prompt that names the result. Files: `js/ship.js`. Test: npc/hud suites. [done 2026-12-27]
+- F4 Station: approach beam + marker from anywhere (B-A25 OPEN), first-steps points at the station (regressed in the 12-12 full run). Files: `js/ship-station.js`, `js/ship-onboard.js`. Test: station suite green in `--full` again. [done 2026-12-27]
 
 ### W5 Interior toggle and exit (log #23 interior; live L2, L3)
-- I1 First-press F: build the interior at module load (not lazily on the first F), and drop `resumePend`/`boarding` from the guard once the ship is in free flight for >= 0.5 s. Files: `js/ship.js` `enterInteriorFlight`, `ensureInt`. Test: new interior clause "F within 10 frames of lift-off enters"; `--live interior`.
+- I1 First-press F: build the interior at module load (not lazily on the first F), and drop `resumePend`/`boarding` from the guard once the ship is in free flight for >= 0.5 s. Files: `js/ship.js` `enterInteriorFlight`, `ensureInt`. Test: new interior clause "F within 10 frames of lift-off enters"; `--live interior`. [done 2026-12-27]
 - I2 Galaxy-after-exit soak: a 30-minute scripted session (land, walk, interior, dock, exit) ending with the galaxy colour probe from the subplanet suite; run nightly. Files: `tools/test-browser.mjs` `--soak`. Fix whatever it catches (candidate: `rsRestore` after `ifoot`).
 
 ### W6 Planet = level, finish the wiring (log #10 planet-gen, #22 subplanets, #13 colours)
 - P1 Materials a/b/accent wired (same as A1). P2 Build shrine / tower / well structure kinds or remove them from the spec table (46 % of planets list one). P3 Deterministic placement across clients (A02). P4 Subplanet colour rule per D2. Files: `js/ship-planet-gen.js`, `js/ship-planet.js`, `js/galaxy-pal.js`, `js/galaxy3d.js`. Tests: planet-gen + planet-spec-wiring node suites extended; subplanet suite.
 
 ### W7 Test system changes that make the above enforceable (log #12 test)
-- T1 `--live` mode (real keys, visible window, rAF) for every file suite. T2 `--shots` poses added: `seven-exterior`, `burger-exterior`, `cvs`, `station-approach`, `catch-ring`, `partner-walk`; gallery gets a YES/NO column he fills. T3 `--soak` (I2). T4 Rendered-mesh floor probe (B3). T5 Contrast metric (A1). T6 Prop-in-footprint check (A2). Files: `tools/test-browser.mjs`, `js/ship-*-tests.js`.
+- T1 `--live` mode (real keys, visible window, rAF) for every file suite. [done 2026-12-27] T2 `--shots` poses added: `seven-exterior`, `burger-exterior`, `cvs`, `station-approach`, `catch-ring`, `partner-walk`; gallery gets a YES/NO column he fills. [open: catch-ring pose skipped, ship-catch-tests.js exports only run()] T3 `--soak` (I2). T4 Rendered-mesh floor probe (B3). [done 2026-12-27: g29, red on CVS ledge until fixed] T5 Contrast metric (A1). T6 Prop-in-footprint check (A2). [done 2026-12-27: g30 + node contract; rocks 0 violations in 20 seeds] Files: `tools/test-browser.mjs`, `js/ship-*-tests.js`.
 
 ## 3. Order and sizing
 

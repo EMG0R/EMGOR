@@ -87,6 +87,37 @@ export async function run(engine, ship, opts) {
         chk('low case: climb speed <= 60 L/s', maxV <= 60.5 * L, { maxVL: maxV / L });
         ship.rev25.leaveInteriorFlight(); T.step(5, dt);
     } else chk('planet available', false, 'none');
+
+    // 5. I1 (W1-S): the FIRST F after lift-off must work. Land, lift off with W, F within 10 frames -> ifoot; F at the cockpit -> fly. 5 rounds, no warm-up press.
+    var pl5 = T.pick();
+    if (pl5) {
+        for (var rd = 0; rd < 5; rd++) {
+            try {
+                T.fly(); T.clearKeys(); var d5 = T.landDir(pl5); if (!d5) { chk('I1 round ' + rd + ': land dir', false, 'none'); continue; }
+                T.hoverAt(pl5, d5, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+                for (var i5 = 0; i5 < 700 && ship.gmode !== 'landed'; i5++) T.step(1);
+                T.step(30);
+                if (ship.gmode !== 'landed') { chk('I1 round ' + rd + ': landed', false, ship.gmode); continue; }
+                T.kd('KeyW'); T.ku('KeyW'); T.step(2 + rd);      // 2..6 frames after lift-off (the exact first presses the owner hit)
+                var g0 = ship.gmode; T.kd('KeyF'); T.ku('KeyF'); T.step(1);
+                chk('I1 round ' + rd + ': F ' + (2 + rd) + ' frames after lift-off enters ifoot', g0 === 'fly' && ship.gmode === 'ifoot', { before: g0, after: ship.gmode });
+                if (ship.gmode === 'ifoot') {
+                    T.step(10); ship.rev25.ik.hp.set(0, 0.8, 25.5); T.step(3);
+                    T.kd('KeyF'); T.ku('KeyF'); T.step(1);
+                    chk('I1 round ' + rd + ': F at the cockpit returns to fly', ship.gmode === 'fly', ship.gmode);
+                }
+            } catch (e5) { chk('I1 round ' + rd + ' threw', false, String(e5 && e5.message || e5)); }
+        }
+        ship.rev25.leaveInteriorFlight(); T.fly(); T.step(5);
+        // cold: module not landed, no interior built. F is held, and fires the moment the module + interior exist.
+        ship.rev25.modHold(true); chk('I1 cold: no interior object before the module lands', ship.rev25.int === null);
+        T.kd('KeyF'); T.ku('KeyF'); T.step(2);
+        chk('I1 cold: F before the module is held, not lost', ship.gmode === 'fly' && ship.rev25.fWant > 0, { g: ship.gmode, w: ship.rev25.fWant });
+        ship.rev25.modHold(false); T.step(2);
+        chk('I1 cold: interior exists as soon as the module lands (no first-F build)', !!ship.rev25.int);
+        chk('I1 cold: held F entered ifoot within 2 frames of the module landing', ship.gmode === 'ifoot', ship.gmode);
+        ship.rev25.leaveInteriorFlight(); T.step(3);
+    } else chk('I1 planet available', false, 'none');
     T.reset();
     return res;
 }

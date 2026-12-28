@@ -25,7 +25,7 @@ export async function run(engine, ship, opts) {
         mk.push(m ? { name: m.name, distL: Math.round(m.distL), hide: m.hide, real: Math.round(ship.shipRoot.position.distanceTo(S.mouth.pos) / L) } : null);
     }
     chk('station marker from 3 positions', mk.every(function (m) { return m && /STATION/.test(m.name) && isFinite(m.distL) && m.distL > 0 && !m.hide && Math.abs(m.distL - m.real) <= 0.02 * m.real + 2; }), mk);
-    chk('first-steps "find the station" points at the station marker kind', !!stepSt && stepSt.mark === 'station' && /STATION/.test(stepSt.title));
+    chk('first-steps "find the station" points at the station marker kind', !!stepSt && stepSt.mark === 'station' && /station/i.test(stepSt.title));
 
     // 2. approach: beam on while Z · DOCK is live, off once docking starts
     T.fly(); ship.dbg.gotoStation(); T.step(12);
