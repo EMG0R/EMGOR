@@ -378,31 +378,46 @@ const SHOT_PAGE = String.raw`(function(){
     var c = new S.THREE.Vector3(); v.toParent(new S.THREE.Vector3(0, 0, 0), c); face(c); hum.pitch = 0.1; await settle(60);
     return { ok: true, why: 'huts ' + v.huts.length };
   };
-  P.seven = async function () {
+  P.seven = async function () {      // W4d: stand INSIDE the 7/11 at the customer spot in front of the counter (sto.counter.pos is the customer spot, 1.3 m from the door wall and the lens boom jams there: 4.7 m back from it = 1.8 m in front of the counter, lens 2 m behind the head, inside), facing the counter; the lens boom runs back toward the door side, still under the roof
     var ship = S.ship, T = S.T, hum = ship._g.hum, sto = ship.world.stores[0], I = sto && sto.interior; if (!I) return { ok: false, why: 'no 7/11 interior' };
-    var ps = ship.ps, THREE = S.THREE, L = S.L;
+    var ps = ship.ps, THREE = S.THREE, L = S.L, K = -4.7;
     function groundAt(v) { var d = v.clone().normalize(), r = ps.groundTruth(d.x, d.y, d.z); return d.multiplyScalar(r); }
-    var hd = I.size.d / 2, door = groundAt(new THREE.Vector3(0, 0, hd).applyMatrix4(I.matrix)), cnt = sto.counter.pos.clone(), dir = door.clone().sub(cnt), len = dir.length();
-    var pt = groundAt(cnt.clone().addScaledVector(dir.normalize(), Math.min(2 * L, 0.6 * len)));
-    hum.pos.copy(pt); hum.hr = hum.gr = hum.vh = pt.length(); hum.air = false; hum.vv = 0; T.step(30); face(cnt); hum.pitch = 0.1; await settle(60);
-    return { ok: true, why: 'inside=' + !!(I.inside && I.inside(hum.pos)) };
+    var cnt = sto.counter.pos.clone(), lc = cnt.clone().applyMatrix4(I.inverse), pt = groundAt(new THREE.Vector3(lc.x, 0, lc.z + K).applyMatrix4(I.matrix));
+    hum.pos.copy(pt); hum.hr = hum.gr = hum.vh = pt.length(); hum.air = false; hum.vv = 0; T.step(30); face(new THREE.Vector3(lc.x, 0, lc.z - 2.9).applyMatrix4(I.matrix)); hum.pitch = 0.1; await settle(120);
+    var FT = await import('./js/ship-foot.js'), ll = FT.CAMDBG.lens.clone().applyMatrix4(I.inverse), lh = hum.pos.clone().applyMatrix4(I.inverse);
+    return { ok: true, why: 'player inside=' + !!(I.inside && I.inside(hum.pos)) + ' local (' + lh.x.toFixed(1) + ', ' + lh.z.toFixed(1) + ') lens (' + ll.x.toFixed(1) + ', ' + ll.z.toFixed(1) + ') room w ' + I.size.w + ' d ' + I.size.d + ' (door = +z, counter z ' + lc.z.toFixed(1) + ')' };
   };
-  P.hut = async function () {
+  P.hut = async function () {      // W4d: stand INSIDE the nearest hut, 1.4 m back from its centre, facing the side of the room that holds the bed + chest, so the lens (boom behind the player) stays inside the walls
     var ship = S.ship, T = S.T, hum = ship._g.hum, v = ship.village.v; if (!v || !v.huts.length) return { ok: false, why: 'no huts' };
     var hut = v.huts.slice().sort(function (a, b) { return Math.hypot(a.center[0], a.center[1]) - Math.hypot(b.center[0], b.center[1]); })[0], f = hut.door.front, c = hut.center;
-    var x = f[0] + (c[0] - f[0]) * 0.6, z = f[1] + (c[1] - f[1]) * 0.6; ship.village.goto(x, z); T.step(40);
-    var cw = new S.THREE.Vector3(); v.toParent(new S.THREE.Vector3(c[0], 0, c[1]), cw); face(cw); hum.pitch = 0.1; await settle(60);
-    return { ok: true, why: hut.id };
+    var dl = Math.hypot(f[0] - c[0], f[1] - c[1]) || 1, dx = (f[0] - c[0]) / dl, dz = (f[1] - c[1]) / dl, K = -0.4, Y = 1;      // d = unit vector centre -> door
+    var x = c[0] + dx * K, z = c[1] + dz * K; ship.village.goto(x, z); T.step(40);
+    var tg = new S.THREE.Vector3(); v.toParent(new S.THREE.Vector3(c[0] - dx * 3 * Y, 0, c[1] - dz * 3 * Y), tg); face(tg); hum.pitch = 0.1; await settle(200);
+    var FT = await import('./js/ship-foot.js'), lc = v.toLocal(FT.CAMDBG.lens.clone(), new S.THREE.Vector3()), lh = v.toLocal(hum.pos, new S.THREE.Vector3());
+    var along = function (q) { return ((q.x - c[0]) * dx + (q.z - c[1]) * dz).toFixed(2); }, lat = function (q) { return ((q.x - c[0]) * -dz + (q.z - c[1]) * dx).toFixed(2); };
+    return { ok: true, why: hut.id + ' player (door-axis ' + along(lh) + ', lat ' + lat(lh) + ') lens (' + along(lc) + ', ' + lat(lc) + ') m; inside walls = |axis| < 3.5, |lat| < 3.9' };
   };
-  P.hub = async function () {
+  P.nightStorm = async function () {      // W4d (W4c-H patch): night + storm, open sky 2 H outside the 7/11 door, facing the counter so the roof edge sits at the top of the frame
+    var ship = S.ship, ps = ship.ps, sto = ship.world && ship.world.stores[0], I = sto && sto.interior; if (!I) return { ok: false, why: 'no 7/11 on this planet' };
+    var hd = I.size.d / 2, door = new S.THREE.Vector3(0, 0, hd).applyMatrix4(I.matrix), out = new S.THREE.Vector3(0, 0, 1).transformDirection(I.matrix), cnt = sto.counter.pos.clone();
+    ps.sunElev = -0.6; ps.setWeather('storm'); standAt(groundAt(door.addScaledVector(out, 2 * S.H)), cnt, 0.12); await settle(150);
+    return { ok: true, why: 'storm ' + ps.weather.storm.toFixed(2) + ', ' + (ship._g.hum.pos.distanceTo(cnt) / S.H).toFixed(1) + ' H from the counter, inside=' + !!(I.inside && I.inside(ship._g.hum.pos)) };
+  };
+  P.stormEnd = async function () { try { S.ship.ps.setWeather(null); S.ship.ps.sunElev = 0.9; } catch (e) {} S.T.step(20); return { ok: true }; };
+  P.hub = async function () {      // W4d: lands on the first reachable planet whose planetSpec lists a hub (the hub suite's search; metagor has none), then enters it
     var ship = S.ship, T = S.T, hb = ship.hub; if (!hb) return { ok: false, why: 'no ship.hub' };
-    var r = null; try { r = hb.enter(); } catch (e) { return { ok: false, why: 'enter threw ' + e.message }; }
-    for (var i = 0; i < 40 && !(hb.raw && hb.raw.in); i++) { await sleep(100); try { hb.enter(); } catch (e) {} T.step(2); }
-    if (!(hb.raw && hb.raw.in)) return { ok: false, why: 'hub not entered (no hub on this planet / module not loaded)' };
-    try { var rooms = hb.raw.hub.interior.rooms; if (rooms && rooms[0]) hb.goto(rooms[0].id); } catch (e) {}
-    await settle(60); S.inHub = true; return { ok: true };
+    var got = await withStructure('hub', function () { try { var sp = ship.dbg.planetSpec(); return !!(sp && sp.spec && JSON.stringify(sp.spec).indexOf('hub') >= 0); } catch (e) { return false; } });
+    if (got === 'more') return { ok: false, retry: true, why: 'trying the next hub planet' };
+    if (got === 'none') return { ok: false, why: 'no hub planet reachable [' + S.lastWhy + ']' };
+    for (var i = 0; i < 60 && !(hb.raw && hb.raw.in); i++) { try { hb.enter(); } catch (e) {} T.step(5); await T.pause(); }
+    if (!(hb.raw && hb.raw.in)) return { ok: false, why: 'hub not entered on ' + S.node.id };
+    var HB = hb.raw, I = HB.hub.interior, rm = I.rooms.slice().sort(function (a, b) { var ba = a.box, bb = b.box; return (bb.max[0] - bb.min[0]) * (bb.max[2] - bb.min[2]) - (ba.max[0] - ba.min[0]) * (ba.max[2] - ba.min[2]); })[0], bx = rm.box;      // the largest room
+    var px = (bx.min[0] + bx.max[0]) / 2, pz = bx.min[2] + Math.min(9, 0.3 * (bx.max[2] - bx.min[2])), fy = I.floorAt([px, bx.min[1] + 0.1, pz]);
+    HB.p.set(px, fy == null ? bx.min[1] : fy, pz); HB.air = false; HB.vy = 0; HB.camD = 3; hb.face(0, 1); S.ship._g.hum.pitch = 0.15; await settle(90); S.inHub = true;      // stand 30 % into the room (max 9 m) facing across it: the lens (boom behind) stays inside, nothing between lens and room
+    var pn = S.ship.ps.active, v = new S.THREE.Vector3(), qI = new S.THREE.Quaternion(); v.copy(EMGOR_GALAXY.engine.camera.position).sub(pn.anchor.position).applyQuaternion(qI.copy(pn.mesh.quaternion).invert()).sub(HB.pos).applyQuaternion(HB.qi).multiplyScalar(1 / HB.mu);
+    return { ok: true, why: 'hub on ' + S.node.id + ' room ' + rm.id + ' ' + (bx.max[0] - bx.min[0]).toFixed(1) + ' x ' + (bx.max[2] - bx.min[2]) .toFixed(1) + ' m, lens (' + v.x.toFixed(1) + ', ' + v.y.toFixed(1) + ', ' + v.z.toFixed(1) + ') box x ' + bx.min[0].toFixed(1) + '..' + bx.max[0].toFixed(1) + ' y ..' + bx.max[1].toFixed(1) + ' z ' + bx.min[2].toFixed(1) + '..' + bx.max[2].toFixed(1) };
   };
-  P.hubExit = async function () { try { S.ship.hub.exit(); } catch (e) {} S.T.step(30); S.inHub = false; return { ok: S.ship.gmode === 'foot', why: S.ship.gmode }; };
+  P.hubExit = async function () { try { S.ship.hub.exit(); } catch (e) {} S.T.step(30); S.inHub = false; return await P.goHome(); };
   P.brawl = async function () {
     var ship = S.ship, T = S.T, hum = ship._g.hum; if (ship.gmode !== 'foot') return { ok: false, why: 'not on foot: ' + ship.gmode };
     if (!S.hasVillage || !ship.village.v) return { ok: false, why: 'no village (villager NPC)' };
@@ -497,12 +512,14 @@ const SHOT_PAGE = String.raw`(function(){
   P.partnerWalk = async function () {      // party mon active, 120 frames of W, the partner should be beside the player
     var ship = S.ship, T = S.T, PKF = await import('./js/pokemans-fighter.js'), PKP = await import('./js/pokemans-party.js');
     if (ship.gmode !== 'foot') { var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); }); if (!nodes.length || !(await landOn(S.node || nodes[0]))) return { ok: false, why: 'could not land on foot' }; }
+    if (S.pad && S.sPos) { var hu = ship._g.hum, ps0 = S.pad.clone(); hu.pos.copy(ps0); hu.hr = hu.gr = hu.vh = ps0.length(); hu.air = false; hu.vv = 0; T.step(20); face(S.sPos.clone().negate()); hu.pitch = 0.1; T.step(20); }      // W4d: start on the open pad ground, facing away from the ship (the run must not go into a hut doorway)
     var pf = ship.dbg.profile(), mon = PKF.trainerTeam('shots-partner', 11, 'villager', 1)[0]; mon.level = 12; mon.hp = PKP.maxHp(mon);
     if (!pf.pokemans.some(function (m) { return m.id === mon.id; })) pf.pokemans.push(mon); pf.party = [mon.id]; pf.activeMon = mon.id;
     var fol = function () { return ship.rev27.R.follow; };
     for (var w = 0; w < 200 && !(fol().pet && fol().pp); w++) T.step(1);
     T.step(30); T.kd('KeyW'); for (var f = 0; f < 120; f++) { T.step(1); if (f % 20 === 0) await T.pause(); } T.ku('KeyW'); T.clearKeys();
-    await settle(20); var F = fol(), hum = ship._g.hum; if (!F.pet) return { ok: false, why: 'partner never walked out' };
+    await settle(90); var F = fol(), hum = ship._g.hum; if (!F.pet) return { ok: false, why: 'partner never walked out' };      // 1.5 s after the run the partner has caught up
+    { face(F.lpp); hum.pitch = 0.12; await settle(30); face(F.lpp); await settle(20); }      // W4d: turn to face the partner (it trails behind the runner, i.e. behind the lens too): player + partner ahead of the lens, both in frame; F.lpp = partner planet-local position
     var colTxt = ''; try {      // W4-C: where the partner is on screen + its mean vertex colour (HSL), so 'pale grey-white' is a number
       var gp = new S.THREE.Vector3(), cam = EMGOR_GALAXY.engine.camera, bs = [], hsl = { h: 0, s: 0, l: 0 }, cs = new S.THREE.Color(), n = 0, r = 0, g = 0, b = 0;
       F.pet.group.getWorldPosition(gp); gp.project(cam); F.pet.group.traverse(function (o) { var c = o.geometry && o.geometry.attributes && o.geometry.attributes.color; if (c) { for (var i = 0; i < c.count; i++) { r += c.getX(i); g += c.getY(i); b += c.getZ(i); n++; } } });
@@ -512,7 +529,7 @@ const SHOT_PAGE = String.raw`(function(){
   };
   P.goHome = async function () { var T = S.T; if (S.home && S.node !== S.home) { try { await landOn(S.home); S.node = S.home; } catch (e) {} } T.fly(); T.step(10); return { ok: true, why: S.ship.gmode }; };
   P.interiorEnd = async function () { var ship = S.ship, T = S.T; try { if (ship.gmode === 'ifoot') { ship.rev25.leaveInteriorFlight && ship.rev25.leaveInteriorFlight(); T.step(10); T.kd('KeyF'); T.ku('KeyF'); T.step(5); } } catch (e) {} T.fly(); T.step(10); return { ok: true, why: ship.gmode }; };
-  P.reset = async function () { try { S.ship.ps.sunElev = null; } catch (e) {} return { ok: true }; };
+  P.reset = async function () { try { S.ship.ps.sunElev = null; S.ship.ps.setWeather(null); } catch (e) {} return { ok: true }; };
 })()`;
 
 async function runShots() {
@@ -525,46 +542,73 @@ async function runShots() {
   const call1 = async (name) => {
     try { return await evalJs(`window.__P.${name}()`); } catch (e) { return { ok: false, why: 'threw ' + String(e.message).split('\n')[0].slice(0, 160) }; }
   };
-  const call = async (name) => { let r = await call1(name); for (let k = 0; r && r.retry && k < 14; k++) r = await call1(name); return r; };      // a pose may answer { retry } (one landing attempt per call)
+  async function brawlMid() {      // W4d: the standalone GOR BRAWL page (smash.html), human pilot vs CPU L8, ~7 s into the match, fed a scripted (no-RNG) button pattern; the world fight (row 12) is the villager version
+    await send('Page.navigate', { url: `http://127.0.0.1:${port}/smash.html?nocache=${Date.now()}` }, sid);
+    for (let k = 0; k < 40; k++) { await sleep(500); try { if (await evalJs('!!(window.SMASH && window.SMASH.game)', false)) break; } catch (e) {} }
+    const r = await evalJs(`(function(){ var Sm = window.SMASH; if (!Sm) return { ok: false, why: 'no window.SMASH' }; var B = Sm.B;
+      Sm.start({ players: [{ fid: 'pilot', ctrl: 'p1', level: 8, tier: 0 }, { fid: 'swift', ctrl: 'cpu', level: 8, tier: 8 }], stage: 'plateau' });
+      var pat = [B.R, B.R | B.A, B.A, B.R | B.J, B.A | B.K, B.L | B.A, B.D | B.A, B.R]; var f = Sm.sim.fighters;
+      for (var i = 0; i < 340; i++) { Sm.input(0, pat[(i / 12 | 0) % pat.length]); Sm.step(1); }
+      Sm.input(0, 0); Sm.step(1); var s = Sm.sim; return { ok: true, why: 'GOR BRAWL pilot vs swift CPU L8, frame ' + s.frame + ', phase ' + s.phase + ', stocks ' + s.fighters.map(function (x) { return x.stocks; }).join('/') + ', dmg ' + s.fighters.map(function (x) { return Math.round(x.pct || 0); }).join('/') + ', renderer ' + Sm.renderer() };
+    })()`);
+    await sleep(2500); await evalJs('(function(){ window.SMASH.step(1); return 1; })()', false);      // the GOR! / K.O. banner is a timed DOM layer: let it clear, then one frame to repaint
+    return r;
+  }
+  const call = async (name) => { if (name.startsWith('NODE:')) { try { return await brawlMid(); } catch (e) { return { ok: false, why: 'brawl-mid threw ' + String(e.message).split('\n')[0].slice(0, 160) }; } } let r = await call1(name); for (let k = 0; r && r.retry && k < 14; k++) r = await call1(name); return r; };      // a pose may answer { retry } (one landing attempt per call)
   const init = await call('init');
   if (!init.ok) { console.log('SHOTS: 0 written to ' + dir + ' (init failed: ' + init.why + ')'); return 1; }
   // [number, name, pose, post-step (restores state after the capture)]
   const plan = [
     [1, 'orbit', 'orbit'], [2, 'descent', 'descent'],
-    [3, 'landed-noon', 'noon'], [14, 'player-beside-ship', 'beside'], [4, 'dusk', 'dusk'], [5, 'night', 'night'],
+    [3, 'landed-noon', 'noon'], [14, 'player-beside-ship', 'beside'], [4, 'dusk', 'dusk'], [5, 'night', 'night'], [5.5, 'night-storm', 'nightStorm', 'stormEnd'],
     [6, 'village', 'village'], [7, 'seven-eleven-inside', 'seven'], [15, 'seven-exterior', 'sevenExt'], [9, 'hut-inside', 'hut'],
-    [10, 'hub-room', 'hub', 'hubExit'], [12, 'brawl', 'brawl', 'brawlEnd'],
-    [20, 'partner-walk', 'partnerWalk'], [16, 'burger-exterior', 'burgerExt'], [17, 'cvs', 'cvsExt', 'goHome'],      // burger/cvs may re-land on another planet: goHome lands back on the first one for the station poses
+    [12, 'brawl', 'brawl', 'brawlEnd'],
+    [20, 'partner-walk', 'partnerWalk'], [10, 'hub-room', 'hub', 'hubExit'], [16, 'burger-exterior', 'burgerExt'], [17, 'cvs', 'cvsExt', 'goHome'],      // hub-room + burger/cvs may re-land on another planet (hubExit / goHome land back on the first one for the station poses)
     [18, 'station-approach', 'stationApproach'], [11, 'station-deck', 'station', 'stationEnd'], [19, 'catch-ring', 'catchRing', 'catchRingEnd'], [13, 'interior', 'interior', 'interiorEnd'],      // burger/cvs may re-land on another planet, so they come after everything that needs the first one
+    [21, 'brawl-mid', 'NODE:brawlMid'],      // last: navigates the tab to smash.html (the SHOT_PAGE state is gone afterwards)
   ];
+  const pad2 = (n) => (n < 10 ? '0' : '') + n;
   const rows = [{ n: 8, name: 'shore', skipped: 'skipped: needs sea-level search on a walkable shoreline, not worth the cost' }];
   let written = 0;
+  const onlyShots = val('shots-only', '').split(',').filter(Boolean);      // iteration aid: --shots-only 07,hut-inside (row number or name); the verdict gallery then has only those rows
   for (const [n, name, pose, post] of plan) {
+    if (onlyShots.length && !onlyShots.some((k) => k === String(n).padStart(2, '0') || k === String(n) || k === name)) continue;
     const r = await call(pose);
     let row = { n, name };
     if (r && r.ok) {
       const { data } = await send('Page.captureScreenshot', { format: 'png', fromSurface: true }, sid);
-      const buf = Buffer.from(data, 'base64'), nn = String(n).padStart(2, '0'), file = `${nn}-${name}.png`;
+      const buf = Buffer.from(data, 'base64'), nn = pad2(n), file = `${nn}-${name}.png`;
       fs.writeFileSync(path.join(dir, file), buf); written++;
       row.file = file; row.bytes = buf.length; row.note = r.why || '';
-      console.log(`shot ${nn} ${name} ${buf.length}` + (/partner|catch-ring/.test(name) ? ' | ' + row.note : ''));
-    } else { row.skipped = (r && r.why) || 'pose failed'; console.log(`skip ${String(n).padStart(2, '0')} ${name}: ${row.skipped}`); }
+      console.log(`shot ${nn} ${name} ${buf.length}` + (/partner|catch-ring|hut|seven|hub|storm|brawl/.test(name) ? ' | ' + row.note : ''));
+    } else { row.skipped = (r && r.why) || 'pose failed'; console.log(`skip ${pad2(n)} ${name}: ${row.skipped}`); }
     rows.push(row);
     if (post) await call(post);
   }
   await call('reset');
   rows.sort((a, b) => a.n - b.n);
   const esc = (x) => String(x).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  const gal = rows.map((r) => r.file ? `<figure data-k="${String(r.n).padStart(2, '0')}-${r.name}"><a href="${r.file}"><img src="${r.file}" loading="lazy"></a><figcaption>${String(r.n).padStart(2, '0')} ${r.name} ${r.bytes}b ${esc(r.note)}</figcaption>
-<div class="a"><label><input type="radio" name="r${r.n}" value="YES"> YES</label> <label><input type="radio" name="r${r.n}" value="NO"> NO</label> <input class="nt" type="text" placeholder="note" size="30"></div></figure>` : `<figure class="s"><figcaption>${String(r.n).padStart(2, '0')} ${r.name}: ${esc(r.skipped)}</figcaption></figure>`).join('\n');
+  // the owner's spec line each row checks (plush / two materials / no clutter / visible floor / lens inside); the YES / NO answer is for THIS line
+  const SPEC = {
+    'orbit': 'plush globe + plush ship; no facets, no clutter', 'descent': 'plush shapes, a visible horizon, no clutter', 'landed-noon': 'plush ground props, two materials + one accent, no clutter, floor visible',
+    'player-beside-ship': 'plush hull + pads on the ground, floor visible, no clutter', 'dusk': 'plush, one accent, no clutter', 'night': 'darker than dusk, still readable, plush, no clutter',
+    'night-storm': 'storm rain + night readable, the 7/11 roof fade visible at the frame edge, floor visible', 'village': 'huts = two materials + one accent, plush, no clutter',
+    'seven-eleven-inside': 'LENS INSIDE the store, F prompt visible, floor visible, two materials, no clutter', 'seven-exterior': 'one tone building, readable sign, full door, apron flush (no raised platform)',
+    'hut-inside': 'LENS INSIDE the hut, bed + chest visible, plain two-material walls, no dither across the view', 'brawl': 'readable fight view over the village, HUD legible',
+    'partner-walk': 'partner IN FRAME beside the player, plush, planet colour', 'hub-room': 'LENS INSIDE the room, floor visible, no wall / ceiling across the view, plush',
+    'burger-exterior': 'building fully in frame, two materials + accent, no clutter', 'cvs': 'building fully in frame, two materials + accent, no clutter', 'station-approach': 'station readable, plush forms',
+    'station-deck': 'floor visible, plush, two materials, no clutter', 'catch-ring': 'ring + CATCH chip legible, plush wild', 'interior': 'LENS INSIDE the cabin, floor visible, plush, one accent', 'brawl-mid': 'GOR BRAWL mid-fight vs CPU L8: both fighters + HUD readable',
+  };
+  const gal = rows.map((r) => r.file ? `<figure data-k="${pad2(r.n)}-${r.name}"><h3>${pad2(r.n)} ${r.name}</h3><div class="sp">checks: ${esc(SPEC[r.name] || 'plush / two materials / no clutter / visible floor / lens inside')}</div><a href="${r.file}"><img src="${r.file}" loading="lazy"></a><figcaption>${r.bytes}b ${esc(r.note)}</figcaption>
+<div class="a"><label><input type="radio" name="r${r.n}" value="YES"> YES</label> <label><input type="radio" name="r${r.n}" value="NO"> NO</label> <input class="nt" type="text" placeholder="note" size="30"></div></figure>` : `<figure class="s"><h3>${pad2(r.n)} ${r.name}</h3><figcaption>${esc(r.skipped)}</figcaption></figure>`).join('\n');
   fs.writeFileSync(path.join(dir, 'index.html'), `<!doctype html><meta charset="utf-8"><title>shots ${ts}</title>
-<style>body{background:#12081c;color:#d8c8f0;font:14px/1.4 monospace;margin:16px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}figure{margin:0;background:#1d1030;padding:8px}img{width:100%;display:block}figcaption{padding-top:6px}.s{opacity:.6}.a{padding-top:6px}.nt{background:#12081c;color:#d8c8f0;border:1px solid #4a2a78;font:inherit}#sum{width:100%;height:5em;background:#12081c;color:#d8c8f0;border:1px solid #4a2a78;font:inherit}button{font:inherit}figure.y{outline:2px solid #4c9}figure.n{outline:2px solid #c46}</style>
+<style>body{background:#12081c;color:#d8c8f0;font:14px/1.4 monospace;margin:16px}.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}figure{margin:0;background:#1d1030;padding:8px}h3{margin:0 0 2px;font-size:15px;color:#fff}.sp{color:#ffc38a;padding-bottom:6px}img{width:100%;display:block}figcaption{padding-top:6px}.s{opacity:.6}.a{padding-top:6px}.nt{background:#12081c;color:#d8c8f0;border:1px solid #4a2a78;font:inherit}#sum{width:100%;height:5em;background:#12081c;color:#d8c8f0;border:1px solid #4a2a78;font:inherit}button{font:inherit}figure.y{outline:2px solid #4c9}figure.n{outline:2px solid #c46}</style>
 <h2>shots ${ts} (1280x720)</h2>
-<p>Answer each row YES or NO (add a note if NO). Answers are saved in this browser (localStorage). The summary line below is what to paste back.</p>
+<p>Answer each row YES or NO against the "checks" line (add a note if NO). Answers are kept in this browser (localStorage). "Save verdicts" downloads verdicts.json to hand back; the summary line below is the paste-back alternative.</p>
 <div class="g">
 ${gal}
 </div>
-<p><button id="b">copy summary</button> <span id="m"></span></p><textarea id="sum" readonly></textarea>
+<p><button id="sv">Save verdicts</button> <button id="b">copy summary</button> <span id="m"></span></p><textarea id="sum" readonly></textarea>
 <script>
 (function(){
   var KEY = 'shots-${ts}', st = {}; try { st = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) {}
@@ -580,6 +624,10 @@ ${gal}
     function save() { localStorage.setItem(KEY, JSON.stringify(st)); paint(); sum(); }
   });
   document.getElementById('b').onclick = function () { var t = sum(), ta = document.getElementById('sum'); ta.select(); try { navigator.clipboard.writeText(t); } catch (e) { document.execCommand('copy'); } document.getElementById('m').textContent = 'copied'; };
+  document.getElementById('sv').onclick = function () {      // no server: a Blob download the owner hands back
+    var out = { run: '${ts}', rows: figs.map(function (f) { var k = f.getAttribute('data-k'), v = st[k] || {}; return { row: k, checks: f.querySelector('.sp').textContent.replace(/^checks: /, ''), verdict: v.a || null, note: v.n || '' }; }) };
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' })); a.download = 'verdicts.json'; document.body.appendChild(a); a.click(); a.remove(); document.getElementById('m').textContent = 'saved verdicts.json';
+  };
   sum();
 })();
 </script>`);
@@ -683,13 +731,13 @@ const SOAK_PAGE = String.raw`(function(){
     async function until(cond, max, per) { for (var i = 0; i < max && !cond(); i += (per || 1)) { T.step(per || 1); if (i % 60 === 0) await T.pause(); } return cond(); }
     async function viewHome() { location.hash = '#/'; await sleep(150); for (var i = 0; i < 200; i++) G.step(0.05); }
     function probe() {
-      var ns = engine.drawOrder, vis = 0, cols = [], on = 0;
+      var ns = engine.drawOrder, vis = 0, cols = [], on = 0, off = null;
       ns.forEach(function (n) {
         if (n.mesh && n.mesh.visible && (!n.anchor || n.anchor.visible)) vis++;
-        if (!n.behind && n.sr > 3 && n.sx > 0 && n.sy > 0 && n.sx < innerWidth && n.sy < innerHeight) on++;
+        if (!n.behind && n.sr > 3 && n.sx > -innerWidth && n.sy > -innerHeight && n.sx < 2 * innerWidth && n.sy < 2 * innerHeight) on++;      // W4d-L: a margin of one viewport, not the viewport: the outer ring spins past the top edge (sy -3 .. -144 px at cycles 3 / 7 / 13 / 23), so a strict bounds count swings 19-25 with spin phase while visible / sig / camera are identical; NaN or runaway positions still fail else (off = off || []).push(String(n.id).split('.').pop() + ':' + (n.behind ? 'behind' : n.sr > 3 ? 'edge' + Math.round(n.sx) + ',' + Math.round(n.sy) : 'sr' + (+n.sr).toFixed(1)));
         var u = n.mesh && n.mesh.material && n.mesh.material.uniforms; if (u) for (var k in u) { var v = u[k].value; if (v && v.isColor) cols.push(n.id + k + v.getHex()); }
       });
-      return { nodes: ns.length, visible: vis, onScreen: on, sig: hash(cols.join('|')), colours: cols.length };
+      return { nodes: ns.length, visible: vis, onScreen: on, sig: hash(cols.join('|')), colours: cols.length, off: off && off.slice(0, 40), cam: [+engine.camera.position.x.toFixed(1), +engine.camera.position.y.toFixed(1), +engine.camera.position.z.toFixed(1)] };
     }
     // baseline: the galaxy as loaded, before the ship ever flew
     if (ship.state === 'piloting') { ship.exit(); await until(function () { return ship.state !== 'piloting'; }, 600); }

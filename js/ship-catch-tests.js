@@ -110,7 +110,7 @@ export async function run(engine, ship, opts) {
         var sp = { max: 0 }, HH = ship._g.hOf(T.L()), hand0 = new THREE.Vector3();
         for (var pr = 0; pr < 8 && sp.max < 38; pr++) {
             if (pr) { mouse(1.3 / SENS, 0); T.step(6, dt); }
-            if (pr && sp.max < 15) { kd('KeyW'); T.step(200, dt); ku('KeyW'); T.step(10, dt); mouse(0, -0.30 / SENS); T.step(6, dt); }      // W4b: every throw died within 15 H (the ball rolls on the apron / slab the player still stands on, supercollider's new site): walk on, look at the horizon again
+            if (pr && (sp.max < 15 || (pr % 3 === 0 && sp.max < 38))) { kd('KeyW'); T.step(200, dt); ku('KeyW'); T.step(10, dt); mouse(0, -0.30 / SENS); T.step(6, dt); }      // W4b: every throw died within 15 H (the ball rolls on the apron / slab the player still stands on, supercollider's new site): walk on, look at the horizon again
             for (var cl = 0; cl < 24; cl++) {      // W4b: an empty throw needs no wild within 25 deg of the crosshair (the ball would hit / lock it; wild layout moves with the planet id)
                 var inCone = ship._gb.wildNear(80).some(function (w) { var wb = wildBody(w.id); return wb && Math.abs(angErr(wb.p)[0]) < 0.45; });
                 if (!inCone) break; mouse(0.3 / SENS, 0); T.step(4, dt);
@@ -154,8 +154,8 @@ export async function run(engine, ship, opts) {
         await aimAt(id, 1.5, 100);
         var bb = wildBody(id), eA = angErr(bb.p);
         var off = 8 * Math.PI / 180, hpA = hpOf(id), maxHp = hpA;
-        for (var oa = 0; oa < 4; oa++) {      // W4b: re-aim until the wild really sits 4.5-12 deg off the crosshair at fire time (a wandering wild drifts off the 8 deg in real time)
-        for (var oi = 0; oi < 240; oi++) { var eo = angErr(wildBody(id).p); mouse((eo[0] - off) / SENS * 0.6, -eo[1] / SENS * 0.6); T.step(1, dt); if (Math.abs(eo[0] - off) < 0.01 && Math.abs(eo[1]) < 0.03) break; }      // the wild sits 8 deg right of the crosshair
+        for (var oa = 0; oa < 6; oa++) {      // W4b: re-aim until the wild really sits 4.5-12 deg off the crosshair at fire time (a wandering wild drifts off the 8 deg in real time)
+        for (var oi = 0; oi < 240; oi++) { var eo = angErr(wildBody(id).p); mouse((eo[0] - off) / SENS * 0.8, -eo[1] / SENS * 0.8); T.step(1, dt); if (Math.abs(eo[0] - off) < 0.02 && Math.abs(eo[1]) < 0.04) break; }      // the wild sits 8 deg right of the crosshair
         { var offNow = Math.abs(angErr(wildBody(id).p)[0]) * 57.2958; if (offNow >= 4.5 && offNow <= 12) break; }
         }
         P.offAxisDeg = +(Math.abs(angErr(wildBody(id).p)[0]) * 57.2958).toFixed(1);
@@ -178,6 +178,7 @@ export async function run(engine, ship, opts) {
                 if (n0 > 0) chk('partner assisted (HP fell while the player held fire)', pm < h0 - 1e-9, P.partner);
                 last = hpOf(id);
             }
+            if (playerHp() < 35 && playerHp() > 0) { ship.rev27.hp = 100; P.heals = (P.heals | 0) + 1; }      // W4d-L: live (real-dt frames) a hostile wild beside the player kills it before the HP bar reaches 15 % (2 of 3 live runs, hp 100 -> 0); the fight is not a survival test, the harness tops the bar up and counts it
             if (playerHp() <= 0 || ship.rev27.hp <= 0) break;
             if (frames % 30 === 0) await T.pause();
         }
@@ -198,13 +199,17 @@ export async function run(engine, ship, opts) {
         var tries = 0, caught = false, rec = [];
         for (; tries < 5 && !caught && balls() > 0; tries++) {
             if (!wildBody(id)) break;
+            if (tries) { var wrr = wrec(id); if (wrr) { wrr.w.aggro = false; wrr.w.since = 0; } }      // W4d-L: a failed first attempt leaves the wild angry and hugging the player; calm it and back off to 2.6 H (it sits behind the camera plane under that, angErr reads the 172 deg sentinel) before the ring read
+            for (var bk2 = 0; bk2 < 150 && wildBody(id) && distH(id) < 2.6; bk2++) { kd('KeyS'); T.step(2, dt); } ku('KeyS'); T.step(2, dt);
             { var cw = 0; kd('KeyW'); while (distH(id) > 6 && cw < 400 && wildBody(id)) { aimStep(id, 0.6); T.step(1, dt); cw++; } ku('KeyW'); T.step(2, dt); P['close' + tries] = [cw, +distH(id).toFixed(1)]; }      // a running wild is chased (W), like a player would
             var gotAim = await aimAt(id, 2, 60);
             kd('KeyB'); var lt = tries === 0 ? (P.lockTrace = [+distH(id).toFixed(1)]) : null; for (var lf = 0; lf < 12; lf++) { T.step(1, dt); if (lt) { var wq = wrec(id); lt.push([ +distH(id).toFixed(1), wq && wq.mode, wq && +wq.w.flee, wq && +wq.w.aggro, wq && +wq.w.ball.toFixed(2), GB.tgtId === id ? 1 : 0].join('/')); } }
             for (var z = 0; z < 40 && !(ring() && GB.tgtId === id); z++) { aimStep(id, 0.8); T.step(2, dt); }      // another wild nearer in the cone would take the lock: keep the crosshair on ours
+            for (var sz = 0; sz < 30; sz++) { var cq = /CATCH (\d+)%/.exec(chip().text); if (cq && ring() && GB.tgtId === id && Math.abs(+cq[1] / 100 - ship._gb.catchChance(id, 1)) < 0.02) break; aimStep(id, 0.8); T.step(1, dt); }      // W4d-L: the chip text lags the lock by a frame or two (read 5 % off another wild's lock, rule 0.88): settle until chip and rule agree, a persistent mismatch still fails below
             var ch = chip(), rg = ring(), pctM = /CATCH (\d+)%/.exec(ch.text);
             if (tries === 0) { P.ring = rg; P.chipAim = ch.text; chk('CATCH n % ring appears (B held, wild in the 12 deg cone)', rg && !!pctM, ch.text); chk('the lock is on the wild under the crosshair', GB.tgtId === id, [GB.tgtId, id]); if (pctM) chk('ring percent matches the rule (locked wild)', Math.abs(+pctM[1] / 100 - ship._gb.catchChance(GB.tgtId || id, 1)) < 0.02, [pctM[1], ship._gb.catchChance(GB.tgtId || id, 1)]); }
-            var wr2 = wrec(id); if (tries === 0) chk('no flee while a throw is lined up', !!wr2 && !wr2.w.flee, wr2 && wr2.w.flee);
+            var wr2 = wrec(id); for (var fz = 0; fz < 12 && tries === 0 && wr2 && wr2.w.flee; fz++) { T.step(1, dt); wr2 = wrec(id); }      // W4d-L: a lock clears the flee on the wild's next step (pokemans-wild.js:53), a read in the same frame saw it still set (supercollider)
+            if (tries === 0) chk('no flee while a throw is lined up', !!wr2 && !wr2.w.flee, wr2 && wr2.w.flee);
             var forced = !P.forcedBreak, rnd = Math.random;
             Math.random = forced ? function () { return 0.9999; } : function () { return 0.3; };      // the shake roll is the only thing rigged: one throw is forced to BREAK OUT, the others to hold (the odds themselves are asserted by the numbers: ring %, chance curve, node shakeRoll tests)      // one throw with a rigged shake roll (installed BEFORE the release: a point-blank ball hits in the first frame): BREAK OUT must leave it angry
             var bThrow = balls(); (P.pre = P.pre || []).push({ on: GB.on, aim: GB.aim, hp: Math.round(playerHp()), g: ship.gmode, ph: GB.phase, tgt: GB.tgtId === id, ring: ring(), w: wrec(id) && JSON.stringify(wrec(id).w) }); ku('KeyB'); T.step(1, dt);

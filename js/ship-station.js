@@ -72,7 +72,28 @@ void main(){
 
 // ── merged vertex-coloured soup (positions + colours + normals) ──
 // Boxes go through ship-look.js bevelTemplate (rounded, smooth normals, cached by dims + radius) when every side is >= BEVEL_MIN L; thinner strips / panels stay plain boxes (flat normals).
-const BEVEL_MIN = 0.4, BEVEL_MAX = 0.06;      // L (the station is modelled in ship lengths)
+const FLAT = 0.0015;      // W4d-W: top of every painted deck line / disc (L)
+const BEVEL_MIN = 0.4, BEVEL_MAX = 0.06, BEVEL_BIG = 0.18;      // BEVEL_BIG (W4d-W): slabs / walls / bezels >= 1 L thick get a visible round edge      // L (the station is modelled in ship lengths)
+// W4d-W: ship-look.js rboxEmit (m = 1) spans each corner octant from the face's far corner to the flat region's NEAR corner, so on a long slab the top / wall faces became a hip roof (deck 0.005-0.021 L under the flat y = 0,
+// hangar walls bulging). This builds the rounded box with a real flat middle: 4 (m = 1) or 6 (m = 2) lines per axis, welded smooth normals on the arcs, cached by dims + radius + seg.
+const FULLBOX = new Map();
+function fullBox(w, h, d, r, seg) {
+  const key = [w, h, d, r, seg].map((v) => Math.round(v * 1000)).join('|'); let tp = FULLBOX.get(key); if (tp) return tp;
+  const hs = [w / 2, h / 2, d / 2], pos = [], nrm = [], rr = Math.min(r, hs[0] * 0.999, hs[1] * 0.999, hs[2] * 0.999);
+  const line = (hh) => { const lo = []; for (let k = seg; k >= 0; k--) lo.push(-(hh - rr) - rr * Math.tan(Math.PI / 4 * k / seg)); return lo.concat(lo.map((x) => -x).reverse()); };
+  const pt = (ax, sg, iu, iv, U, V) => {
+    const P = [0, 0, 0]; P[ax] = sg * hs[ax]; P[(ax + 1) % 3] = U[iu]; P[(ax + 2) % 3] = V[iv];
+    const n = [0, 0, 0], q = [0, 0, 0]; for (let i = 0; i < 3; i++) { const e = hs[i] - rr, c = Math.max(-e, Math.min(e, P[i])); n[i] = P[i] - c; q[i] = c; }
+    const l = Math.hypot(n[0], n[1], n[2]) || 1; for (let i = 0; i < 3; i++) { n[i] /= l; q[i] += rr * n[i]; }
+    return [q, n];
+  };
+  for (let ax = 0; ax < 3; ax++) { const U = line(hs[(ax + 1) % 3]), V = line(hs[(ax + 2) % 3]);
+    for (const sg of [-1, 1]) for (let iu = 0; iu + 1 < U.length; iu++) for (let iv = 0; iv + 1 < V.length; iv++) {
+      const A = pt(ax, sg, iu, iv, U, V), B = pt(ax, sg, iu + 1, iv, U, V), C = pt(ax, sg, iu + 1, iv + 1, U, V), D = pt(ax, sg, iu, iv + 1, U, V);
+      for (const t of (sg > 0 ? [[A, B, C], [A, C, D]] : [[A, C, B], [A, D, C]])) for (const v of t) { pos.push(...v[0]); nrm.push(...v[1]); }
+    } }
+  tp = { pos: new Float32Array(pos), nrm: new Float32Array(nrm) }; FULLBOX.set(key, tp); return tp;
+}
 function makeSoup(T) {
   const pos = [], col = [], nrm = [], c = new T.Color(), v = new T.Vector3(), m = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler(), s = new T.Vector3(), p = new T.Vector3(), nv = new T.Vector3(), ones = new T.Vector3(1, 1, 1);
   const unit = new T.BoxGeometry(1, 1, 1).toNonIndexed().attributes.position.array;
@@ -91,7 +112,7 @@ function makeSoup(T) {
     cbox(w, h, d, cx, cy, cz, hex, br = 1, rx = 0, ry = 0, rz = 0) {
       e.set(rx, ry, rz); q.setFromEuler(e); p.set(cx, cy, cz);
       if (Math.min(w, h, d) >= BEVEL_MIN) {
-        const tp = bevelTemplate(w, h, d, Math.min(BEVEL_MAX, 0.3 * Math.min(w, h, d)), 1), P = tp.pos, N = tp.nrm; m.compose(p, q, ones); c.set(hex);
+        const rr0 = Math.min(Math.min(w, h, d) >= 1 ? BEVEL_BIG : BEVEL_MAX, 0.3 * Math.min(w, h, d)), tp = soup.full && (Math.max(w, h, d) > 6 || Math.min(w, h, d) >= 1) ? fullBox(w, h, d, rr0, 1) : bevelTemplate(w, h, d, rr0, 1), P = tp.pos, N = tp.nrm; m.compose(p, q, ones); c.set(hex);
         for (let i = 0; i < P.length; i += 3) { v.set(P[i], P[i + 1], P[i + 2]).applyMatrix4(m); pos.push(v.x, v.y, v.z); nv.set(N[i], N[i + 1], N[i + 2]).applyQuaternion(q); nrm.push(nv.x, nv.y, nv.z); col.push(c.r * br, c.g * br, c.b * br); }
         return;
       }
@@ -299,6 +320,7 @@ export function createStation(engine, L, opts) {
     const k = Math.max(1, lenL / 300), kw = Math.pow(k, 0.95);
     const cy = 2.4, WO = HW + 1.0;                 // spine centre height, hangar outer half width
     // ── hangar shell ──
+    B.full = true;                                                                // W4d-W: hangar shell + bezel use true flat-middle rounded boxes (the hip-roof template only suits small boxes)
     B.bx(-WO, WO, -1.0, 0, zR - 1, zF, C.floor, 0.8);                           // floor slab (walkable top)
     B.bx(-WO, -HW, 0, HH + 1, zR - 1, zF, C.wall); B.bx(HW, WO, 0, HH + 1, zR - 1, zF, C.wall);
     B.bx(-WO, WO, HH, HH + 1, zR - 1, zF, C.wall, 0.8);                              // ceiling (B-A13: the hangar is two tones, wall + floor, plus the accent)
@@ -316,22 +338,24 @@ export function createStation(engine, L, opts) {
     B.bx(-WO - 0.6, WO + 0.6, -1.4, -1.0, zF - 1.2, zF + 0.4, C.hull3);
     E.bx(-HW - 0.12, -HW + 0.02, 0, HH, zF + 0.41, zF + 0.5, C.mag); E.bx(HW - 0.02, HW + 0.12, 0, HH, zF + 0.41, zF + 0.5, C.mag);
     E.bx(-HW, HW, HH - 0.14, HH, zF + 0.41, zF + 0.5, C.mag); E.bx(-HW, HW, 0, 0.14, zF + 0.41, zF + 0.5, C.mag);
+    B.full = false;
     // apron lip + landing guide beams
     B.bx(-HW - 0.4, HW + 0.4, -0.5, 0, zF + 0.4, zF + 8, C.hull2);
-    E.bx(-HW, -HW + 0.18, 0.0, 0.05, zF + 0.4, zF + 8, C.mag); E.bx(HW - 0.18, HW, 0.0, 0.05, zF + 0.4, zF + 8, C.mag);
-    E.bx(-0.08, 0.08, 0.0, 0.05, zF + 0.4, zF + 8, C.mag);
+    E.bx(-HW, -HW + 0.18, 0.0, FLAT, zF + 0.4, zF + 8, C.mag); E.bx(HW - 0.18, HW, 0.0, FLAT, zF + 0.4, zF + 8, C.mag);
+    E.bx(-0.08, 0.08, 0.0, FLAT, zF + 0.4, zF + 8, C.mag);
     // ceiling light panels, floor lane lines, pad rings
     for (let z = zR + 2; z < zF - 1; z += 4.2) { E.bx(-1.1, 1.1, HH - 0.06, HH, z, z + 1.6, C.white, 0.9); }      // one white panel row (the cyan side panels are gone)
-    E.bx(-HW + 0.3, -HW + 0.38, 0.0, 0.04, zR + 0.5, zF - 0.3, C.mag, 0.8); E.bx(HW - 0.38, HW - 0.3, 0.0, 0.04, zR + 0.5, zF - 0.3, C.mag, 0.8);
-    E.bx(-0.06, 0.06, 0.0, 0.04, zR + 0.5, zF - 0.3, C.mag, 0.6);
+    // W4d-W: painted lines are flat on the deck (top 0.0015 L = 0.017 H, inside the 0.02 H B3 limit); they were 0.04 L (0.44 H) ridges the walker stood inside
+    E.bx(-HW + 0.3, -HW + 0.38, 0.0, FLAT, zR + 0.5, zF - 0.3, C.mag, 0.8); E.bx(HW - 0.38, HW - 0.3, 0.0, FLAT, zR + 0.5, zF - 0.3, C.mag, 0.8);
+    E.bx(-0.06, 0.06, 0.0, FLAT, zR + 0.5, zF - 0.3, C.mag, 0.6);
     
     // pads
     padLocal = [new T.Vector3(-1.7, 0.25, zF - 8), new T.Vector3(1.7, 0.25, zF - 8), new T.Vector3(-1.7, 0.25, zF - 16), new T.Vector3(1.7, 0.25, zF - 16)];
     padLocal.forEach((p) => {
-      B.shape(new T.CylinderGeometry(1.15, 1.25, 0.12, 18), C.wall,  new T.Matrix4().makeTranslation(p.x, 0.06, p.z));
-      const tm = new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(p.x, 0.14, p.z));
-      E.shape(new T.TorusGeometry(1.0, 0.05, 5, 24), C.mag, tm);
-      E.bx(p.x - 0.5, p.x + 0.5, 0.12, 0.15, p.z - 0.03, p.z + 0.03, C.mag, 0.8); E.bx(p.x - 0.03, p.x + 0.03, 0.12, 0.15, p.z - 0.5, p.z + 0.5, C.mag, 0.8);
+      B.shape(new T.CylinderGeometry(1.15, 1.25, 0.002, 28), C.wall,  new T.Matrix4().makeTranslation(p.x, -0.0006, p.z));      // W4d-W: flush painted disc (was a 0.12 L = 1.3 H drum the walker stood inside)
+      const tm = new T.Matrix4().makeScale(1, 1, 0.03).premultiply(new T.Matrix4().makeRotationX(Math.PI / 2)).premultiply(new T.Matrix4().makeTranslation(p.x, 0, p.z));
+      E.shape(new T.TorusGeometry(1.0, 0.05, 6, 40), C.mag, tm);
+      E.bx(p.x - 0.5, p.x + 0.5, 0.0, FLAT, p.z - 0.03, p.z + 0.03, C.mag, 0.8); E.bx(p.x - 0.03, p.x + 0.03, 0.0, FLAT, p.z - 0.5, p.z + 0.5, C.mag, 0.8);
       for (let k = 0; k < 8; k++) { const a = k / 8 * 6.2832 + 0.39; lt(p.x + Math.cos(a) * 1.1, 0.22, p.z + Math.sin(a) * 1.1, 0.07, C.mag, 4, k / 8, 0.5); }
     });
     // ── store zone (left wall), map pedestal (right wall), clerk ──
@@ -353,8 +377,8 @@ export function createStation(engine, L, opts) {
     // ── shipyard alcove (back wall): two display pads + sign; bounties screen ──
     const yx = [-2.8, 2.8], yz = zR + 3.2;
     yx.forEach((px, i) => {
-      B.shape(new T.CylinderGeometry(1.5, 1.6, 0.18, 20), C.wall, new T.Matrix4().makeTranslation(px, 0.09, yz));
-      E.shape(new T.TorusGeometry(1.35, 0.05, 5, 28), C.mag, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(px, 0.2, yz)));
+      B.shape(new T.CylinderGeometry(1.5, 1.6, 0.002, 32), C.wall, new T.Matrix4().makeTranslation(px, -0.0006, yz));
+      E.shape(new T.TorusGeometry(1.35, 0.05, 6, 44), C.mag, new T.Matrix4().makeScale(1, 1, 0.03).premultiply(new T.Matrix4().makeRotationX(Math.PI / 2)).premultiply(new T.Matrix4().makeTranslation(px, 0, yz)));
       B.bx(px - 1.5, px + 1.5, 0, 3.2, zR + 0.01, zR + 0.06, C.hull3);
       E.bx(px - 1.5, px + 1.5, 3.2, 3.26, zR + 0.06, zR + 0.1, C.cyan, 0.8);
       lt(px, 0.24, yz + 1.4, 0.09, C.mag, 4, i * 0.5, 0.5);
@@ -531,7 +555,7 @@ export function createStation(engine, L, opts) {
     }
     // place the store against the left wall, glass front facing +x
     ss.group.scale.setScalar(STORE_S); ss.group.rotation.set(0, Math.PI / 2, 0);
-    ss.group.position.set(-HW + (STORE_DIMS.compact.halfD + 0.8) * STORE_S, 0, cz); ss.group.updateMatrix(); ss.group.updateMatrixWorld(true);
+    ss.group.position.set(-HW + (STORE_DIMS.compact.halfD + 0.8) * STORE_S, -STORE_DIMS.floorY * STORE_S, cz); ss.group.updateMatrix(); ss.group.updateMatrixWorld(true);      // W4d-W: the store floor top (floorY units) sits ON the deck, it stood 0.19 H above it
     ss.interior.setMatrix(ss.group.matrix, STORE_S);
     ss.crowd.frame = ss.group.matrixWorld;                       // NPC .pos come out in WORLD space
     // push the store's walls / shelves into the deck colliders (station-local L, axis aligned: the yaw is 90 degrees)
@@ -540,7 +564,7 @@ export function createStation(engine, L, opts) {
     // Q14b POKEMANS CVS: right wall beside the trade terminal, windows facing -x into the hangar
     if (!cvp) { cvp = createCvsProp(T, ss.assets); group.add(cvp.group); st.interior.cvs = { id: 'station-cvs', name: 'POKEMANS CVS', pos: new T.Vector3(), reviveWin: new T.Vector3(), healWin: new T.Vector3(), radius: 0, localRevive: new T.Vector3(), localHeal: new T.Vector3() }; }
     cvp.group.scale.setScalar(STORE_S); cvp.group.rotation.set(0, -Math.PI / 2, 0);
-    cvp.group.position.set(HW - 0.08 - 2.85 * STORE_S, 0, cz - 2.0); cvp.group.updateMatrix(); cvp.group.updateMatrixWorld(true);
+    cvp.group.position.set(HW - 0.08 - 2.85 * STORE_S, -0.2 * STORE_S, cz - 2.0); cvp.group.updateMatrix(); cvp.group.updateMatrixWorld(true);
     transformBoxes(T, cvp.walls.filter((w) => w.name !== 'floorInside'), cvp.group.matrix).forEach((w) => st.deck.walls.push({ name: 'cvs-' + w.name, min: w.min, max: w.max, field: false }));
     st.interior.cvs.localRevive.copy(cvp.reviveLocal).applyMatrix4(cvp.group.matrix); st.interior.cvs.localRevive.y = 0;
     st.interior.cvs.localHeal.copy(cvp.healLocal).applyMatrix4(cvp.group.matrix); st.interior.cvs.localHeal.y = 0;

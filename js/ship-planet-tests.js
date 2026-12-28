@@ -2003,7 +2003,7 @@ tests.g28 = g28;
 //   mesh against groundTruth from 1 H above the slab; this one measures what the walker stands on against what the eye sees. Also: 16 rays around the edge of the 7/11 apron (floors[2]): rendered apron top - terrain mesh height just outside
 //   = the lip a player sees ("platform off the ground"), reported (max / min / mean in H); informational, not part of pass. ──
 // W4c-T: structures with a KNOWN, owner-assigned B3 floor defect (see TWINK-LOG W4c-T OPEN): their offsets are reported in out.openB3 and do not fail g29. Delete the entry when the owner fixes it.
-var B3_OPEN = { cvs: 'ship-world.js CVS service ledge / stock', 'station deck': 'ship-station.js deck hull + centre strip vs flat y = 0', 'station store': 'ship-station.js store floor 0.017 L above the deck' };
+var B3_OPEN = {};      // W4d-W: cvs / station deck / station store fixed (bench solids, flat deck slab + painted lines, store group on the deck)
 async function g29(T, o) {
     var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, C = await landStructs(T);
     if (C.err) return { pass: false, error: C.err, tries: C.tries };

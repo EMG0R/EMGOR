@@ -25,6 +25,11 @@ test('CVS: roof solid + solid service counters (g29 CVS ledge, camera containmen
   assert.equal(led.length, 2);
   for (const l of led) { assert.ok(l.min[1] <= 0.2 + 1e-6, 'ledge reaches the lot (no gap under it)'); assert.ok(l.max[1] >= 1.3, 'ledge top at the old 1.34 m'); }
 });
+test('CVS: the two lot benches are registered solids (W4d-W: feet stood 0.27 H inside the drawn top at 4.5, 7.8)', () => {
+  const b = cvsG.walls.filter((w) => /^bench/.test(w.name));
+  assert.equal(b.length, 2);
+  for (const w of b) { assert.ok(w.min[1] <= 0.2 + 1e-6 && w.max[1] >= 0.68, 'bench solid spans lot to the drawn top 0.69'); assert.ok(w.max[0] - w.min[0] >= 1.09 && w.max[2] - w.min[2] >= 1.09, 'footprint = the drawn 1.1 m top'); }
+});
 test('Burger House: door 2.2 H tall (lintel starts >= 2.2 H over the floor), ceiling unchanged 2.8 H', () => {
   const lin = burgerG.walls.find((w) => w.name === 'lintel'), back = burgerG.walls.find((w) => w.name === 'back');
   assert.ok((lin.min[1] - 0.2) / HMET >= 2.2 - 1e-6, 'door height ' + ((lin.min[1] - 0.2) / HMET).toFixed(3) + ' H');

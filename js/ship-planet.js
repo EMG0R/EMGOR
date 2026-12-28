@@ -401,6 +401,8 @@ var INST_FRAG = [
 
 var FLORA_FRAG = INST_FRAG.replace('varying vec3 vCol;', 'uniform float uGlow; uniform float uBioN; varying vec3 vBio; varying vec3 vLP; varying float vTop; varying vec3 vCol;')
     .replace('vec3 col = litHemiKey(vCol, N, uUpW, uLightDir, uFogCol, uNightF);', 'vec3 col = litHemiKey(vCol, N, uUpW, uLightDir, uFogCol, uNightF); float bsp = smoothstep(0.5, 0.72, sin(vLP.x * 13.0 + vLP.y * 9.0) * sin(vLP.z * 11.0 - vLP.y * 7.0) * 0.5 + 0.5); float bk = max(vBio.r, max(vBio.g, vBio.b)) * uBioN * (0.3 + 0.7 * bsp); col = mix(col, vBio * (1.2 + 0.5 * bsp), min(bk, 0.92));');
+// W4d-W: rocks take the bio tint as one soft wash (the flora spot pattern sin*sin read as hexagon blotches on the stone, W4c-T rows 03 / 16 / 17)
+var ROCK_FRAG = FLORA_FRAG.replace(/float bsp = [^;]*;/, 'float bsp = 0.55;');
 var FLORA_VERT = [
     'attribute float aVar; attribute float aPart; attribute float aSel; attribute vec3 aCol; attribute vec3 aBio;',
     'uniform float uFadeA; uniform float uFadeB; uniform float uNearA; uniform float uNearB; uniform vec3 uTrunk; uniform float uTrunkOn;',
@@ -1188,7 +1190,7 @@ function hash01(i, j, k, s) {
 function nodeSeed(node) { var s = 0, id = String(node.id); for (var i = 0; i < id.length; i++) s = (Math.imul(s, 31) + id.charCodeAt(i)) | 0; return s; }
 function col3(c) { return c && c.r !== undefined ? [c.r, c.g, c.b] : [c.x, c.y, c.z]; }
 function col3o(c, o) { if (c && c.r !== undefined) { o[0] = c.r; o[1] = c.g; o[2] = c.b; } else { o[0] = c.x; o[1] = c.y; o[2] = c.z; } return o; }
-var Q_GRID = [64, 96, 128, 128], Q_FLORA = [150, 300, 500, 700], Q_CREAT = [10, 20, 40, 40], Q_ROCK = [150, 250, 400, 400];
+var Q_GRID = [64, 96, 128, 128], Q_FLORA = [150, 300, 500, 700], Q_CREAT = [10, 20, 40, 40], Q_ROCK = [150, 250, 330, 330];
 
 // palette -> surface look: 0 rocky (reds / oranges / browns), 1 lush (greens / teals), 2 icy (blues / violets / pale)
 export function lookFromPalette(lo, hi) {
@@ -1351,8 +1353,8 @@ function creatGB() {
 }
 function rockGB() {
         var rk = new GeoBuilder();
-        rk.sphere(0, 0.36, 0, 0.8, 0.36, 0.62, 10, 6, 0, Math.PI, 0, 1, 0, 0, 0);        // W2-P A2: two smooth rounded forms, both with the bottom at y = 0 (sunk 0.1 H by the seeding): 0 a low boulder
-        rk.sphere(0, 0.5, 0, 0.5, 0.5, 0.44, 10, 6, 0, Math.PI, 1, 1, 0, 0, 0);          // 1 a taller egg; sizes come from the instance scale
+        rk.sphere(0, 0.36, 0, 0.8, 0.36, 0.62, 10, 6, 0, Math.PI, 0, 1, 0, 0, 0);        // W2-P A2: two smooth rounded forms, both with the bottom at y = 0 (sunk 0.1 H by the seeding): 0 a low boulder (W4d-W: boulder 10x6 kept, egg 10x6 -> 12x8; both welded-normal smooth; tier 2/3 cap 400 -> 330 to hold the 400k scene budget)
+        rk.sphere(0, 0.5, 0, 0.5, 0.5, 0.44, 12, 8, 0, Math.PI, 1, 1, 0, 0, 0);          // 1 a taller egg; sizes come from the instance scale
     return rk;
 }
 function sporeGB() {
@@ -1615,7 +1617,7 @@ export function createPlanetSurface(engine, L) {
         a.rockBio = new THREE.InstancedBufferAttribute(new Float32Array(ROCK_MAX * 3), 3); rg.setAttribute('aBio', a.rockBio);
         a.rockU = { uFadeA: { value: 90 * L }, uFadeB: { value: 150 * L }, uNearA: { value: 1.6 }, uNearB: { value: 3.0 }, uGlow: { value: 0 }, uBioN: SH.uBio, uLightDir: SH.uLightDir, uFogCol: SH.uFogCol, uFogK: SH.uFogK, uUpW: SH.uUpW, uNightF: SH.uNight, uTrunk: { value: new THREE.Color(0.2, 0.2, 0.2) }, uTrunkOn: { value: 0 } };
         a.rocks = new THREE.InstancedMesh(rg, new THREE.ShaderMaterial({
-            uniforms: a.rockU, vertexShader: FLORA_VERT, fragmentShader: FLORA_FRAG, side: THREE.DoubleSide, toneMapped: false
+            uniforms: a.rockU, vertexShader: FLORA_VERT, fragmentShader: ROCK_FRAG, side: THREE.DoubleSide, toneMapped: false
         }), ROCK_MAX);
         a.rocks.count = 0; a.rocks.frustumCulled = false; a.rocks.renderOrder = 2;
         a.rocks.onBeforeRender = syncRide; a.ride.add(a.rocks);

@@ -558,7 +558,7 @@ function buildCvsGeoms(T, mat) {
   E.box(8.3, 0.14, 0.14, 0, 4.0 + RS, 0.2, RED); E.box(8.3, 0.14, 0.14, 0, 6.7 + RS, 0.2, RED); E.box(0.14, 2.8, 0.14, -4.1, 4.0 + RS, 0.2, RED); E.box(0.14, 2.8, 0.14, 4.1, 4.0 + RS, 0.2, RED);
   B.pillar(0.17, 6.2, 7.2, 0.2, 5.5, RED, 'dome', 10); B.rbox(2.0, 2.0, 0.3, 7.2, 5.9, 5.5, MB, 0.14, 0, 1, 1);
   E.box(1.5, 0.45, 0.1, 7.2, 6.9, 5.68, RED); E.box(0.45, 1.5, 0.1, 7.2, 6.4, 5.68, RED);          // lit cross on the pylon (vertical + horizontal arm)
-  for (const [tx, tz] of [[-5.5, 7.6], [4.6, 8.2]]) { B.rbox(1.1, 0.14, 1.1, tx, 0.55, tz, WH, 0.06, 0, 1, 1); B.box(0.16, 0.35, 0.16, tx, 0.2, tz, MB); }   // two waiting benches' tops
+  for (const [tx, tz] of [[-5.5, 7.6], [4.6, 8.2]]) { B.rbox(1.1, 0.14, 1.1, tx, 0.55, tz, WH, 0.06, 0, 1, 1); B.box(0.16, 0.35, 0.16, tx, 0.2, tz, MB); rec('bench' + (tx < 0 ? 'L' : 'R'), 1.1, 0.49, 1.1, tx, 0.2, tz); }   // two waiting benches' tops; W4d-W: registered solids (the feet stood 0.27 H inside the drawn top at structure-local 4.5, 7.8)
   return { body: B.geometry(), emi: E.geometry(), roof: roofAttrs(T, R.geometry(), 0, 0, 5, 3, 3.6), tris: B.tris() + E.tris() + R.tris(), walls, floors: [{ x0: -8, x1: 8, z0: -4.4, z1: 9.6, top: 0.2 }], signShift: RS };
 }
 function cvsSignTexture(T) {
