@@ -68,3 +68,30 @@ test('A1: materials stay inside the pinned family (a, b are mixes of the planet\
     assert.equal(m.accent, f.acc);
   }
 });
+
+// ── W3-L: planet spec materials reach ship-world (7/11, Burger House, CVS). createWorld needs a real THREE.Group (not in the stub), so: the ship.js hook text, the builders' colours, tonesFor. ──
+import { loadThree } from './_three-env.mjs';
+{
+  const { THREE } = await loadThree();
+  const WW = await import('../../js/ship-world.js'), DV = WW._dev;
+  const mat = { a: 0x336699, b: 0x224466, accent: 0x11FF22 }, mt = WW.tonesFor(mat), dflt = WW.tonesFor(null);
+  const hexSet = (g) => { const c = g.attributes.color.array, set = new Set(); for (let i = 0; i < c.length; i += 3) set.add(((Math.round(c[i] * 255) << 16) | (Math.round(c[i + 1] * 255) << 8) | Math.round(c[i + 2] * 255))); return set; };
+  const kinds = { '7/11': (m) => DV.buildStoreGeomsH(THREE, { dims: DV.PD, mat: m }), 'Burger House': (m) => DV.buildBurgerGeoms(THREE, m), CVS: (m) => DV.buildCvsGeoms(THREE, m) };
+  for (const k of Object.keys(kinds)) test(`${k} builder takes the spec materials (wall, floor, accent) and drops the static ones`, () => {
+    const withM = kinds[k](mat), body = hexSet(withM.body), emi = hexSet(withM.emi), all = new Set([...body, ...emi]), base = kinds[k](null), baseAll = new Set([...hexSet(base.body), ...hexSet(base.emi)]);
+    assert.ok(body.has(mt.wall) && body.has(mt.floor), 'wall + floor roles in the body');
+    assert.ok(all.has(mt.accent), 'accent role present');
+    assert.ok(!all.has(dflt.accent) && !all.has(dflt.wall), 'no static accent / wall left');
+    assert.ok(baseAll.has(dflt.accent) || baseAll.has(dflt.wall), 'no-spec build still uses the static roles');
+  });
+  test('tonesFor: spec -> distinct roles keyed by the three colours; null -> static', () => {
+    assert.notEqual(mt.key, dflt.key); assert.equal(mt.accent, mat.accent); assert.notEqual(mt.wall, mt.floor);
+    assert.equal(WW.tonesFor({ a: 1, b: 2 }).key, 'dusk', 'incomplete spec falls back');
+  });
+  test('ship.js createWorld hands the spec materials to ship-world (mods.materialsFor)', () => {
+    const src = fs.readFileSync(new URL('../../js/ship.js', import.meta.url), 'utf8');
+    assert.ok(/materialsFor:\s*function\s*\(nd\)\s*\{\s*var sp = specOf\(nd\);\s*return sp && sp\.materials;/.test(src));
+    const w = fs.readFileSync(new URL('../../js/ship-world.js', import.meta.url), 'utf8');
+    assert.ok(/mods\.materialsFor\(nd\)/.test(w) && /rethemeAssets\(matSpec\(node\)\)/.test(w), 'world.attach rebuilds the assets for a new planet palette');
+  });
+}

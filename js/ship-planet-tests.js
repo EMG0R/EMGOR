@@ -2029,21 +2029,29 @@ async function g29(T, o) {
         });
         out.checked.push(S.name); if (worst > out.floorWorstH) out.floorWorstH = worst;
         out.perStruct.push({ name: S.name, points: n, skippedUnderSolids: skipped, worstH: +worst.toFixed(4), worstAt: worstAt, hit: hitNames });
-        if (S.name.indexOf('7/11') === 0 && S.rects.length >= 3 && !out.lip) {      // 16 rays around the apron (floors[2]) edge
-            var ap = S.rects[2], per = 2 * ((ap.x1 - ap.x0) + (ap.z1 - ap.z0)), lips = [], rows = [];
-            for (var k = 0; k < 16; k++) {
-                var s0 = (k + 0.5) / 16 * per, wx = ap.x1 - ap.x0, wz = ap.z1 - ap.z0, ex, ez, nx = 0, nz = 0;      // walk the perimeter: z0 edge, x1 edge, z1 edge, x0 edge
-                if (s0 < wx) { ex = ap.x0 + s0; ez = ap.z0; nz = -1; } else if (s0 < wx + wz) { ex = ap.x1; ez = ap.z0 + (s0 - wx); nx = 1; } else if (s0 < 2 * wx + wz) { ex = ap.x1 - (s0 - wx - wz); ez = ap.z1; nz = 1; } else { ex = ap.x0; ez = ap.z1 - (s0 - 2 * wx - wz); nx = -1; }
-                var inX = ex - nx * 0.15 * mm, inZ = ez - nz * 0.15 * mm, outX = ex + nx * 0.15 * mm, outZ = ez + nz * 0.15 * mm;      // 0.15 H inside the edge (apron top) and 0.15 H outside (terrain)
-                if (S.rects.some(function (r2, ri) { return ri !== 2 && outX >= r2.x0 && outX <= r2.x1 && outZ >= r2.z0 && outZ <= r2.z1; })) continue;      // that side meets the building / another slab
-                dir.set(inX, ap.top, inZ).applyMatrix4(S.M); var l1 = dir.length(); dir.multiplyScalar(1 / l1);
-                org.copy(dir).multiplyScalar(l1 + H).applyMatrix4(grp.matrixWorld); dw.copy(dir).negate().transformDirection(grp.matrixWorld);
-                var ah = downHit(org, dw); if (!ah) continue; hp.copy(ah.point); grp.worldToLocal(hp); var apTop = hp.length();
-                dir.set(outX, ap.top, outZ).applyMatrix4(S.M); var l2 = dir.length(); dir.multiplyScalar(1 / l2); var terr = ps.meshFloorLocal(dir.x, dir.y, dir.z);
-                lips.push((apTop - terr) / H); rows.push([+ex.toFixed(1), +ez.toFixed(1), +((apTop - terr) / H).toFixed(3)]);
+        if (S.name.indexOf('7/11') === 0 && S.rects.length >= 3 && !out.lip) {      // W3-L: 16 rays around the apron (floors[2]) edge + 8 around each parking slab (floors[3..5]); apron and slabs share the ONE lip rule
+            function edgeLip(rc2, ri, nRay) {
+                var per = 2 * ((rc2.x1 - rc2.x0) + (rc2.z1 - rc2.z0)), same = [], step = [], rows = [], wx = rc2.x1 - rc2.x0, wz = rc2.z1 - rc2.z0;
+                for (var k = 0; k < nRay; k++) {
+                    var s0 = (k + 0.5) / nRay * per, ex, ez, nx = 0, nz = 0;      // walk the perimeter: z0 edge, x1 edge, z1 edge, x0 edge
+                    if (s0 < wx) { ex = rc2.x0 + s0; ez = rc2.z0; nz = -1; } else if (s0 < wx + wz) { ex = rc2.x1; ez = rc2.z0 + (s0 - wx); nx = 1; } else if (s0 < 2 * wx + wz) { ex = rc2.x1 - (s0 - wx - wz); ez = rc2.z1; nz = 1; } else { ex = rc2.x0; ez = rc2.z1 - (s0 - 2 * wx - wz); nx = -1; }
+                    var inX = ex - nx * 0.15 * mm, inZ = ez - nz * 0.15 * mm, outX = ex + nx * 0.15 * mm, outZ = ez + nz * 0.15 * mm;      // 0.15 H inside the edge (drawn top) and 0.15 H outside (terrain)
+                    if (S.rects.some(function (r2, r2i) { return r2i !== ri && outX >= r2.x0 && outX <= r2.x1 && outZ >= r2.z0 && outZ <= r2.z1; })) continue;      // that side meets the building / another slab
+                    dir.set(inX, rc2.top, inZ).applyMatrix4(S.M); var l1 = dir.length(); dir.multiplyScalar(1 / l1);
+                    org.copy(dir).multiplyScalar(l1 + H).applyMatrix4(grp.matrixWorld); dw.copy(dir).negate().transformDirection(grp.matrixWorld);
+                    var ah = downHit(org, dw); if (!ah) continue; hp.copy(ah.point); grp.worldToLocal(hp); var topIn = hp.length();
+                    var terrIn = ps.meshFloorLocal(dir.x, dir.y, dir.z);      // SAME point: drawn top - terrain mesh at that very spot (the skin / slab offset itself)
+                    dir.set(outX, rc2.top, outZ).applyMatrix4(S.M); var l2 = dir.length(); dir.multiplyScalar(1 / l2); var terrOut = ps.meshFloorLocal(dir.x, dir.y, dir.z);      // 0.3 H away (informational: includes the pad-plane slope)
+                    same.push((topIn - terrIn) / H); step.push((topIn - terrOut) / H); rows.push([+ex.toFixed(1), +ez.toFixed(1), +((topIn - terrIn) / H).toFixed(3), +((topIn - terrOut) / H).toFixed(3)]);
+                }
+                if (!same.length) return { rays: 0, note: 'no free edge sampled' };
+                var mx = Math.max.apply(0, same), mn = Math.min.apply(0, same);
+                return { rays: same.length, maxH: +mx.toFixed(3), minH: +mn.toFixed(3), meanH: +(same.reduce(function (a, b) { return a + b; }, 0) / same.length).toFixed(3), stepMaxH: +Math.max.apply(0, step).toFixed(3), rows: rows };
             }
-            if (lips.length) out.lip = { rays: lips.length, maxH: +Math.max.apply(0, lips).toFixed(3), minH: +Math.min.apply(0, lips).toFixed(3), meanH: +(lips.reduce(function (a, b) { return a + b; }, 0) / lips.length).toFixed(3), rows: rows };
-            else out.lip = { rays: 0, note: 'no free apron edge sampled' };
+            out.lip = edgeLip(S.rects[2], 2, 16); out.parkLip = [];
+            for (var pk = 3; pk < S.rects.length && pk < 6; pk++) out.parkLip.push(edgeLip(S.rects[pk], pk, 8));
+            if (out.lip.rays && out.lip.maxH > 0.02) bad.push('apron lip ' + out.lip.maxH + ' H (same-point drawn top - terrain, limit 0.02)');
+            out.parkLip.forEach(function (pl, pi) { if (pl.rays && pl.maxH > 0.02) bad.push('parking slab ' + pi + ' lip ' + pl.maxH + ' H (same-point drawn top - terrain, limit 0.02)'); });
         }
     });
     out.bad = bad.slice(0, 40); out.nBad = bad.length; out.floorWorstH = +out.floorWorstH.toFixed(4);
@@ -2118,6 +2126,46 @@ async function g30(T, o) {
     return res;
 }
 tests.g30 = g30;
+
+// ── g31 (W3-L, W2-P OPEN 2): ground contrast at noon. Landed on the starter planet, sun pinned high (sunElev 0.9), 8 headings from the pad: rendered pixels of the near ground (<= 30 L) are split into PLAIN (within 0.6 H of the standing
+//   height) and HILL (> 4 H above it) by the terrain height under each pixel (ray march against ps.meshFloorLocal). Lab distance between the two mean colours / Lab distance of the planet's two materials (a vs a 0.9-mixed to b)
+//   should be >= 0.6 (REPORT-ONLY: `met` says whether it is; pass = the probe ran). Needs real pixels (`--render`); a black readback (headless without --render) skips with pass = true. Reports the numbers before / after any fog or ramp change. ──
+async function g31(T, o) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, cam = T.engine.camera, C = await landStructs(T);
+    if (C.err) return { pass: false, error: C.err, tries: C.tries };
+    var gen = await import('./ship-planet-gen.js'), el = T.engine.renderer.domElement, cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+    var node = ps.active, q = new THREE.Quaternion(), org = new THREE.Vector3(), d = new THREE.Vector3(), p = new THREE.Vector3(), v = new THREE.Vector3(), plain = [], hill = [], black = 0, seen = 0;
+    ps.sunElev = 0.9; T.step(60);
+    var up = hum.pos.clone().normalize(), base = new THREE.Vector3().crossVectors(up, new THREE.Vector3(0, 1, 0.01)).normalize();
+    for (var hd = 0; hd < 8; hd++) {
+        hum.hf.copy(base).applyAxisAngle(up, hd * Math.PI / 4); hum.face.copy(hum.hf); hum.pitch = 0.1; T.step(30);
+        T.step(1); cv.width = el.width; cv.height = el.height; cx.drawImage(el, 0, 0);      // same task as the render: the drawing buffer is still valid
+        cam.updateMatrixWorld(true); cam.updateProjectionMatrix(); q.copy(node.mesh.quaternion).invert(); org.copy(cam.position).sub(node.anchor.position).applyQuaternion(q);
+        for (var iy = -0.95; iy <= 0.45; iy += 0.05) for (var ix = -0.9; ix <= 0.9; ix += 0.06) {
+            v.set(ix, iy, 0.5).unproject(cam).sub(cam.position).normalize(); d.copy(v).applyQuaternion(q);
+            for (var t = 0.5 * L; t < 30 * L; t += 0.25 * L) {
+                p.copy(org).addScaledVector(d, t); var r = p.length(), g = ps.meshFloorLocal(p.x / r, p.y / r, p.z / r);
+                if (r > g) continue;
+                var hh = (g - hum.hr) / H, px = Math.round((ix + 1) / 2 * (el.width - 1)), py = Math.round((1 - iy) / 2 * (el.height - 1)), c = cx.getImageData(px, py, 1, 1).data; seen++;
+                if (c[0] + c[1] + c[2] === 0) { black++; break; }
+                if (Math.abs(hh) < 0.6) plain.push(c); else if (hh > 4) hill.push(c);
+                break;
+            }
+        }
+    }
+    var res = { planet: C.node.id.split('.').pop(), samples: seen, plain: plain.length, hill: hill.length };
+    if (!seen || black > seen * 0.9) { res.pass = true; res.skipped = 'black readback (run with --render)'; T.fly(); return res; }
+    function mean(a) { var s = [0, 0, 0]; a.forEach(function (c) { s[0] += c[0]; s[1] += c[1]; s[2] += c[2]; }); return s.map(function (x) { return x / a.length; }); }
+    function hex2(a) { return (Math.round(a[0]) << 16) | (Math.round(a[1]) << 8) | Math.round(a[2]); }
+    if (plain.length < 20 || hill.length < 20) { res.pass = true; res.skipped = 'no hill (> 4 H) within 30 L in 8 headings'; T.fly(); return res; }
+    var m = ps.materials(), mixed = (function () { var a = m.a, b = m.b, k = 0.9, r = ((a >> 16) & 255) * (1 - k) + ((b >> 16) & 255) * k, gg = ((a >> 8) & 255) * (1 - k) + ((b >> 8) & 255) * k, bb = (a & 255) * (1 - k) + (b & 255) * k; return hex2([r, gg, bb]); })();
+    res.renderedDE = +gen.labDist(hex2(mean(plain)), hex2(mean(hill))).toFixed(2); res.materialDE = +gen.labDist(m.a, mixed).toFixed(2); res.ratio = +(res.renderedDE / res.materialDE).toFixed(3);
+    res.plainRGB = mean(plain).map(Math.round); res.hillRGB = mean(hill).map(Math.round);
+    res.target = 0.6; res.met = res.ratio >= 0.6; res.pass = true;      // report-only until the shading stack is decided (TWINK-LOG W3-L): fog is f < 0.002 inside 30 L, the loss is slope -> cliff tone, the deep->a height ramp and the grazing atmo rim
+    ps.sunElev = null; T.fly();
+    return res;
+}
+tests.g31 = g31;
 
 // ── gF4 (B-A19 / D07 feel gates). 60 fps frames (dt 1/60). On foot beside the ship on the village planet:
 //   walk: W down -> |v| > 0 within 2 frames; W up from full speed -> |v| < 0.05 H/s within 6 frames; jump: Space -> airborne within 1 frame.

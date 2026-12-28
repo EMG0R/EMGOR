@@ -1805,6 +1805,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function villagePn(node) {             // the planetNode both villageSite (prediction) and createVillage (build) see: identical inputs -> identical site
         var pid = String(node.id), avoid = [], i;
         if (ps.outposts) for (i = 0; i < ps.outposts.length; i++) if (ps.outposts[i].dir) avoid.push(ps.outposts[i].dir.clone().normalize());
+        var bhw = world && world.node === node && world.burgerHouse;      // W3-L (W2-W OPEN 3): the Burger plaza lot is not a village site (same >= avoidNear keep-away as the pads); only known once the world is built, so a prediction made earlier simply cannot see it
+        if (bhw && bhw.pos && bhw.pos.lengthSq() > 1e-9) avoid.push(bhw.pos.clone().normalize());
         var o0 = ps.outposts && ps.outposts[0], pref = ps.siteDir ? SITE.prefer.copy(ps.siteDir).clone() : null, cap = ps.siteCap || 0.15, near;
         if (o0 && o0.dir && ps.radius > 0) { pref = o0.dir.clone().normalize(); cap = 52 * L / ps.radius; near = 36 * L / ps.radius; }      // E2: the village sits 36-52 L from the first 7/11 pad (roofs + beacon visible on stepping out), not on the far side of the planet
         var ko = null;      // B-A17: the 7/11 stands on the pad frame's -Z side (ship-world storeMatrix): a village behind it makes the walk from the store door run into the building
@@ -5297,7 +5299,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         function put(m, inv, K, hw, hd, hh, a, b) { var e = opPool[n] || (opPool[n] = {}); e.m = m; e.inv = inv; e.K = K || 1; e.hw = hw; e.hd = hd; e.hh = hh; e.a = a; e.b = b; opList[n++] = e; }
         if (world && world.node && world.stores) for (i = 0; i < world.stores.length; i++) {
             s = world.stores[i]; I = s.interior;
-            if (I && I.matrix && I.inverse && I.walls) { put(I.matrix, I.inverse, I.unit, (I.size ? I.size.w : 40) / 2 + 1, (I.size ? I.size.d : 26) / 2 + 1, (I.size ? I.size.h : 16) + 1, I.walls, I.aisles) }
+            if (I && I.matrix && I.inverse && I.walls) { put(I.matrix, I.inverse, I.unit, (I.size ? I.size.w : 40) / 2 + 1, (I.size ? I.size.d : 26) / 2 + 1, (I.size ? (I.size.ch || I.size.h) : 16) + 1, I.walls, I.aisles) }
         }
         if (world && world.node && bh && bh.walls && bh.matrix) { put(bh.matrix, opBhI.copy(bh.matrix).invert(), bh.unit, 6, 5, 8, bh.walls, null) }
         if (world && world.node && world.cvs && world.cvs.walls) { put(world.cvs.matrix, opCvI.copy(world.cvs.matrix).invert(), world.cvs.unit, 6, 5, 8, world.cvs.walls, null) }
@@ -6247,7 +6249,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!ps || !worldMod) return;
         try {
             if (world) { try { world.dispose(); } catch (e0) { /* ignore */ } world = null; }
-            world = worldMod.createWorld(THREE, ps, L, { parts: partsMod, weapons: wpnMod, structuresFor: function (nd) { var sp = specOf(nd); return sp && sp.structures ? sp.structures : PGEN.STRUCTURE_KINDS; } });
+            world = worldMod.createWorld(THREE, ps, L, { parts: partsMod, weapons: wpnMod, structuresFor: function (nd) { var sp = specOf(nd); return sp && sp.structures ? sp.structures : PGEN.STRUCTURE_KINDS; }, materialsFor: function (nd) { var sp = specOf(nd); return sp && sp.materials; } });
             world.onShard = grantShard; world.onBusted = r28Busted; world.onCopSay = r28CopSay; wShardsRef = null; knownSet = null; knownFor();
             ps.attachWorld(world);
         } catch (e) { console.info('[ship] world unavailable', e); world = null; }
@@ -9789,8 +9791,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         petStow();
         var pet; try { var pal0 = p.rec ? palOf() : null; pet = humanMod.createPet(THREE, { seed: p.seed, plan: p.plan, rec: p.rec, size: p.hs ? p.hs / 0.4 : 1, ramp: pal0 ? pal0.ramp : null, accent: pal0 ? pal0.accent : null }); } catch (e0) { return false; }
         pet.group.traverse(function (o) { o.frustumCulled = false; });
+        var hsW = p.hs || 0.4;      // W3-L (burger-exterior pale solid = this partner): a 'blob' body is 2.2 x wider than tall (0.74 x 0.35 per unit of size), so a 2.7 H mon (hs = height) was 5 H wide and filled the left 40 % of the frame. Cap the LARGEST extent at 2.4 H
+        if (p.hs) { var pb = new THREE.Box3().setFromObject(pet.group), pxz = Math.max(pb.max.x - pb.min.x, pb.max.y - pb.min.y, pb.max.z - pb.min.z); if (pxz > 2.4) { pet.group.scale.multiplyScalar(2.4 / pxz); hsW = p.hs * 2.4 / pxz; } }      // the group is still unparented here (identity frame, units = H)
         var hd = new THREE.Group(); hd.add(pet.group); scene.add(hd);
-        f.key = it.id; f.pet = pet; f.holder = hd; f.init = false; f.name = p.name; f.chk = 0; f.hs = p.hs || 0.4;
+        f.key = it.id; f.pet = pet; f.holder = hd; f.init = false; f.name = p.name; f.chk = 0; f.hs = hsW;
         addRow('', '', p.name + ' follows you · right-click again to stow', 'is-sys'); aPlay('tame', { vel: 0.5 });
         return true;
     }

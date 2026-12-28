@@ -314,7 +314,7 @@ function buildStoreGeomsH(T, opts) {
   // sign board is wall tone; the shelf stock is NOT baked any more (stockRows -> instanced rounded blocks in createWorld); the apron slab is NOT baked (a terrain-following skin per site, apronSpec).
   const d = opts.dims, { W, D, H, HW, HD } = d, WK = 0.3, CR = CORNER_R;
   const B = makeSoup(T), E = makeSoup(T), R = makeSoup(T), walls = [], aisles = [], stockRows = [];      // R = the roof group (B-A13 cutaway: ship-look roofMat fades it while the head is inside)
-  const MAT_A = TONES.wall, MAT_B = TONES.floor, ACC = TONES.accent;
+  const mt = tonesFor(opts.mat), MAT_A = mt.wall, MAT_B = mt.floor, ACC = mt.accent;      // W3-L: planet spec materials (opts.mat), else the static roles
   const rec = (list, name, w, h, dd, cx, y0, cz) => list.push({ name, min: [cx - w / 2, y0, cz - dd / 2], max: [cx + w / 2, y0 + h, cz + dd / 2] });
   // collision box = the full extent; rd = [w, dd, cx, cz] draws the piece shorter (its ends stop at the corner columns)
   const wall = (name, w, h, dd, cx, y0, cz, hex, rd) => { if (rd) B.box(rd[0], h, rd[1], rd[2], y0, rd[3], hex); else B.box(w, h, dd, cx, y0, cz, hex); rec(walls, name, w, h, dd, cx, y0, cz); };
@@ -424,9 +424,9 @@ BH.STOOLS = [0, 1, 2, 3, 4].map((k) => -2.4 + k);      // counter stools at x 0.
 BH.SEATS = [];
 for (const z of BH.STOOLS) BH.SEATS.push({ p: [0.05, 0.84, z], f: [-1, 0, 0] });
 for (const [bx, bz, ax] of BH.BOOTHS) for (const sg of [-1, 1]) BH.SEATS.push(ax === 'x' ? { p: [bx, 0.65, bz + sg * 0.95], f: [0, 0, -sg] } : { p: [bx + sg * 0.8, 0.65, bz], f: [-sg, 0, 0] });
-function buildBurgerGeoms(T) {
+function buildBurgerGeoms(T, mat) {
   const B = makeSoup(T), E = makeSoup(T), R = makeSoup(T), walls = [];
-  const WH = TONES.wall, MB = TONES.floor, RED = 0xD8312F, DARK = MB, CHROME = MB, CREAM = WH, VINYL = RED, TAB = MB, CR = CORNER_R;      // W2-W A3: two materials (wall tone WH, floor tone MB) + ONE accent (the brand red); every older tone name aliases one of the three
+  const mt = tonesFor(mat), WH = mt.wall, MB = mt.floor, RED = mt.accent, DARK = MB, CHROME = MB, CREAM = WH, VINYL = RED, TAB = MB, CR = CORNER_R;      // W2-W A3: two materials (wall tone WH, floor tone MB) + ONE accent (the brand red); every older tone name aliases one of the three
   const H = BH.H, top = H + 0.2, WX = BH.WX, WZ = BH.WZ, K = 0.3, DWW = 1.2 * HM, DH = 2.2 * HM, SILL = 1.05, WY0 = 0.2 + SILL, WY1 = 2.6;
   const rec = (name, w, h, d, cx, y0, cz) => walls.push({ name, min: [cx - w / 2, y0, cz - d / 2], max: [cx + w / 2, y0 + h, cz + d / 2] });
   const wall = (name, w, h, d, cx, y0, cz, hex) => { B.box(w, h, d, cx, y0, cz, hex); rec(name, w, h, d, cx, y0, cz); };
@@ -521,11 +521,11 @@ function burgerSignGeometry(T) {
 // ── POKEMANS CVS (Q14): a pharmacy walk-up, red and white, same build pattern as the Burger House. Two counter windows on the +Z front: left REVIVE (x -2.8),
 //    right HEAL (x +2.8). Local metres, windows at z=+3. ──
 const CVS_WX = 2.8;
-function buildCvsGeoms(T) {
+function buildCvsGeoms(T, mat) {
   // 2026-12-27 (W2-W, A3): two materials (WH wall tone, MB floor tone) + ONE accent (the CVS red; the neon outlines of both windows use it, the REVIVE / HEAL colours live only in the sign texture).
   // Corner columns R 0.55 m, a 0.9 m pillow roof (R 0.45 m, 0.3 m overhang) with a SOLID registered for the camera (roof box), the service ledges are solid counters (g29: they were drawn 0.65 H up and not in `walls`).
   const B = makeSoup(T), E = makeSoup(T), R = makeSoup(T), walls = [];
-  const WH = TONES.wall, MB = TONES.floor, RED = 0xD21F2E, CR = CORNER_R, RT = 0.9, RS = 3.6 + RT - 3.9;      // RS: how far everything that stood on the old roof cap (y 3.9) moves up
+  const mt = tonesFor(mat), WH = mt.wall, MB = mt.floor, RED = mt.accent, CR = CORNER_R, RT = 0.9, RS = 3.6 + RT - 3.9;      // RS: how far everything that stood on the old roof cap (y 3.9) moves up
   const rec = (name, w, h, d, cx, y0, cz) => walls.push({ name, min: [cx - w / 2, y0, cz - d / 2], max: [cx + w / 2, y0 + h, cz + d / 2] });
   const wall = (name, w, h, d, cx, y0, cz, hex, rd) => { if (rd === false) { /* hidden inside a corner column: collision only */ } else if (rd) B.box(rd[0], h, rd[1], rd[2], y0, rd[3], hex); else B.box(w, h, d, cx, y0, cz, hex); rec(name, w, h, d, cx, y0, cz); };
   B.rbox(17, 2.3, 15, 0, -2.2, 2.6, MB, 0.7, 0, 1, 1); B.slab(0, 2.6, 16 + 2 * SL_B, 14 + 2 * SL_B, 0.2, SL_T, SL_B, 1.6, MB, 1.6, 0.8);                    // foundation (top 0.1, hidden) + lot as a Q55 pill slab: its flat top (outline inset by SL_B) = the registered floor rect -8..8 x -4.4..9.6 at 0.2 (B-A14)
@@ -620,7 +620,7 @@ const SNACKS = ['Nebula Noodles', 'Meteor Dog', 'Void Slush', 'Comet Cake', 'Pla
 const PRICE = { C: 120, B: 300, A: 700, S: 1500 };
 
 // ── shared assets (one set per world / standalone store) ──
-function makeAssets(T, dims) {
+function makeAssets(T, dims, mat) {
   const dm = dims || PD;
   const uniformsT = { value: 0 };
   const A = {
@@ -630,18 +630,18 @@ function makeAssets(T, dims) {
     matGlass: unlitMat(T, { color: 0xA8ECFF, transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide }),
     signTex: null, matSign: null, signGeo: null, glassGeo: null, bTex: null, bMat: null, bGeo: null, cvs: null, cTex: null, cMat: null, cGeo: null,
   };
-  A.geoms = dm.human ? buildStoreGeomsH(T, { dims: dm }) : buildStoreGeoms(T, { dims: dm }); A.dims = dm;
+  A.mat = mat || null; A.geoms = dm.human ? buildStoreGeomsH(T, { dims: dm, mat: A.mat }) : buildStoreGeoms(T, { dims: dm }); A.dims = dm;
   A.signTex = signTexture(T); A.matSign = unlitMat(T, { map: A.signTex, toneMapped: false, side: T.DoubleSide });
   A.signGeo = signGeometry(T, dm);
   A.glassGeo = glassGeometry(T, dm);
   A.burgerGeoms = () => {
     if (A.burger) return A.burger;
-    A.burger = buildBurgerGeoms(T); A.bTex = burgerSignTexture(T); A.bMat = unlitMat(T, { map: A.bTex, toneMapped: false, side: T.DoubleSide }); A.bGeo = burgerSignGeometry(T);
+    A.burger = buildBurgerGeoms(T, A.mat); A.bTex = burgerSignTexture(T); A.bMat = unlitMat(T, { map: A.bTex, toneMapped: false, side: T.DoubleSide }); A.bGeo = burgerSignGeometry(T);
     return A.burger;
   };
   A.cvsGeoms = () => {
     if (A.cvs) return A.cvs;
-    A.cvs = buildCvsGeoms(T); A.cTex = cvsSignTexture(T); A.cMat = unlitMat(T, { map: A.cTex, toneMapped: false, side: T.DoubleSide }); A.cGeo = cvsSignGeometry(T);
+    A.cvs = buildCvsGeoms(T, A.mat); A.cTex = cvsSignTexture(T); A.cMat = unlitMat(T, { map: A.cTex, toneMapped: false, side: T.DoubleSide }); A.cGeo = cvsSignGeometry(T);
     return A.cvs;
   };
   A.dispose = () => {
@@ -778,7 +778,7 @@ function makeInterior(T, geoms, dm) {
   dm = dm || PD; const W = dm.W, D = dm.D, H = dm.H, HW = dm.HW, HD = dm.HD;
   const inv = new T.Matrix4(), tmp = new T.Vector3();
   const it = {
-    floorY: FY, floors: geoms.floors || [], walls: boxV(T, geoms.walls), aisles: boxV(T, geoms.aisles), size: { w: W, d: D, h: H }, unit: 1, matrix: new T.Matrix4(), inverse: inv,
+    floorY: FY, floors: geoms.floors || [], walls: boxV(T, geoms.walls), aisles: boxV(T, geoms.aisles), size: { w: W, d: D, h: H, ch: H + 0.2 + ROOF_T }, unit: 1, matrix: new T.Matrix4(), inverse: inv,
     setMatrix(m, unit) { it.matrix.copy(m); inv.copy(m).invert(); if (unit) it.unit = unit; },
     toParent(v, out) { return (out || new T.Vector3()).copy(v).applyMatrix4(it.matrix); },
     toStore(v, out) { return (out || new T.Vector3()).copy(v).applyMatrix4(inv); },
@@ -805,10 +805,16 @@ function roundUnitBox(T) {
   return g;
 }
 // W2-W A6: the shelf stock palette = 3 accent tones (accent, accent into the floor tone, accent into white) + 2 neutrals (wall tone, dark floor tone). Rounded blocks, instanced.
-function stockPalette() { const A1 = TONES.accent; return [A1, mixHex(A1, TONES.floor, 0.5), mixHex(A1, 0xFFFFFF, 0.5), TONES.wall, mixHex(TONES.floor, TONES.dark, 0.4)]; }
+function stockPalette(mt) { mt = mt || tonesFor(null); const A1 = mt.accent; return [A1, mixHex(A1, mt.floor, 0.5), mixHex(A1, 0xFFFFFF, 0.5), mt.wall, mixHex(mt.floor, mt.dark, 0.4)]; }
+// W3-L (planet spec materials): the three structure roles. spec = planetSpec(...).materials {a, b, accent} (0xRRGGBB) or null = the static DUSK roles (ship-look TONES, station / standalone store).
+// a = the planet ground colour, b = its canopy / hill dark: used as the wall / floor roles lifted toward white (a 60 %, b 30 %) so a building still reads against the ground it stands on; accent is untouched.
+export function tonesFor(spec) {
+  if (!spec || spec.a == null || spec.b == null || spec.accent == null) return { wall: TONES.wall, floor: TONES.floor, accent: TONES.accent, dark: TONES.dark, key: 'dusk' };
+  return { wall: mixHex(spec.a, 0xFFFFFF, 0.6), floor: mixHex(spec.b, 0xFFFFFF, 0.3), accent: spec.accent, dark: mixHex(spec.b, 0x000000, 0.45), key: spec.a + ':' + spec.b + ':' + spec.accent };
+}
 // every stockRow (store-local metres: x, y = shelf board top, z0..z1, depth) -> blocks of 0.45-0.8 m along the row; rng = seeded (no Math.random); ~8 % gaps so a row reads as stock, not a bar
-function stockBlocks(rows, rng) {
-  const pal = stockPalette(), out = [];
+function stockBlocks(rows, rng, mt) {
+  const pal = stockPalette(mt), out = [];
   rows.forEach((row, ri) => {
     const len = row.z1 - row.z0, n = Math.max(2, Math.floor(len / 0.8)), pitch = len / n;
     for (let k = 0; k < n; k++) {
@@ -819,18 +825,19 @@ function stockBlocks(rows, rng) {
   });
   return out;
 }
-function makeShelves(T, shared, store, id, dm) {
+function makeShelves(T, shared, store, id, dm, mt) {
+  mt = mt || tonesFor(null);
   const RACKS = (dm || PD).racks;   // store-local metres, in the lanes beside the gondolas
   const r = mulberry(hashStr('shelves:' + id)), menu = store.menu, shelves = [];
   const mesh = new T.InstancedMesh(shared.geo, shared.mat, RACKS.length * 7); mesh.name = 'store-shelves'; mesh.frustumCulled = false;
   const m = new T.Matrix4(), q = new T.Quaternion(), sc = new T.Vector3(), ps = new T.Vector3(), col = new T.Color();
   RACKS.forEach((rk, i) => {
     const item = menu[Math.floor(r() * menu.length)], n = 3 + Math.floor(r() * 4);
-    m.compose(ps.set(rk[0], FY + 0.6, rk[1]), q, sc.set(1.3, 1.2, 0.8)); mesh.setMatrixAt(i * 7, m); mesh.setColorAt(i * 7, col.set(mixHex(TONES.floor, TONES.dark, 0.2)));      // rack 0.69 H tall: the stock on top is at 0.7-0.93 H, within reach (W2-W: the colour call sat inside this comment, the rack drew black)
+    m.compose(ps.set(rk[0], FY + 0.6, rk[1]), q, sc.set(1.3, 1.2, 0.8)); mesh.setMatrixAt(i * 7, m); mesh.setColorAt(i * 7, col.set(mixHex(mt.floor, mt.dark, 0.2)));      // rack 0.69 H tall: the stock on top is at 0.7-0.93 H, within reach (W2-W: the colour call sat inside this comment, the rack drew black)
     const slots = [];
     for (let k = 0; k < 6; k++) {
       const mm = new T.Matrix4().compose(ps.set(rk[0] + (k % 3 - 1) * 0.38, FY + 1.2 + 0.21, rk[1] + (Math.floor(k / 3) - 0.5) * 0.34), q, sc.set(0.32, 0.42, 0.32));
-      slots.push(mm); mesh.setColorAt(i * 7 + 1 + k, col.set(stockPalette()[hashStr(String(item.id || item.name || i)) % 3]).multiplyScalar(1.15));      // W2-W: rack stock = the accent family (one of 3), not the item's own brand colour
+      slots.push(mm); mesh.setColorAt(i * 7 + 1 + k, col.set(stockPalette(mt)[hashStr(String(item.id || item.name || i)) % 3]).multiplyScalar(1.15));      // W2-W: rack stock = the accent family (one of 3), not the item's own brand colour
       if (k < n) mesh.setMatrixAt(i * 7 + 1 + k, mm); else mesh.setMatrixAt(i * 7 + 1 + k, shared.zero);
     }
     shelves.push({ id: id + '-shelf' + i, storeId: id, pos: new T.Vector3(rk[0], FY + 1.2, rk[1]), world: new T.Vector3(), item, n, nMax: n, taken: false, _base: i * 7 + 1, _slots: slots });
@@ -1067,9 +1074,19 @@ export function createWorld(THREE, ps, L, mods) {
   const hookRide = (root) => { if (!ps || !ps.sync) return; root.traverse((m) => { if (m.isMesh && !Object.prototype.hasOwnProperty.call(m, 'onBeforeRender')) m.onBeforeRender = ps.sync; }); };
   const _m = new T.Matrix4(), _v = new T.Vector3(), _q = new T.Quaternion(), _q2 = new T.Quaternion(), _s = new T.Vector3(), _up = new T.Vector3(), _yAxis = new T.Vector3(0, 1, 0);
 
+  // W3-L: the planet's spec materials (mods.materialsFor(node) -> {a, b, accent} or null); the shared assets are rebuilt when a new planet's three colours differ from the ones they were built with
+  const matSpec = (nd) => { try { return (nd && mods && mods.materialsFor && mods.materialsFor(nd)) || null; } catch (e) { return null; } };
+  function rethemeAssets(ms) {
+    if (!A || tonesFor(A.mat).key === tonesFor(ms).key) return;
+    if (A.geoms.roof) A.geoms.roof.dispose(); A.geoms.body.dispose(); A.geoms.emi.dispose();
+    if (A.burger) { A.burger.roof.dispose(); A.burger.body.dispose(); A.burger.emi.dispose(); A.bTex.dispose(); A.bMat.dispose(); A.bGeo.dispose(); A.burger = null; }
+    if (A.cvs) { A.cvs.roof.dispose(); A.cvs.body.dispose(); A.cvs.emi.dispose(); A.cTex.dispose(); A.cMat.dispose(); A.cGeo.dispose(); A.cvs = null; }
+    A.mat = ms; A.geoms = buildStoreGeomsH(T, { dims: PD, mat: ms }); world.storeTris = A.geoms.tris;
+  }
+  const curTones = () => tonesFor(A ? A.mat : null);
   function ensureShared() {
     if (A) return;
-    A = makeAssets(T, PD); world.storeTris = A.geoms.tris;
+    A = makeAssets(T, PD, matSpec(world.node)); world.storeTris = A.geoms.tris;
     if (ps && ps.shared) { const u = A.matBody.uniforms, S = ps.shared; u.uLight = S.uLightDir; u.uUpW = S.uUpW; u.uSky = S.uFogCol; u.uFogK = S.uFogK; u.uNightF = S.uNight; for (const rm of [A.matRoof, A.matRoofB, A.matRoofC]) { const v = rm.uniforms; v.uLight = S.uLightDir; v.uUpW = S.uUpW; v.uSky = S.uFogCol; v.uFogK = S.uFogK; v.uNightF = S.uNight; } }   // look rev 28: one light model for terrain / props / buildings
     matShard = glowMat(T, A.uniformsT);
     shardGeo = shardGeometry(T);
@@ -1191,7 +1208,7 @@ export function createWorld(THREE, ps, L, mods) {
   }
   function apronGeometry(M, sp) {
     const hx = sp.w / 2, hz = sp.d / 2, xs = apronLines(hx), zs = apronLines(hz), nx = xs.length, nz = zs.length, pos = new Float32Array(nx * nz * 3), col = new Float32Array(nx * nz * 3), g = [0, 0];
-    _am.copy(M).invert(); const c = new T.Color(mixHex(TONES.floor, 0x000000, 0.0)); c.multiplyScalar(0.8);
+    _am.copy(M).invert(); const c = new T.Color(curTones().floor); c.multiplyScalar(0.8);
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       let x = xs[i], z = zs[j]; const sd = apronSdf(x, z, hx, hz, sp.rc, g);
       if (sd > 0) { x -= g[0] * sd; z -= g[1] * sd; }
@@ -1441,8 +1458,8 @@ export function createWorld(THREE, ps, L, mods) {
         };
         fillStoreRecord(store, crowd, f.id);
         if (!shelfShared) shelfShared = { geo: roundUnitBox(T), mat: unlitMat(T, { color: 0xFFFFFF }), zero: new T.Matrix4().makeScale(0, 0, 0) };
-        const shelfMesh = makeShelves(T, shelfShared, store, f.id, PD); node.add(shelfMesh);
-        const blocks = stockBlocks(A.geoms.stockRows || [], mulberry(hashStr('stock:' + f.id))), stockMesh = new T.InstancedMesh(stockGeo, A.matBody, Math.max(1, blocks.length)), sm = new T.Matrix4(), sc4 = new T.Vector3(), sq = new T.Quaternion(), sp4 = new T.Vector3(), scol = new T.Color();
+        const shelfMesh = makeShelves(T, shelfShared, store, f.id, PD, curTones()); node.add(shelfMesh);
+        const blocks = stockBlocks(A.geoms.stockRows || [], mulberry(hashStr('stock:' + f.id)), curTones()), stockMesh = new T.InstancedMesh(stockGeo, A.matBody, Math.max(1, blocks.length)), sm = new T.Matrix4(), sc4 = new T.Vector3(), sq = new T.Quaternion(), sp4 = new T.Vector3(), scol = new T.Color();
         blocks.forEach((b, bi) => { sm.compose(sp4.set(b.x, b.y, b.z), sq, sc4.set(b.sx, b.sy, b.sz)); stockMesh.setMatrixAt(bi, sm); stockMesh.setColorAt(bi, scol.set(b.hex)); });
         stockMesh.count = blocks.length; stockMesh.name = 'store-stock'; stockMesh.frustumCulled = false; stockMesh.instanceMatrix.needsUpdate = true; if (stockMesh.instanceColor) stockMesh.instanceColor.needsUpdate = true; node.add(stockMesh);
         store.stock = { rows: (A.geoms.stockRows || []).length, blocks: blocks.length, tris: blocks.length * (stockGeo.attributes.position.count / 3), colors: Array.from(new Set(blocks.map((b) => b.hex))).length };
@@ -1521,7 +1538,7 @@ export function createWorld(THREE, ps, L, mods) {
   }
 
   world.attach = function (node) {
-    world.detach(); world.node = node; taken = new Set(); rstate.clear(); build();
+    world.detach(); world.node = node; taken = new Set(); rstate.clear(); rethemeAssets(matSpec(node)); build();
     return world;
   };
   world.detach = function () { if (ps && ps.floorClear) ps.floorClear(); disposeSites(); world.shards = []; world.node = null; world.nearStore = world.nearBurger = world.nearCvs = world.nearNpc = null; lastKey = ''; };

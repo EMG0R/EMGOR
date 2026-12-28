@@ -34,7 +34,8 @@
 //   village.setNight(n)  dims the day mesh / brightens windows.  Draw calls: 2 merged meshes (+2 per live human within 40 L, +5 per golum).
 import { createHuman } from './ship-human.js';
 import { softMat, roofMat, roofStep, unlitMat, bevelTemplate, TONES, mixHex } from './ship-look.js';
-import { compose, makeMaterials, mergeLit, mulberry as pmul } from './ship-parts.js';
+import { makeMaterials } from './ship-parts.js';
+import { plushGeometry } from './ship-hull.js';
 import { storeMenu, resourceItem, RESOURCE_BASE } from './ship-items.js';
 import * as lingo from './ship-lingo.js';
 import { isTrainer } from './pokemans-gen.js';
@@ -516,23 +517,30 @@ export function createVillage(engine, u, opts) {
 
   // ── golums ──
   const mats = (() => { try { return makeMaterials(T, { flex: false }); } catch (e) { return null; } })();
-  function golumMesh(rg, r, spec) {
-    const rec = { part: spec.part, params: spec.params, offset: spec.offset, rot: spec.rot, children: spec.children, flex: false, lod: 'hi', palette: { base: 0x6C6A7A, panel: 0x4A4658, accent: 0x7A5CD0, glow: 0xB070FF, dark: 0x25212F, metal: 0x8A8798 } };
-    const res = compose(T, rec, rg); const g = mergeLit(T, res, 2.2); const m = new T.Mesh(g, mats.lit); m.frustumCulled = false; if (syncFn) m.onBeforeRender = syncFn; r.add(m); return m;
+  // W3-H A5: a rounded stone figure. Two stacked rounded forms (belly + chest) in the village WALL tone, two rounded legs + two rounded arms in the ROOF tone,
+  // two eyes in the accent. 4.375 m = 2.5 H (H 1.75 m), feet at y 0, forward -Z like the human rig. Limbs pivot at hip / shoulder (rotation.x in stepGolum).
+  const GOLUM_R = 1.5;      // body circle for pushOut + punch reach (was 1.7 for the old 4.7 m wide block figure; torso half width 1.3 + 0.2)
+  const GOLUM_H = 2.5 * 1.75;
+  function golumMesh(r, blobs) {
+    const g = plushGeometry(T, blobs, 'hi'); const m = new T.Mesh(g, mats.lit); m.frustumCulled = false; if (syncFn) m.onBeforeRender = syncFn; r.add(m); return m;
   }
-  function buildGolum(i) {      // ~4.5 m = 2.5 human heights; forward = -Z like the human rig
+  function buildGolum(i) {
     if (!mats) return null;
-    const rg = pmul(seed ^ (0xA110 + i)), root = new T.Group(), G = { root, legL: null, legR: null, armL: null, armR: null };
-    const body = new T.Group(); body.position.y = 1.7; root.add(body);
-    const eye = (x) => ({ part: 'eye', params: { r: 0.2 }, offset: [x, 0.62, -0.66], rot: [-Math.PI / 2, 0, 0] });
-    golumMesh(rg, body, { part: 'block', params: { w: 3.0, h: 1.9, d: 1.9, rows: 2 }, children: [
-      { part: 'block', params: { w: 1.5, h: 0.95, d: 1.4, simple: true }, offset: [0, 1.85, 0], children: [eye(-0.38), eye(0.38)] },
-      { part: 'block', params: { w: 1.1, h: 0.8, d: 1.1, simple: true }, offset: [-1.8, 1.05, 0] }, { part: 'block', params: { w: 1.1, h: 0.8, d: 1.1, simple: true }, offset: [1.8, 1.05, 0] }] });
-    const limb = (x, y, spec) => { const piv = new T.Group(); piv.position.set(x, y, 0); root.add(piv); golumMesh(rg, piv, spec); return piv; };
-    G.legL = limb(-0.8, 1.7, { part: 'block', params: { w: 1.1, h: 1.7, d: 1.2, simple: true }, rot: [Math.PI, 0, 0] });
-    G.legR = limb(0.8, 1.7, { part: 'block', params: { w: 1.1, h: 1.7, d: 1.2, simple: true }, rot: [Math.PI, 0, 0] });
-    G.armL = limb(-1.85, 3.5, { part: 'block', params: { w: 0.95, h: 2.7, d: 0.95, simple: true }, rot: [Math.PI, 0, 0] });
-    G.armR = limb(1.85, 3.5, { part: 'block', params: { w: 0.95, h: 2.7, d: 0.95, simple: true }, rot: [Math.PI, 0, 0] });
+    const root = new T.Group(), G = { root, legL: null, legR: null, armL: null, armR: null };
+    const wallB = [WALL[0] * 0.78, WALL[1] * 0.78, WALL[2] * 0.82], roofT = [ROOF[0] * 1.15, ROOF[1] * 1.15, ROOF[2] * 1.15];
+    const am = col.set(TONES.accent), eyeC = [am.r, am.g, am.b], em = 1.4 / Math.max(eyeC[0], eyeC[1], eyeC[2], 0.05);      // >1.15 = self-lit in the lit shader
+    const eye = [eyeC[0] * em, eyeC[1] * em, eyeC[2] * em];
+    const h = GOLUM_H / 4.375;      // 1 at 2.5 H
+    golumMesh(root, [
+      { c: [0, 1.85 * h, 0], r: [1.05 * h, 0.8 * h, 0.85 * h], n: 2.4, q: 'M', rgb: WALL, rgb2: wallB },                  // belly
+      { c: [0, 3.2 * h, 0], r: [1.3 * h, 1.175 * h, 1.0 * h], n: 2.4, q: 'L', rgb: WALL, rgb2: wallB },                    // chest + head, top = 2.5 H
+      { c: [0.42 * h, 3.4 * h, -0.93 * h], r: [0.17 * h, 0.22 * h, 0.09 * h], n: 2, q: 'T', mir: 1, rgb: eye },            // eyes (accent)
+    ]);
+    const limb = (x, y, blob) => { const piv = new T.Group(); piv.position.set(x * h, y * h, 0); root.add(piv); golumMesh(piv, [blob]); return piv; };
+    G.legL = limb(-0.7, 1.35, { c: [0, -0.65 * h, 0], r: [0.52 * h, 0.7 * h, 0.52 * h], n: 2.2, q: 'S', rgb: roofT });
+    G.legR = limb(0.7, 1.35, { c: [0, -0.65 * h, 0], r: [0.52 * h, 0.7 * h, 0.52 * h], n: 2.2, q: 'S', rgb: roofT });
+    G.armL = limb(-1.55, 3.3, { c: [0, -0.8 * h, 0], r: [0.5 * h, 1.0 * h, 0.5 * h], n: 2.2, q: 'S', rgb: roofT });
+    G.armR = limb(1.55, 3.3, { c: [0, -0.8 * h, 0], r: [0.5 * h, 1.0 * h, 0.5 * h], n: 2.2, q: 'S', rgb: roofT });
     root.visible = false; group.add(root); return G;
   }
   const golums = [];
@@ -591,7 +599,7 @@ export function createVillage(engine, u, opts) {
   village.punchHit = (p, fwd, reach, dmg) => {
     toLocal(p, vLocal); tA.copy(fwd).transformDirection(INV); const rM = reach / u; let best = null, bd = 1e9;
     for (const v of villagers) { if (v.inside) continue; const dx = v.x - vLocal.x, dz = v.z - vLocal.z, d = Math.hypot(dx, dz); if (d < rM + 0.5 && (dx * tA.x + dz * tA.z) / (d || 1) > 0.25 && d < bd) { bd = d; best = { type: 'villager', id: v.id, o: v }; } }
-    for (const g of golums) { if (g.dead || !g.M) continue; const dx = g.x - vLocal.x, dz = g.z - vLocal.z, d = Math.hypot(dx, dz); if (d < rM + 2.0 && (dx * tA.x + dz * tA.z) / (d || 1) > 0.1 && d < bd) { bd = d; best = { type: 'golum', id: g.id, o: g }; } }
+    for (const g of golums) { if (g.dead || !g.M) continue; const dx = g.x - vLocal.x, dz = g.z - vLocal.z, d = Math.hypot(dx, dz); if (d < rM + GOLUM_R + 0.3 && (dx * tA.x + dz * tA.z) / (d || 1) > 0.1 && d < bd) { bd = d; best = { type: 'golum', id: g.id, o: g }; } }
     if (!best) return null;
     if (best.type === 'villager') village.onHit(best.id, 'me');
     else { const g = best.o; g.hp -= dmg || 6; g.flash = 0.25; g.target = 'me'; g.tKind = 'me'; g.anger = 25; if (g.hp <= 0) { g.dead = true; if (g.M) g.M.root.visible = false; } }
@@ -632,7 +640,7 @@ export function createVillage(engine, u, opts) {
       }
     }
     const rr = Math.hypot(g.x, g.z); if (rr > village.radius + 14) { g.x *= (village.radius + 14) / rr; g.z *= (village.radius + 14) / rr; }
-    g.y = groundLive(g.x, g.z); pushOut(g, 1.7); g.y = groundLive(g.x, g.z);
+    g.y = groundLive(g.x, g.z); pushOut(g, GOLUM_R); g.y = groundLive(g.x, g.z);
     g.speedNow += (spd - g.speedNow) * Math.min(1, 6 * dt); g.ph += g.speedNow * dt * 1.15;
     const M = g.M, sw = Math.sin(g.ph) * Math.min(1, g.speedNow / 2) * 0.7;
     M.root.visible = true; M.root.position.set(g.x, g.y, g.z); M.root.rotation.y = g.yaw;

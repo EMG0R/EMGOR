@@ -23,7 +23,7 @@ const ONLY = val('only', null);
 const BATCH = Math.max(1, +val('batch', 4) || 4);
 const TIMEOUT_MS = (+val('timeout', 25) || 25) * 60000;
 const LIVE = flag('live');
-const NEED_PIXELS = new Set(['g9', 'g26', 'gH1', 'subplanet']);
+const NEED_PIXELS = new Set(['g9', 'g26', 'gH1', 'subplanet', 'g31']);
 const SMOKE = ['g1', 'g10', 'gW3', 'interior'];
 // file-based suites: id -> js module (each exports run(engine, ship) -> { pass, ... }). Each runs alone on a clean page; add a line here for a new suite.
 const _FILE_SUITES = { interior: 'ship-interior-tests', catch: 'ship-catch-tests', subplanet: 'ship-subplanet-tests', village: 'ship-village-tests', npc: 'ship-npc-tests', hud: 'ship-hud-tests', roof: 'ship-roof-tests', station: 'ship-station-tests', party: 'ship-party-tests', verify: 'ship-verify-tests', camera: 'ship-camera-tests', hub: 'ship-hub-tests' };
