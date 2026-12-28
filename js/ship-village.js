@@ -39,7 +39,7 @@ import { plushGeometry } from './ship-hull.js';
 import { storeMenu, resourceItem, RESOURCE_BASE } from './ship-items.js';
 import * as lingo from './ship-lingo.js';
 import { isTrainer } from './pokemans-gen.js';
-import { inCone, placementReport } from './ship-npc-access.js';
+import { inCone, placementReport, segHitsBox } from './ship-npc-access.js';
 
 function mulberry(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function hashStr(s) { let h = 2166136261; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
@@ -476,7 +476,22 @@ export function createVillage(engine, u, opts) {
   function syncStock() { const m = village.lastMarket; if (!m || !trader) return; for (const tr of trader.trades) { const s = m.sells.find((q) => q.id === tr.id); stock[tr.id] = s ? s.n : 0; } }
 
   // ── routes: stops are plaza / door-front points; legs go radially to the plaza ring, round it, radially out ──
+  // W4b: the stall counter is the one free-standing obstacle on the radial legs (a hut door behind it sits on the same ray: metagor, farmer door at 19.7 m behind a stall at 10.5 m, the farmer jammed against the counter and the trader prompt named him). detour(): a leg that crosses the counter is bent round the nearest corner of the counter + 0.6 m.
+  const stallWall = walls.find((b) => b.name === 'stall') || null, inBx = (x, z, m) => x > stallWall.min.x - m && x < stallWall.max.x + m && z > stallWall.min.z - m && z < stallWall.max.z + m;
+  const grow = (m) => ({ min: { x: stallWall.min.x - m, z: stallWall.min.z - m }, max: { x: stallWall.max.x + m, z: stallWall.max.z + m } });
+  function detour(out, bx, bz) {
+    const a = out[out.length - 1];
+    if (stallWall && !inBx(a[0], a[1], 0.25) && !inBx(bx, bz, 0.25) && segHitsBox(a[0], a[1], bx, bz, grow(0.25))) {
+      const W = grow(0.6), cs = [[W.min.x, W.min.z], [W.min.x, W.max.z], [W.max.x, W.min.z], [W.max.x, W.max.z]], G = grow(0.25); let best = null, bl = 1e9;
+      for (const c of cs) { if (segHitsBox(a[0], a[1], c[0], c[1], G) || segHitsBox(c[0], c[1], bx, bz, G)) continue; const l = Math.hypot(c[0] - a[0], c[1] - a[1]) + Math.hypot(bx - c[0], bz - c[1]); if (l < bl) { bl = l; best = c; } }
+      if (best) out.push(best);
+    }
+    out.push([bx, bz]);
+  }
   function route(ax, az, bx, bz) {
+    const r0 = route0(ax, az, bx, bz), out = [r0[0]]; for (let i = 1; i < r0.length; i++) detour(out, r0[i][0], r0[i][1]); return out;
+  }
+  function route0(ax, az, bx, bz) {
     const pts = [[ax, az]], ra = Math.hypot(ax, az), rb = Math.hypot(bx, bz), aa = Math.atan2(az, ax), ab = Math.atan2(bz, bx);
     if (Math.abs(ra - RP) > 0.4) pts.push([Math.cos(aa) * RP, Math.sin(aa) * RP]);
     let da = ab - aa; while (da > Math.PI) da -= 6.2831853; while (da < -Math.PI) da += 6.2831853;
@@ -586,7 +601,9 @@ export function createVillage(engine, u, opts) {
   // reachability is a straight walk from the well centre: the well ring itself is the start, not an obstacle (it surrounds [0,0], so every straight line crossed it and flagged every villager unreachable); inside/badSpawn keep the full wall set
   village.placement = (opts) => {
     const npcs = villagers.map((v) => ({ x: v.x, z: v.z, y: v.y, inside: v.inside })), rep = placementReport(npcs, walls, [0, 0], opts), wl = walls.filter((b) => !/^well-/.test(b.name)), r2 = placementReport(npcs, wl, [0, 0], opts);
-    rep.unreachable = r2.unreachable.filter((i) => rep.inside.indexOf(i) < 0); rep.pass = rep.outsideFrac >= (opts && opts.minOutside != null ? opts.minOutside : 0.7) && !rep.inside.length && !rep.unreachable.length && !rep.badSpawn.length; return rep;
+    // a straight line from the well that the stall counter blocks is still a walk: the villagers go ring -> radial leg, bent round the counter by route() (W4b)
+    const walkable = (i) => { const q = npcs[i], rb = Math.hypot(q.x, q.z), pts = [[Math.cos(Math.atan2(q.z, q.x)) * RP, Math.sin(Math.atan2(q.z, q.x)) * RP]]; if (rb > RP) detour(pts, q.x, q.z); else return false; for (let k = 1; k < pts.length; k++) if (wl.some((b) => segHitsBox(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1], b))) return false; return true; };
+    rep.unreachable = r2.unreachable.filter((i) => rep.inside.indexOf(i) < 0 && !walkable(i)); rep.pass = rep.outsideFrac >= (opts && opts.minOutside != null ? opts.minOutside : 0.7) && !rep.inside.length && !rep.unreachable.length && !rep.badSpawn.length; return rep;
   };
   village.onHit = (vid, aid) => {
     const v = villagers.find((q) => q.id === vid); if (!v) return false;
@@ -636,7 +653,7 @@ export function createVillage(engine, u, opts) {
         g.pa += 0.9 * dt / 8.4 * 1.0; const tx2 = Math.cos(g.pa) * 8.4, tz2 = Math.sin(g.pa) * 8.4, dx = tx2 - g.x, dz = tz2 - g.z, d = Math.hypot(dx, dz) || 1;
         spd = Math.min(1.5, d * 3); g.x += dx / d * spd * dt; g.z += dz / d * spd * dt;
         let dyaw = Math.atan2(-dx, -dz) - g.yaw; while (dyaw > Math.PI) dyaw -= 6.2831853; while (dyaw < -Math.PI) dyaw += 6.2831853; g.yaw += dyaw * Math.min(1, 3 * dt);
-        if (Math.random() < dt * 0.04) g.pause = 4 + Math.random() * 6;
+        if (!g.rng) g.rng = mulberry(0x60ED); if (g.rng() < dt * 0.04) g.pause = 4 + g.rng() * 6;      // W4: seeded (no Math.random in game code)
       }
     }
     const rr = Math.hypot(g.x, g.z); if (rr > village.radius + 14) { g.x *= (village.radius + 14) / rr; g.z *= (village.radius + 14) / rr; }

@@ -12,8 +12,8 @@ const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, (m || '') + ' got '
 const FIDS = ['pilot', 'swift', 'hauler', 'ranger'];
 
 // ---- 1. CPU difficulty ----------------------------------------------------------------------------------------------------------------------------
-test('reaction floor: 0.5 s at L1, 0.1 s at L9, strictly faster every level', () => {
-  const T = BOT_TIERS.slice(1); assert.equal(T[0].react, 30); assert.equal(T[8].react, 6);
+test('reaction floor: 0.5 s at L1, 2 frames at L9, 8 at L6, 20 at L3, strictly faster every level', () => {
+  const T = BOT_TIERS.slice(1); assert.equal(T[0].react, 30); assert.equal(T[8].react, 2); assert.equal(T[5].react, 8); assert.equal(T[2].react, 20);
   for (let i = 1; i < 9; i++) assert.ok(T[i].react < T[i - 1].react);
 });
 test('L5 KOs an idle player in < 25 s (4 fighters x 5 seeds)', () => {

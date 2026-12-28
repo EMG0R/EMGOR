@@ -20,3 +20,23 @@ export var PALETTES = [
 export function familyIndexForId(id) {
     return Math.floor(mulberry32(hash32(id + '::family'))() * PALETTES.length);
 }
+
+// ── D2 (2026-12-27, built on the plan's recommendation, pending owner eye): children INHERIT the parent's family, re-roll hue + lightness inside it. ──
+// A planet whose parent is the black-hole root rolls its family from its own id (unchanged). Any deeper node takes its parent's family and
+// shifts the parent's shared hue wobble dh by 9..21.6 degrees (sign seeded) and re-rolls lightness dl; |dh| <= TINT_DH_MAX keeps every descendant inside the family read.
+// identityFor(node) needs { id, parentNode } (parentNode.parentNode is null for the root); memoised on node._ident. Pure: no THREE, no DOM.
+export const TINT_DH_MAX = 0.09, TINT_DL_MAX = 0.08, CHILD_DH_MIN = 0.025, CHILD_DH_SPAN = 0.035;
+export function identityFor(node) {
+    if (node._ident) return node._ident;
+    var own = mulberry32(hash32(node.id + '::tint')), dh = (own() - 0.5) * 0.05, dl = (own() - 0.5) * 0.08, famIdx;
+    var p = node.parentNode, pId = p && p.parentNode ? identityFor(p) : null;       // parent is a planet (not the root)
+    if (pId) {
+        var cr = mulberry32(hash32(node.id + '::child-tint')), s = cr() < 0.5 ? -1 : 1, off = CHILD_DH_MIN + cr() * CHILD_DH_SPAN;
+        dh = pId.dh + s * off;
+        if (Math.abs(dh) > TINT_DH_MAX) dh = pId.dh - s * off;
+        dl = Math.max(-TINT_DL_MAX, Math.min(TINT_DL_MAX, pId.dl + (cr() - 0.5) * 0.08));
+        famIdx = pId.famIdx;
+    } else famIdx = familyIndexForId(node.id);
+    node._ident = { famIdx: famIdx, dh: dh, dl: dl };
+    return node._ident;
+}

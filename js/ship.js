@@ -7431,6 +7431,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         }
         if (dm < HB.camD) HB.camD = Math.max(dm, HB.camD - 28 * dt); else HB.camD += (dm - HB.camD) * damp(3, dt);
         d = HB.camD; hbE.set(hbC.x - hbD.x * cp * d, hbC.y + sp * d, hbC.z - hbD.z * cp * d);
+        if (bx && bx.max[0] - bx.min[0] > 1.2 && bx.max[2] - bx.min[2] > 1.2) { hbE.x = Math.min(Math.max(hbE.x, bx.min[0] + 0.5), bx.max[0] - 0.5); hbE.z = Math.min(Math.max(hbE.z, bx.min[2] + 0.5), bx.max[2] - 0.5); }      // W4b: the lens is a hard 0.5 m inside the room walls when the room allows it: a head within 0.5 m of a wall slides the lens sideways (the boom stays >= 0.2 m)
         hubToLocal(hbC, hbA); hubToLocal(hbE, hbB);
         gC.copy(hbA).applyQuaternion(qM).add(c); gD.copy(hbB).applyQuaternion(qM).add(c);
         mM.lookAt(gD, gC, gB); gQ.setFromRotationMatrix(mM);

@@ -14,7 +14,7 @@ Inputs: `01-criticism-log.md` (246 entries, 25 ranked themes), `02-hands-on-audi
 | # | Question | Recommendation |
 |---|---|---|
 | D1 | Ship: keep the 5-6.6 H mesh and re-skin it plush, or shrink to the 4-5 H plan? | Keep size, re-skin (size is already inside his plan band; the look is the complaint). Built on the recommendation, pending owner eye. |
-| D2 | Subplanet colours: children inherit the parent family (2026-08-14 lock) or roll their own (the "10 original families" he asked back on 2026-11-28)? | Inherit family, re-roll hue: it is what he locked, and the menu reads as families. |
+| D2 | Subplanet colours: children inherit the parent family (2026-08-14 lock) or roll their own (the "10 original families" he asked back on 2026-11-28)? | Inherit family, re-roll hue: it is what he locked, and the menu reads as families. **Built on the recommendation (W4-G, 2026-12-27), pending owner eye.** |
 | D3 | Ceilings: keep the big-proportion numbers (7/11 4.2 H, hut 3.4 H) over the 2026-11-12 "too high"? | Keep big; the later ask wins. Unify doors at 2.2-2.4 H (Burger 1.6 H is the outlier). |
 | D4 | Inventory: the pixel-accurate block-game grid layout stays, or the rounded card skin everywhere? | Keep the pixel grid as the one standing exception he wrote down; card skin for everything else. | <!-- banned-ok -->
 | D5 | Burger House: move it onto the pad apron with the 7/11 (two buildings, one plaza), or keep it as a far destination with a beacon? | On the plaza, 20-40 L from the 7/11 door, like the village distance. |
@@ -41,10 +41,10 @@ Inputs: `01-criticism-log.md` (246 entries, 25 ranked themes), `02-hands-on-audi
 
 ### W3 Catch, partner, fight loop (log #6 catch, #8 brawl, #14 npc)
 - Gap: all claimed done headless; never confirmed; grafts invisible; brawl hand-feel never tested by him.
-- C1 Live-key catch run (`--live catch`), then a 90-second recorded clip of the loop (gif via the runner) for his eye gate. Files: `tools/test-browser.mjs`.
+- C1 Live-key catch run (`--live catch`), then a 90-second recorded clip of the loop (gif via the runner) for his eye gate. Files: `tools/test-browser.mjs`. [done 2026-12-27 W4-C: live catch 3/3, clip ~/nmg-builder/clips/2026-12-28T03-11-01-676Z/catch.webm, `--clip <suite>`]
 - C2 Grafts on the follower mesh: one prop per graft from `rec.grafts` in `createPet`, or hide `F · GRAFT` in `cvsLabel` (B-A08 OPEN). Files: `js/ship-human.js`. Test: party suite clause. [done 2026-12-27]
-- C3 Brawl hand test: he plays vs CPU L8 twice; before that, bots at L7+ get read-and-punish (shield-grab on whiffs) and edge-guard; node ladder L9 beats L6 >= 75 %. Files: `js/smash-bot.js`. Shot `brawl`.
-- C4 Villager fight path with real keys (gE1/gE2 still inject `obWon`): replace with the F,F sequence from the npc suite. Files: `js/ship-planet-tests.js`.
+- C3 Brawl hand test: he plays vs CPU L8 twice; before that, bots at L7+ get read-and-punish (shield-grab on whiffs) and edge-guard; node ladder L9 beats L6 >= 75 %. Files: `js/smash-bot.js`. Shot `brawl`. [done 2026-12-27, by-hand pending: ladder gates green (L9 v L6 77 %, L9 v scripted human 100 %, human v L3 81 %), he still plays L8/L9 himself; W4-B in TWINK-LOG]
+- C4 Villager fight path with real keys (gE1/gE2 still inject `obWon`): replace with the F,F sequence from the npc suite. Files: `js/ship-planet-tests.js`. [done 2026-12-27 W4-C: `villagerFight` in ship-npc-tests.js, gE1/gE2 5/5 solo, gE2 live 2/2 (synthetic keys in live g-tests)]
 
 ### W4 Findability and the first minutes (log #2 fun, #11 village, #20 station; live L4, L5)
 - F1 Burger House on the plaza (after D5): site rule shared with the 7/11 (`keepOut`), 20-40 L from the door, marker + beacon column. Files: `js/ship-world.js`, `js/ship-village.js` site search. Test: node, 200 seeds, Burger within 40 L of the pad and not behind the store; browser `village`-style walk. [open: built behind BURGER_ON_PLAZA = true, D5 pending; village avoid list now knows the Burger once the world exists (W3-L, ship.js villagePn); apron lip probe compares the same point: apron 0.005 H, parking slabs 0.009 H (W3-L, g29)]
@@ -54,13 +54,13 @@ Inputs: `01-criticism-log.md` (246 entries, 25 ranked themes), `02-hands-on-audi
 
 ### W5 Interior toggle and exit (log #23 interior; live L2, L3)
 - I1 First-press F: build the interior at module load (not lazily on the first F), and drop `resumePend`/`boarding` from the guard once the ship is in free flight for >= 0.5 s. Files: `js/ship.js` `enterInteriorFlight`, `ensureInt`. Test: new interior clause "F within 10 frames of lift-off enters"; `--live interior`. [done 2026-12-27]
-- I2 Galaxy-after-exit soak: a 30-minute scripted session (land, walk, interior, dock, exit) ending with the galaxy colour probe from the subplanet suite; run nightly. Files: `tools/test-browser.mjs` `--soak`. Fix whatever it catches (candidate: `rsRestore` after `ifoot`).
+- I2 Galaxy-after-exit soak: a 30-minute scripted session (land, walk, interior, dock, exit) ending with the galaxy colour probe from the subplanet suite; run nightly. Files: `tools/test-browser.mjs` `--soak`. Fix whatever it catches (candidate: `rsRestore` after `ifoot`). [done 2026-12-27 W4-C: `--soak`, 31 sim min, 25 exit probes ok; L3 not reproduced; probe self-test --soak-break; found: 2nd-visit F lands in a landed interior, subplanet colour clause red]
 
 ### W6 Planet = level, finish the wiring (log #10 planet-gen, #22 subplanets, #13 colours)
-- P1 Materials a/b/accent wired (same as A1). P2 Build shrine / tower / well structure kinds or remove them from the spec table (46 % of planets list one). P3 Deterministic placement across clients (A02). P4 Subplanet colour rule per D2. Files: `js/ship-planet-gen.js`, `js/ship-planet.js`, `js/galaxy-pal.js`, `js/galaxy3d.js`. Tests: planet-gen + planet-spec-wiring node suites extended; subplanet suite. [done 2026-12-27]
+- P1 Materials a/b/accent wired (same as A1). P2 Build shrine / tower / well structure kinds or remove them from the spec table (46 % of planets list one). P3 Deterministic placement across clients (A02). P4 Subplanet colour rule per D2. Files: `js/ship-planet-gen.js`, `js/ship-planet.js`, `js/galaxy-pal.js`, `js/galaxy3d.js`. Tests: planet-gen + planet-spec-wiring node suites extended; subplanet suite. [P1 done 2026-12-27] [P2 done 2026-12-27 W4-G: removed from the table, every land planet lists 2-3 built kinds] [P3 done 2026-12-27 W4-G: siteDirFor(id), no ship.js hook] [P4 done 2026-12-27 W4-G on D2; subplanet browser suite red before and after, pre-existing, see TWINK-LOG W4-G OPEN]
 
 ### W7 Test system changes that make the above enforceable (log #12 test)
-- T1 `--live` mode (real keys, visible window, rAF) for every file suite. [done 2026-12-27] T2 `--shots` poses added: `seven-exterior`, `burger-exterior`, `cvs`, `station-approach`, `catch-ring`, `partner-walk`; gallery gets a YES/NO column he fills. [open: catch-ring pose skipped, ship-catch-tests.js exports only run()] T3 `--soak` (I2). T4 Rendered-mesh floor probe (B3). [done 2026-12-27: g29, red on CVS ledge until fixed] T5 Contrast metric (A1). T6 Prop-in-footprint check (A2). [done 2026-12-27: g30 + node contract; rocks 0 violations in 20 seeds] Files: `tools/test-browser.mjs`, `js/ship-*-tests.js`.
+- T1 `--live` mode (real keys, visible window, rAF) for every file suite. [done 2026-12-27] T2 `--shots` poses added: `seven-exterior`, `burger-exterior`, `cvs`, `station-approach`, `catch-ring`, `partner-walk`; gallery gets a YES/NO column he fills. [done 2026-12-27 W4-C: catch-ring pose via `catchRingPose` in ship-catch-tests.js, 18 of 20 poses written] T3 `--soak` (I2). [done 2026-12-27 W4-C] T4 Rendered-mesh floor probe (B3). [done 2026-12-27: g29, red on CVS ledge until fixed] T5 Contrast metric (A1). T6 Prop-in-footprint check (A2). [done 2026-12-27: g30 + node contract; rocks 0 violations in 20 seeds] Files: `tools/test-browser.mjs`, `js/ship-*-tests.js`.
 
 ## 3. Order and sizing
 

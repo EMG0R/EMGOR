@@ -26,7 +26,7 @@ test('hut count scales, floor 4', () => {
   assert.equal(scaledHutCount(9, 1.6), 14);
   assert.equal(scaledHutCount(9, 99), 14);
 });
-test('unbuiltIn', () => { assert.deepEqual(unbuiltIn({ structures: ['hub', 'well', 'tower'] }), ['well', 'tower']); });
+test('unbuiltIn: nothing is listed but unbuilt (P2: shrine / tower / well removed from the table)', () => { assert.deepEqual(unbuiltIn({ structures: ['hub', 'well', 'tower'] }), []); });
 
 // ── W2-P A1 / P1: material contrast. planetSpec(...).materials {a, b, accent} must never collapse into one hue. ──
 import fs from 'node:fs';
@@ -40,8 +40,8 @@ const allNodes = tree.drawOrder.slice();      // the 54 planets (the root is the
 // same per-node ramp as js/galaxy3d.js:185: the family ramp with one shared hue (+-0.025) / lightness (+-0.04) wobble from the node's own '::tint' stream
 function rgb2hsl(h) { const r = ((h >> 16) & 255) / 255, g = ((h >> 8) & 255) / 255, b = (h & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; let hh = 0, s = 0; if (mx !== mn) { const d = mx - mn; s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn); hh = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hh /= 6; } return [hh, s, l]; }
 function hsl2hex(h, s, l) { const f = (n) => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return (Math.round(f(0) * 255) << 16) | (Math.round(f(8) * 255) << 8) | Math.round(f(4) * 255); }
-function nodePalette(id) {
-  const fam = PAL.PALETTES[PAL.familyIndexForId(id)], rng = GL.mulberry32(GL.hash32(id + '::tint')), dh = (rng() - 0.5) * 0.05, dl = (rng() - 0.5) * 0.08;
+function nodePalette(node) {
+  const idn = PAL.identityFor(node), fam = PAL.PALETTES[idn.famIdx], dh = idn.dh, dl = idn.dl;      // D2: children inherit the parent family
   const ramp = fam.ramp.map((c) => { const [h, s, l] = rgb2hsl(c); return hsl2hex(((h + dh) % 1 + 1) % 1, s, Math.max(0.05, Math.min(0.95, l + dl))); });
   return { ramp, accent: fam.acc, family: fam.name };
 }
@@ -49,7 +49,7 @@ test('A1: every galaxy node x 200 seeds: Lab(a,b), Lab(a,accent), Lab(b,accent) 
   assert.equal(allNodes.length, 54, 'galaxy node count');
   let worst = 1e9, worstAt = '', n = 0;
   for (const node of allNodes) {
-    const pal = nodePalette(String(node.id));
+    const pal = nodePalette(node);
     for (let s = 0; s < 200; s++) {
       const m = pSpec(String(node.id) + (s ? '#' + s : ''), { biome: 'lush', palette: pal }).materials, ab = labDist(m.a, m.b), aa = labDist(m.a, m.accent), ba = labDist(m.b, m.accent);
       const mn = Math.min(ab, aa, ba); n++;
@@ -95,3 +95,41 @@ import { loadThree } from './_three-env.mjs';
     assert.ok(/mods\.materialsFor\(nd\)/.test(w) && /rethemeAssets\(matSpec\(node\)\)/.test(w), 'world.attach rebuilds the assets for a new planet palette');
   });
 }
+
+// ── W4-G P2: structure table = the five built kinds; every planet with land lists 2-3 distinct types ──
+import { STRUCTURE_KINDS, structureSet, siteDirFor } from '../../js/ship-planet-gen.js';
+test('P2: STRUCTURE_KINDS has only built kinds; no spec ever lists shrine / tower / well', () => {
+  assert.deepEqual(STRUCTURE_KINDS, ['store711', 'burger', 'cvs', 'village', 'hub']);
+  const biomes = ['rocky', 'lush', 'icy', 'lava', 'sea'], cnt = { 2: 0, 3: 0 };
+  for (let i = 0; i < 400; i++) for (const b of biomes) {
+    const s = structureSet('pp' + i, { biome: b });
+    assert.ok(s.length >= 2 && s.length <= 3, b + ' ' + i + ' ' + s.join());
+    assert.equal(new Set(s).size, s.length);
+    assert.ok(!s.some((k) => ['shrine', 'tower', 'well'].includes(k)), s.join());
+    assert.ok(!(s.includes('store711') && s.includes('cvs')), 'a 7/11 already brings the CVS: ' + s.join());
+    cnt[s.length]++;
+  }
+  assert.ok(cnt[2] > 200 && cnt[3] > 200, JSON.stringify(cnt));
+  assert.deepEqual(structureSet('gas1', { biome: 'gas' }), []);
+});
+// ── W4-G P3 (A02): site seed is a pure function of the planet id ──
+test('P3: siteDirFor(id) is a unit vector, identical on repeat, differs across planets, independent of approach / stored state', () => {
+  const ids = allNodes.map((n) => String(n.id)), seenKey = new Set();
+  const g = globalThis; const had = 'localStorage' in g;
+  const approaches = [{ x: 5, y: 0, z: 0 }, { x: -3, y: 2, z: 9 }];
+  const lists = approaches.map((ap, i) => {
+    g.localStorage = { getItem: () => JSON.stringify([ap.x / 9, ap.y / 9, 0.1 * i]), setItem() {} };      // the old per-client store: must not matter any more
+    return ids.map((id) => siteDirFor(id).map((v) => +v.toFixed(5)).join(','));
+  });
+  if (!had) delete g.localStorage;
+  assert.equal(ids.length, 54);
+  assert.deepEqual(lists[0], lists[1], 'two simulated approach directions -> identical site list for 54 nodes');
+  for (const id of ids) { const v = siteDirFor(id); assert.ok(Math.abs(Math.hypot(v[0], v[1], v[2]) - 1) < 1e-9); seenKey.add(v.join(',')); }
+  assert.equal(seenKey.size, 54, 'distinct per planet');
+});
+test('P3: ship-planet.js siteFor reads only the planet id (no approach, no localStorage)', () => {
+  const src = fs.readFileSync(new URL('../../js/ship-planet.js', import.meta.url), 'utf8');
+  const a = src.indexOf('function siteFor('), body = src.slice(a, src.indexOf('ps.siteFor', a));
+  assert.match(body, /PGEN\.siteDirFor\(String\(n\.id\)\)/);
+  assert.doesNotMatch(body.replace(/\/\/.*$/gm, ''), /localStorage|shipPos\.|anchor\.position|Math\.random/);
+});

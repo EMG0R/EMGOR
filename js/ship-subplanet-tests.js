@@ -75,7 +75,7 @@ export async function run(engine, ship, opts) {
     await viewAt('/'); await viewAt(parent.route);
     var pick = want.map(function (id) { return byId[id]; }).filter(function (n) { return !n.behind && n.sr > 3 && n.sx > 0 && n.sy > 0 && n.sx < innerWidth && n.sy < innerHeight; }).slice(0, 5);
     chk('>= 3 child planets visible to sample', pick.length >= 3, pick.length);
-    var u0 = unis(pick), s0 = sample(pick);
+    var lag0 = engine.spinLag(), u0 = unis(pick), s0 = sample(pick);
 
     // 4. fly in, make the child ps.active, exit
     await T.setup(); if (T.clearSpace) T.clearSpace();
@@ -87,6 +87,7 @@ export async function run(engine, ship, opts) {
     await viewAt('/'); await viewAt(parent.route);
 
     // 5. same view again
+    engine.spinLag(lag0);      // W4b: a visit grows the terrain spin lag (intended: the globes keep turning while piloting). A disc mean over a spinning terrain moves with that phase (measured 10-16 / 255 on the D2 palettes), which is not a colour change: compare at the phase the before-sample had.
     var u1 = unis(pick), s1 = sample(pick), md = 0, per = [];
     chk('planet shader uniforms (colours, seeds, light) identical after the visit', JSON.stringify(u0) === JSON.stringify(u1), JSON.stringify(u0) === JSON.stringify(u1) ? 0 : { before: u0, after: u1 });
     s0.forEach(function (a, i) { var d = Math.max(Math.abs(a[0] - s1[i][0]), Math.abs(a[1] - s1[i][1]), Math.abs(a[2] - s1[i][2])); per.push(d); if (d > md) md = d; });

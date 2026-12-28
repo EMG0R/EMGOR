@@ -74,6 +74,11 @@ export async function run(engine, ship, opts) {
     function balls() { return ship.dbg.profile().items.filter(function (i) { return /gorball/.test(i.id); }).reduce(function (a, i) { return a + i.n; }, 0); }
     function wrec(id) { var e = ship._gb.wild; var k = Object.keys(e).filter(function (x) { return x.split('|')[1] === id; })[0]; return k ? e[k] : null; }
     function playerHp() { return ship.rev27.hp; }
+    function petColour() {      // W4-C: mean vertex colour of the follower's meshes as HSL (the planet-palette body, belly, dark, glow and eyes together)
+        var f = ship.rev27.R.follow; if (!f.pet) return null; var n = 0, r = 0, g = 0, b = 0, h = { h: 0, s: 0, l: 0 };
+        f.pet.group.traverse(function (o) { var c = o.geometry && o.geometry.attributes && o.geometry.attributes.color; if (c) for (var i = 0; i < c.count; i++) { r += c.getX(i); g += c.getY(i); b += c.getZ(i); n++; } });
+        if (!n) return null; new THREE.Color(r / n, g / n, b / n).getHSL(h); return { h: +h.h.toFixed(2), s: +h.s.toFixed(2), l: +h.l.toFixed(2), verts: n };
+    }
 
     async function landOn(node) {
         T.fly(); T.step(10);      // always leave the previous planet first (a leftover 'foot' state made the 2nd run silently stay on the 1st planet)
@@ -97,14 +102,19 @@ export async function run(engine, ship, opts) {
         if (!wc) { P.skipped = 'no wild'; if (first) chk('wild present on starter', false); return P; }
         var id = wc.id, pf = ship.dbg.profile(), n0 = pf.pokemans.length;
         if (!ship.giveItem) throw new Error('no giveItem');
-        ship.giveItem(ITM.GORBALL_TIERS[0], 9);      // harness: balls only
+        ship.giveItem(ITM.GORBALL_TIERS[0], 14);      // harness: balls only (W4b: 14, the reach loop may need up to 8 empty throws on hilly ground)
         var b0 = balls();
         // ── 1. reach: a throw at open ground travels ~40 H. Done first, on the landing spot, aimed where nothing locks (a player's empty throw) ──
         kd('KeyW'); T.step(200, dt); ku('KeyW'); T.step(10, dt);      // step off the pad apron first (the ball treats the ship / pad slab under the hand as ground)
         mouse(0, -0.30 / SENS); T.step(6, dt);      // look up to the horizon (the on-foot camera starts pitched down at the player)
         var sp = { max: 0 }, HH = ship._g.hOf(T.L()), hand0 = new THREE.Vector3();
-        for (var pr = 0; pr < 4 && sp.max < 38; pr++) {
+        for (var pr = 0; pr < 8 && sp.max < 38; pr++) {
             if (pr) { mouse(1.3 / SENS, 0); T.step(6, dt); }
+            if (pr && sp.max < 15) { kd('KeyW'); T.step(200, dt); ku('KeyW'); T.step(10, dt); mouse(0, -0.30 / SENS); T.step(6, dt); }      // W4b: every throw died within 15 H (the ball rolls on the apron / slab the player still stands on, supercollider's new site): walk on, look at the horizon again
+            for (var cl = 0; cl < 24; cl++) {      // W4b: an empty throw needs no wild within 25 deg of the crosshair (the ball would hit / lock it; wild layout moves with the planet id)
+                var inCone = ship._gb.wildNear(80).some(function (w) { var wb = wildBody(w.id); return wb && Math.abs(angErr(wb.p)[0]) < 0.45; });
+                if (!inCone) break; mouse(0.3 / SENS, 0); T.step(4, dt);
+            }
             var bPr = balls(), gd = 0; kd('KeyB'); T.step(14, dt);
             while ((GB.tgtId || GB.tgtE) && gd++ < 40) { mouse(0.35 / SENS, 0); T.step(3, dt); }      // a lock = a wild in the cone: turn off it first
             hand0.copy(GB.o); ku('KeyB'); T.step(1, dt);
@@ -115,11 +125,18 @@ export async function run(engine, ship, opts) {
         }
         P.reachArc = +(PKC.throwTime() * PKC.BALL.speed).toFixed(1);
         chk('throw reach: ball flew >= 38 H from the hand', sp.max >= 38, { measured: +sp.max.toFixed(1), spec: P.reachArc });
+        if (!wildBody(id)) {      // live frames run at real dt: a practice ball can land on the wild that wandered into the cone (CATCH shake) and consume it; take the next wild and re-baseline the party
+            P.reachConsumed = true; ship.rev27.flushCreat(); T.step(30, dt); var wc2 = null; for (var a2 = 0; a2 < 10 && !wc2; a2++) { ship.rev27.flushCreat(); wc2 = pickWild(ship._gb.wildNear(40)); if (!wc2) { T.step(20, dt); await sleep(120); } }
+            if (!wc2) { P.skipped = 'no wild after the reach throws'; chk('wild present after the reach throws', false); return P; }
+            id = wc2.id; pf = ship.dbg.profile(); n0 = pf.pokemans.length;
+        }
         ship.rev27.flushCreat(); ship._gb.warpToCreature(id, 8); T.step(10); await sleep(150); ship.rev27.flushCreat();
         if (n0 > 0) { for (var pw = 0; pw < 600 && !(ship.rev27.R.follow.pp && ship.rev27.R.follow.pp.distanceTo(ship.rev27.hum.w) < 5 * ship._g.hOf(T.L())); pw++) T.step(1, dt); P.partnerWait = pw; }      // the follower trails a warp: let it catch up      // harness: stand beside the wild again
         P.distAfterWarp = +distH(id).toFixed(1); chk('wild within 12 H after warp', distH(id) < 12, distH(id));
 
         // ── 2. approach: face the wild by mouse, walk (W) to <= 3 H ──
+        { var wr0 = wrec(id); if (wr0) wr0.w.ball = 99; }      // W4b: a reach throw that locked this wild left its 6 s no-flee grace frozen (the wild is not stepped far away); the 'no ball in the last 6 s' clause below needs it clear
+        for (var bk = 0; bk < 150 && distH(id) < 2.6; bk++) { kd('KeyS'); T.step(2, dt); } ku('KeyS'); T.step(2, dt);      // W4b: a wild that walked up to 1 H sits behind the camera plane (angErr reads 172 deg and no mouse move can face it): back off first
         T.step(30, dt);
         var err = await aimAt(id, 2, 200); P.faceErr = +err.toFixed(1); { var eb = wildBody(id), ee = eb ? angErr(eb.p) : [0, 0]; P.faceDbg = [+(ee[0] * 57.3).toFixed(1), +(ee[1] * 57.3).toFixed(1), +distH(id).toFixed(1), !!ship.rev27.R.follow.pet, ship.gmode, GB.aim, document.body.className, ship.state]; }
         var yawE = Math.abs(angErr(wildBody(id).p)[0]) * 57.2958; P.faceYaw = +yawE.toFixed(1); chk('turned to face the wild with the mouse (yaw <= 10 deg; pitch stops at -0.3 rad so a tall wild up close is above the crosshair, the 20 deg close assist covers it)', yawE < 10, [yawE, err]);
@@ -137,9 +154,12 @@ export async function run(engine, ship, opts) {
         await aimAt(id, 1.5, 100);
         var bb = wildBody(id), eA = angErr(bb.p);
         var off = 8 * Math.PI / 180, hpA = hpOf(id), maxHp = hpA;
-        for (var oi = 0; oi < 120; oi++) { var eo = angErr(wildBody(id).p); mouse((eo[0] - off) / SENS * 0.6, -eo[1] / SENS * 0.6); T.step(1, dt); if (Math.abs(eo[0] - off) < 0.01 && Math.abs(eo[1]) < 0.03) break; }      // the wild sits 8 deg right of the crosshair
+        for (var oa = 0; oa < 4; oa++) {      // W4b: re-aim until the wild really sits 4.5-12 deg off the crosshair at fire time (a wandering wild drifts off the 8 deg in real time)
+        for (var oi = 0; oi < 240; oi++) { var eo = angErr(wildBody(id).p); mouse((eo[0] - off) / SENS * 0.6, -eo[1] / SENS * 0.6); T.step(1, dt); if (Math.abs(eo[0] - off) < 0.01 && Math.abs(eo[1]) < 0.03) break; }      // the wild sits 8 deg right of the crosshair
+        { var offNow = Math.abs(angErr(wildBody(id).p)[0]) * 57.2958; if (offNow >= 4.5 && offNow <= 12) break; }
+        }
         P.offAxisDeg = +(Math.abs(angErr(wildBody(id).p)[0]) * 57.2958).toFixed(1);
-        lmb(true); P.fireOn = ship.rev27.fire; var ga = 0; for (; ga < 90 && hpOf(id) >= hpA - 1e-9; ga++) T.step(1, dt); lmb(false); P.assistDbg = [ga, +distH(id).toFixed(1), +(Math.abs(angErr(wildBody(id).p)[0]) * 57.3).toFixed(1), ship.rev27.fire, ship.rev27.ffCd, !!wrec(id) && JSON.stringify(wrec(id).w)];
+        lmb(true); P.fireOn = ship.rev27.fire; var ga = 0; for (; ga < 90 && hpOf(id) >= hpA - 1e-9; ga++) T.step(1, dt); lmb(false); P.assistDbg = [ga, +distH(id).toFixed(1), +(Math.abs(angErr(wildBody(id).p)[0]) * 57.3).toFixed(1), ship.rev27.fire, ship.rev27.ffCd, [GB.aim, GB.tgtId, GB.on, GB.phase], !!wrec(id) && JSON.stringify(wrec(id).w)];
         P.assistHit = hpOf(id) < hpA; chk('shot 5-10 deg off-axis still hits (cone assist)', P.assistHit && P.offAxisDeg >= 4.5 && P.offAxisDeg <= 20.5, { off: P.offAxisDeg, hp: [hpA, hpOf(id)] });
         var shots = [{ n: 1, hpf: +hpOf(id).toFixed(3), d: +distH(id).toFixed(2), off: P.offAxisDeg }];
 
@@ -154,6 +174,7 @@ export async function run(engine, ship, opts) {
                 for (var hold = 0; hold < 180; hold++) { T.step(1, dt); pm = Math.min(pm, hpOf(id)); if (hold % 30 === 0) { aimStep(id, 0.8); (P.holdTrace = P.holdTrace || []).push([Math.round(playerHp()), +distH(id).toFixed(1), !!(wrec(id) && wrec(id).w.aggro)]); } }
                 P.partner = { out: !!ship.rev27.R.follow.pet, hpBefore: +h0.toFixed(3), minAfterHold: +pm.toFixed(3), floor: +fl.toFixed(3) };
                 chk('partner never takes the wild below 5 %', pm >= fl - 1e-9, P.partner);
+                { var pc = petColour(); P.partnerColour = pc; if (pc) chk('partner body reads as a planet colour, not a white lump (mean HSL l <= 0.62, s >= 0.2)', pc.l <= 0.62 && pc.s >= 0.2, pc); }
                 if (n0 > 0) chk('partner assisted (HP fell while the player held fire)', pm < h0 - 1e-9, P.partner);
                 last = hpOf(id);
             }
@@ -231,4 +252,41 @@ export async function run(engine, ship, opts) {
         for (h = 0; h <= 1; h += 0.1) ok = ok && PKW.liveCatchChance(2, h, 1, 0) >= PKW.liveCatchChance(1, h, 1, 0) && PKW.liveCatchChance(3, h, 1, 0) >= PKW.liveCatchChance(2, h, 1, 0);
         return ok;
     }
+}
+
+// ── T2 pose helper (tools/test-browser.mjs --shots, pose `catch-ring`) ──
+// On foot on a planet with wilds: hand over GOR BALLs, warp beside a wild, face it with the mouse, HOLD B until the lock ring + CATCH n % chip show.
+// Returns { ok, why, chip, release }; B stays held (the shot is taken in this state), release() lets go (throws one ball), clears keys, restores pointer lock.
+export async function catchRingPose(engine, ship, T, opts) {
+    opts = opts || {};
+    var THREE = engine.THREE, cam = engine.camera, GB = ship._gb.GB, dt = 0.016, tmp = new THREE.Vector3(), id = null, held = false;
+    var plDesc = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
+    Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: function () { return document.body; } });
+    function release() {
+        if (held) { T.ku('KeyB'); held = false; T.step(2, dt); }
+        T.clearKeys(); try { if (plDesc) Object.defineProperty(document, 'pointerLockElement', plDesc); else delete document.pointerLockElement; } catch (e) { /* ignore */ }
+    }
+    function fail(why) { release(); return { ok: false, why: why, release: release }; }
+    function mouse(dx, dy) { window.dispatchEvent(new MouseEvent('mousemove', { movementX: dx, movementY: dy, bubbles: true })); }
+    function body() { var o = new THREE.Vector3(), r = ship.ps.creatBody(id, o); return r < 0 ? null : o; }
+    function err(p) { cam.updateMatrixWorld(true); tmp.copy(p).applyMatrix4(cam.matrixWorldInverse); if (tmp.z > -1e-6) return [Math.sign(tmp.x || 1) * 3, 0]; return [Math.atan2(tmp.x, -tmp.z), Math.atan2(tmp.y, -tmp.z)]; }
+    function aim(gain) { var p = body(); if (!p) return 999; var e = err(p); mouse(e[0] / SENS * gain, -e[1] / SENS * gain); return Math.max(Math.abs(e[0]), Math.abs(e[1])) * 57.2958; }
+    function ring() { var el = document.querySelector('#ship-hud .sh-wl'); return !!el && el.style.display !== 'none'; }
+    function chip() { var el = document.querySelector('#ship-hud .sh-wc'); return el && el.style.display !== 'none' ? el.textContent : ''; }
+    try {
+        if (ship.gmode !== 'foot') return fail('not on foot (' + ship.gmode + ')');
+        var ITM = await import('./ship-items.js'); if (!ship.giveItem) return fail('no giveItem'); ship.giveItem(ITM.GORBALL_TIERS[0], 9);
+        var wc = null; for (var a = 0; a < 12 && !wc; a++) { ship.rev27.flushCreat(); var l = ship._gb.wildNear(40).filter(function (w) { return !/jelly|^1$/.test(String(w.kind)); }); wc = l[0] || ship._gb.wildNear(40)[0]; if (!wc) { T.step(20, dt); await sleep(120); } }
+        if (!wc) return fail('no wild within 40 H of the landing spot');
+        { var HH0 = ship._g.hOf(T.L()), cand = ship._gb.wildNear(40).filter(function (w) { return !/jelly|^1$/.test(String(w.kind)); }), best = null, bestR = 1e9, ob = new THREE.Vector3();
+          cand.forEach(function (w) { var rr = ship.ps.creatBody(w.id, ob); if (rr >= 0 && rr < bestR) { bestR = rr; best = w; } }); if (best) { wc = best; opts.standH = Math.max(4, 3 * bestR / HH0); } }      // the smallest wild: a tall walker's belly fills the frame at 5 H
+        id = wc.id; ship._gb.warpToCreature(id, opts.standH || 5); T.step(10, dt); await sleep(120); ship.rev27.flushCreat();
+        if (!body()) return fail('wild vanished after the warp');
+        for (var f = 0, e = 999; f < 160 && e > 2; f++) { e = aim(0.7); T.step(2, dt); if (f % 15 === 14) await T.pause(); }
+        T.ku('KeyB'); T.kd('KeyB'); held = true;
+        for (var z = 0; z < 80 && !(ring() && GB.tgtId === id); z++) { aim(0.8); T.step(2, dt); if (z % 10 === 9) await T.pause(); }
+        if (!(ring() && GB.tgtId === id)) return fail('ring never showed (ring=' + ring() + ', lock=' + GB.tgtId + ' vs ' + id + ', chip "' + chip() + '")');
+        await T.pause(); aim(0.8); T.step(1, dt);
+        return { ok: true, why: 'lock ring on the wild, chip "' + chip() + '"', chip: chip(), release: release };
+    } catch (ex) { return fail('threw ' + String(ex && ex.message || ex).slice(0, 140)); }
 }

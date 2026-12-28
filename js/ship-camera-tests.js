@@ -47,9 +47,12 @@ export async function run(engine, ship, opts) {
         for (k = 0; k < tall.length; k++) top = Math.max(top, tall[k].max.y);
         // the room = the floor rect clipped to the wall boxes' outer bounds minus the wall thickness (the thinnest horizontal side of a long wall box); a CVS / Burger floor slab is bigger than its walls
         var bb = { x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9 }, th = 1e9, dx, dz;
-        tall.forEach(function (b) { bb.x0 = Math.min(bb.x0, b.min.x); bb.x1 = Math.max(bb.x1, b.max.x); bb.z0 = Math.min(bb.z0, b.min.z); bb.z1 = Math.max(bb.z1, b.max.z); dx = b.max.x - b.min.x; dz = b.max.z - b.min.z; if (Math.max(dx, dz) > 3 && Math.min(dx, dz) > 0.1) th = Math.min(th, Math.min(dx, dz)); });
+        tall.forEach(function (b) { bb.x0 = Math.min(bb.x0, b.min.x); bb.x1 = Math.max(bb.x1, b.max.x); bb.z0 = Math.min(bb.z0, b.min.z); bb.z1 = Math.max(bb.z1, b.max.z); dx = b.max.x - b.min.x; dz = b.max.z - b.min.z; if (Math.max(dx, dz) > 3 && Math.min(dx, dz) > 0.1 && !/glass/.test(b.name || '')) th = Math.min(th, Math.min(dx, dz)); });
         if (!isFinite(th) || th > 1.2) th = 0.5;
-        var room = { x0: Math.max(r.x0, bb.x0 + th), x1: Math.min(r.x1, bb.x1 - th), z0: Math.max(r.z0, bb.z0 + th), z1: Math.min(r.z1, bb.z1 - th), top: r.top };
+        // W4b-C: the 7/11 floor tile is W-1 x D-1 (0.5 m short of the wall inner face per side + the 0.3 m wall): a floor edge within SLACK of the wall inner face IS the wall face, not a tighter room edge
+        // (measuring the 0.3 H inset from the tile edge asked the lens to keep 0.2 m more than the camera's 0.26 H + 0.1 H probe contract, which is measured from the wall solid)
+        var SLACK = 0.35, ex = function (f, wi, lo) { return lo ? (f >= wi && f < wi + SLACK ? wi : Math.max(f, wi)) : (f <= wi && f > wi - SLACK ? wi : Math.min(f, wi)); };
+        var room = { x0: ex(r.x0, bb.x0 + th, true), x1: ex(r.x1, bb.x1 - th, false), z0: ex(r.z0, bb.z0 + th, true), z1: ex(r.z1, bb.z1 - th, false), top: r.top };
         Ss.push({ name: name, M: M, r: room, boxes: boxes || [], tall: tall, Hm: Hm, wallTop: top, rects: rects, wallT: th });
     }
     (w.stores || []).forEach(function (st, k) { var I = st.interior; if (I && I.floors && I.floors.length && k === 0) add('7/11', I.matrix, I.floors, [].concat(I.walls || [], I.aisles || [])); });

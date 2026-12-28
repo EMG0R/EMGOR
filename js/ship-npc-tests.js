@@ -267,3 +267,58 @@ export async function run(engine, ship, opts) {
         return o;
     }
 }
+
+// ── C4 shared helper (js/ship-planet-tests.js gE1 / gE2): the villager fight with REAL keys, no obWon() injection ──
+// On foot on a planet with a village: build it, day, put the player 2 H in front of a human villager (the harness stands in for the walk), W until the prompt names it,
+// F (loads the ring, asks AGAIN), F (starts GOR BRAWL, body.sh-fight), then the scripted basic player presses A / D / J / Space / L until the sim reports a result. Up to `tries`
+// villagers (a loss shifts the rematch clock +61 s). Returns { started, asked, won, tries, frames, rows[] }; the quest chain advances by the game's own fightResult().
+export async function villagerFight(T, ship, o) {
+    o = o || {};
+    var dt = 0.016, held = {}, out = { asked: false, started: false, won: false, tries: 0, frames: 0, rows: [] }, clockOff = 0;
+    var realNow = Date.now; Date.now = function () { return realNow.call(Date) + clockOff; };
+    var plDesc = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
+    Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: function () { return document.body; } });
+    function key(code, on) { if (!!held[code] === on) return; held[code] = on; if (on) T.kd(code); else T.ku(code); }
+    function releaseAll() { Object.keys(held).forEach(function (c) { if (held[c]) key(c, false); }); }
+    function prompt() { return ((document.querySelector('.gor-prompt') || {}).textContent || '').replace(/\s+/g, ' '); }
+    function fightOn() { return document.body.classList.contains('sh-fight'); }
+    function tap(code, frames) { T.kd(code); T.step(frames || 1, dt); T.ku(code); }
+    try {
+        if (ship.gmode !== 'foot') { out.error = 'not on foot (' + ship.gmode + ')'; return out; }
+        if (!ship.village.v) { ship.village.make(); T.step(10); }
+        if (!ship.village.v) { out.error = 'no village on this planet'; return out; }
+        ship.village.night(0); ship.village.goto(0, 11); T.step(300);      // day, player at the well: nobody is indoors
+        var vs = ship.village.info().villagers.filter(function (v) { return v.role !== 'elder' && v.role !== 'golum' && !v.inside; });
+        if (!vs.length) { out.error = 'no human villager'; return out; }
+        vs.sort(function (x, y) { return (x.role === 'trader' ? 1 : 0) - (y.role === 'trader' ? 1 : 0); });      // the trader out-fights the scripted player (0/3 so far): other roles first
+        for (var a = 0; a < vs.length && a < (o.tries || 4) && !out.won; a++) {
+            var ns = ship.dbg.npcs(), ix = -1; for (var k = 0; k < ns.length; k++) if (ns[k].kind === 'villager' && ns[k].id === vs[a].id) ix = k;
+            if (ix < 0 || !ship.dbg.gotoNpc(ix)) continue;
+            T.step(30, dt); releaseAll();
+            for (var w = 0; w < 6 && ship.footTarget().kind !== 'villager'; w++) { tap('KeyW', 4); T.step(4, dt); }
+            if (ship.footTarget().kind !== 'villager') { out.rows.push({ role: vs[a].role, why: 'never faced it' }); continue; }
+            out.tries++;
+            tap('KeyF', 2); T.step(8, dt);
+            for (var i = 0; i < 60 && !/AGAIN/.test(prompt()); i++) { await new Promise(function (r) { setTimeout(r, 80); }); T.step(3, dt); }
+            var asked = /AGAIN/.test(prompt()); out.asked = out.asked || asked;
+            tap('KeyF', 2);
+            for (i = 0; i < 400 && !fightOn(); i++) { T.step(1, dt); if (i % 20 === 0) await T.pause(); }      // the ring module loads async
+            if (!fightOn()) { out.rows.push({ role: vs[a].role, asked: asked, why: 'no sh-fight' }); clockOff += 61000; continue; }
+            out.started = true;
+            var sess = ship._gb.fightSess, player = basicPlayer(900 + a), n = 0;
+            T.step(2, dt);
+            while (fightOn() && sess.state.phase !== 'over' && n < 14000) {
+                var S = sess.sim, f = S.fighters[0], m = player(S, f, n);
+                for (var q = 0; q < KEYOF.length; q++) key(KEYOF[q][1], !!(m & KEYOF[q][0]));
+                T.step(1, dt); n++; if (n % 30 === 0) await T.pause();
+            }
+            releaseAll(); var rs = sess.state.result, won = !!(rs && rs.winner === 0);
+            out.frames += n; out.rows.push({ role: vs[a].role, asked: asked, frames: n, won: won });
+            for (i = 0; i < 260 && fightOn(); i++) { T.step(1, dt); await new Promise(function (r) { setTimeout(r, 14); }); }      // the game closes the ring 2.6 s after the result
+            T.step(60, dt); out.won = won; clockOff += 61000;
+        }
+    } catch (e) { out.error = String(e && e.stack || e); }
+    releaseAll(); T.clearKeys(); Date.now = realNow;
+    try { if (plDesc) Object.defineProperty(document, 'pointerLockElement', plDesc); else delete document.pointerLockElement; } catch (e2) { /* ignore */ }
+    return out;
+}

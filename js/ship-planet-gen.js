@@ -6,7 +6,7 @@
 // Seeded hash = same FNV-1a as pokemans-gen.js (hashStr there is module-private, so it is copied here). MOB_SETS / MOB_BASEW lists and SIG_PARTS are copied from ship-enemies.js / pokemans-gen.js (not exported; ship-enemies pulls THREE).
 import { TYPES, BIOME_TYPE } from './pokemans-gen.js';
 
-export const STRUCTURE_KINDS = ['store711', 'burger', 'cvs', 'village', 'hub', 'shrine', 'tower', 'well'];
+export const STRUCTURE_KINDS = ['store711', 'burger', 'cvs', 'village', 'hub'];      // P2 (W4-G): shrine / tower / well removed from the table; the F interaction + site placement they need live in ship.js / ship-world.js (not built; the village already has the well, the 7/11 mast is the tower)
 export const MOB_KINDS = ['kreeper', 'ender', 'zomby', 'skelly', 'brute', 'lurker', 'skitter'];   // same order as ship-enemies.js MOB_KINDS
 const MOB_SETS = { rocky: ['zomby', 'skelly', 'brute', 'lurker'], lush: ['zomby', 'kreeper', 'skitter', 'lurker'], icy: ['skelly', 'ender', 'brute', 'skitter'], exotic: MOB_KINDS };
 const SIG_PARTS = ['fin', 'spike', 'shell', 'tail', 'horn', 'glow', 'tentacle', 'claw', 'eye'];
@@ -19,11 +19,11 @@ const NEUTRAL_ACCENT = 0xF2E8FF;
 const BIOMES = ['rocky', 'lush', 'icy', 'gas', 'lava', 'sea'];
 // structure pick weights per biome (store711 is forced separately on lush/rocky)
 const POOL = {
-  lush:  { burger: 3, cvs: 3, village: 3, hub: 2, shrine: 2, tower: 1, well: 2 },
-  rocky: { burger: 2, cvs: 3, village: 2, hub: 3, shrine: 2, tower: 3, well: 1 },
-  icy:   { store711: 2, burger: 2, cvs: 2, village: 2, hub: 2, shrine: 3, tower: 2, well: 1 },
-  lava:  { store711: 1, cvs: 1, village: 1, hub: 2, shrine: 3, tower: 3, well: 1 },
-  sea:   { store711: 2, burger: 2, cvs: 1, village: 3, hub: 1, shrine: 2, tower: 1, well: 3 }
+  lush:  { burger: 3, cvs: 3, village: 3, hub: 2 },
+  rocky: { burger: 2, cvs: 3, village: 2, hub: 3 },
+  icy:   { store711: 2, burger: 2, cvs: 2, village: 2, hub: 2 },
+  lava:  { store711: 1, cvs: 1, village: 1, hub: 2 },
+  sea:   { store711: 2, burger: 2, cvs: 1, village: 3, hub: 1  }
 };
 const BASE_DENSITY = { lush: 1.15, rocky: 0.85, icy: 0.8, lava: 0.7, sea: 1.0, gas: 1.0 };
 
@@ -62,17 +62,18 @@ function wpick(r, weights, exclude) {
   return null;
 }
 
+const sibling = (out) => (out.indexOf('store711') >= 0 ? out.concat('cvs') : out.indexOf('cvs') >= 0 ? out.concat('store711') : out);      // 7/11 and CVS are one site (hasStructure)
 function buildStructures(seed, kind) {
   if (kind === 'gas') return [];
   const r = rngFor(seed, 'struct'), pool = POOL[kind] || POOL.lush;
-  const u = r(), n = u < 0.25 ? 1 : u < 0.7 ? 2 : 3;
+  const u = r(), n = u < 0.45 ? 2 : 3;      // P2: every planet with land lists 2-3 structure types
   const out = [];
   if (kind === 'lush' || kind === 'rocky') out.push('store711');
-  while (out.length < n) { const k = wpick(r, pool, out); if (!k) break; out.push(k); }
+  while (out.length < n) { const k = wpick(r, pool, sibling(out)); if (!k) break; out.push(k); }      // a 7/11 already brings the CVS (hasStructure): never list both as two kinds
   // variety: a village rarely shares a planet with a hub (70 %); drop the hub, refill from the pool
   if (out.indexOf('village') >= 0 && out.indexOf('hub') >= 0 && r() < 0.7) {
     out.splice(out.indexOf('hub'), 1);
-    if (out.length < n) { const k = wpick(r, pool, out.concat('hub')); if (k) out.push(k); }
+    if (out.length < n) { const k = wpick(r, pool, sibling(out).concat('hub')); if (k) out.push(k); }
   }
   return out.slice(0, MAX_STRUCTURES);
 }
@@ -154,7 +155,7 @@ export function applySpecRules(spec, planetId, isStarter) {
   if (!spec) return spec;
   const out = Object.assign({}, spec, { structures: (spec.structures || []).slice() });
   if (isStarter) {
-    const forced = ['store711', 'village'], rest = out.structures.filter((k) => forced.indexOf(k) < 0);
+    const forced = ['store711', 'village'], rest = out.structures.filter((k) => forced.indexOf(k) < 0 && k !== 'cvs');      // the forced 7/11 already brings the CVS
     out.structures = forced.concat(rest).slice(0, MAX_STRUCTURES);
     out.forced = forced.slice();
   }
@@ -173,5 +174,12 @@ export function scaledHutCount(base, density) {
   return Math.max(4, Math.round(base * d));
 }
 // unbuilt kinds in a spec (P02b builds them)
-export const UNBUILT_KINDS = ['shrine', 'tower', 'well'];
+export const UNBUILT_KINDS = [];      // P2: shrine / tower / well dropped from the table; nothing is listed but unbuilt now
 export const unbuiltIn = (spec) => (spec && spec.structures ? spec.structures.filter((k) => UNBUILT_KINDS.indexOf(k) >= 0) : []);
+
+// ── P3 (A02): site seed. The first outpost / 7/11 pad / village / hub / CVS / Burger sites all hang off ONE planet-local direction. It used to be the pilot's approach
+// direction (per client, remembered in localStorage); it is now a pure function of the planet id (+ the spec seed when the caller has one), so every client builds the same layout.
+export function siteDirFor(id, specSeed) {
+  const r = rngFor(String(id) + (specSeed != null ? '#' + specSeed : ''), 'site'), z = r() * 2 - 1, ph = r() * 6.283185307179586, rr = Math.sqrt(1 - z * z);
+  return [rr * Math.cos(ph), z, rr * Math.sin(ph)];
+}

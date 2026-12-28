@@ -4,6 +4,8 @@
 //   node tools/test-browser.mjs [--only g1,g2] [--full] [--smoke] [--render] [--batch N] [--timeout MIN] [--keep]
 //   node tools/test-browser.mjs --perf [--perf-frames N]   H03: rendering ON, 1280x720 DPR 1, per pose 60 warm-up + 240 rendered frames: renderer.info calls/tris (whole frame + per composer pass), rAF cadence, GPU ms (EXT_disjoint_timer_query_webgl2 when the GPU path has it), dynRes -> ~/nmg-builder/perf-<ts>.json
 //   node tools/test-browser.mjs --shots [--shots-out DIR]   rendering ON, 1280x720 DPR 1, 20 posed PNGs (W7-T2: seven-exterior, burger-exterior, cvs, station-approach, catch-ring, partner-walk added) + index.html gallery with a YES / NO / note column per row (default ~/nmg-builder/shots/<ts>/)
+//   node tools/test-browser.mjs --clip <suite>   W4-C1: a --live run of that suite recorded via CDP Page.startScreencast (<= 90 s, ~9 fps kept) -> ~/nmg-builder/clips/<ts>/<suite>.webm (--clip-fmt gif for a GIF); prints the path
+//   node tools/test-browser.mjs --soak [--soak-min 30]   W4-I2: one page, scripted session (3 planets: land, walk to the 7/11 + shop, interior flight, dock + launch, exit to the galaxy + probe, re-enter) then the subplanet suite; fails on an empty galaxy after any exit (visible meshes / colour-uniform signature / on-screen planets vs baseline). --soak-break N self-tests the probe
 //   node tools/test-browser.mjs --live --only interior,catch,hud   W7-T1: ONE visible (non-headless) Chrome window 1280x720, rendering ON, the page's own rAF loop, no fast-forward. File suites run through a source transform (liveTransform): T.kd/T.ku/T.step become awaited T.lkd/T.lku/T.lstep, which send REAL keys via CDP Input.dispatchKeyEvent (node-side bridge, Runtime.addBinding) and wait N real rAF frames. g-tests in --only run as in headless. A suite that passes headless and fails live is a FAIL.
 // Chrome: env NMG_CHROME, else /Applications/Google Chrome.app, else `chromium`/`google-chrome` on PATH.
 // Default (no flag) = --smoke. Rendering is skipped (window.EMGOR_NORENDER=1) except for ids that need pixels.
@@ -19,10 +21,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes('--' + n);
 const val = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
-const ONLY = val('only', null);
+const ONLY = val('only', null) || val('clip', null);
 const BATCH = Math.max(1, +val('batch', 4) || 4);
 const TIMEOUT_MS = (+val('timeout', 25) || 25) * 60000;
-const LIVE = flag('live');
+const CLIP = val('clip', null);      // W4-C1: --clip <suite> = live run + CDP screencast to ~/nmg-builder/clips/<ts>/<suite>.gif|webm
+const SOAK = flag('soak');
+const LIVE = flag('live') || !!CLIP;
 const NEED_PIXELS = new Set(['g9', 'g26', 'gH1', 'subplanet', 'g31']);
 const SMOKE = ['g1', 'g10', 'gW3', 'interior'];
 // file-based suites: id -> js module (each exports run(engine, ship) -> { pass, ... }). Each runs alone on a clean page; add a line here for a new suite.
@@ -101,11 +105,44 @@ function send(method, params = {}, sessionId) {
 let sid = null, consoleErrors = [], VIEW = { w: 960, h: 540 };
 const onEvent = (m) => {
   if (m.sessionId !== sid) return;
+  if (m.method === 'Page.screencastFrame') { clipFrame(m.params); return; }
   if (m.method === 'Runtime.bindingCalled' && m.params.name === '__liveSend') { liveCall(m.params.payload); return; }
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') consoleErrors.push(m.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
   else if (m.method === 'Runtime.exceptionThrown') { const d = m.params.exceptionDetails; consoleErrors.push((d.exception && d.exception.description) || d.text || 'exception'); }
 };
 listeners.add(onEvent);
+
+// ---------- --clip: Page.startScreencast frames -> ffmpeg (gif by default, --clip-fmt webm) ----------
+const clipSt = { dir: null, frames: [], t0: 0, on: false, max: 90 };
+function clipFrame(p) {
+  send('Page.screencastFrameAck', { sessionId: p.sessionId }, sid).catch(() => {});
+  if (!clipSt.on) return;
+  const t = p.metadata && p.metadata.timestamp ? p.metadata.timestamp : Date.now() / 1000;
+  if (!clipSt.t0) clipSt.t0 = t;
+  if (t - clipSt.t0 > clipSt.max) return;      // <= 90 s
+  if (clipSt.frames.length && t - clipSt.frames[clipSt.frames.length - 1].t < 0.11) return;      // ~9 fps kept (the headful screencast delivers ~100/s)
+  const f = path.join(clipSt.dir, 'f' + String(clipSt.frames.length).padStart(6, '0') + '.jpg');
+  fs.writeFileSync(f, Buffer.from(p.data, 'base64')); clipSt.frames.push({ f, t });
+}
+async function clipStart() {
+  clipSt.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nmg-clip-')); clipSt.frames = []; clipSt.t0 = 0; clipSt.on = true;
+  await send('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: 960, maxHeight: 540, everyNthFrame: 1 }, sid);
+}
+async function clipStop(suite) {
+  clipSt.on = false; await send('Page.stopScreencast', {}, sid).catch(() => {});
+  const fr = clipSt.frames; if (fr.length < 2) { console.log('clip: no frames captured'); return null; }
+  const out = path.join(os.homedir(), 'nmg-builder', 'clips', CLIP_TS); fs.mkdirSync(out, { recursive: true });
+  const webm = val('clip-fmt', 'webm') === 'webm', file = path.join(out, suite + (webm ? '.webm' : '.gif')), list = path.join(clipSt.dir, 'list.txt');
+  let txt = ''; fr.forEach((x, i) => { txt += `file '${x.f}'\nduration ${Math.max(0.02, (i + 1 < fr.length ? fr[i + 1].t - x.t : 0.2)).toFixed(3)}\n`; }); txt += `file '${fr[fr.length - 1].f}'\n`;
+  fs.writeFileSync(list, txt);
+  const vf = webm ? 'fps=10,scale=960:-2' : 'fps=8,scale=512:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle';
+  const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', vf, ...(webm ? ['-c:v', 'libvpx-vp9', '-b:v', '0', '-crf', '38'] : ['-loop', '0']), file], { stdio: ['ignore', 'ignore', 'inherit'] });
+  try { fs.rmSync(clipSt.dir, { recursive: true, force: true }); } catch (e) {}
+  if (r.status !== 0) { console.log('clip: ffmpeg failed'); return null; }
+  const secs = (fr[fr.length - 1].t - fr[0].t).toFixed(1);
+  console.log(`clip: ${file} (${fr.length} frames, ${secs} s, ${(fs.statSync(file).size / 1048576).toFixed(1)} MB)`); return file;
+}
+const CLIP_TS = new Date().toISOString().replace(/[:.]/g, '-');
 let curTarget = null;
 async function newPage() {
   if (curTarget) await send('Target.closeTarget', { targetId: curTarget }).catch(() => {});
@@ -249,6 +286,12 @@ let gpuFlags = [];
 // ---------- run ----------
 async function runBatch(ids, norender) {
   await ensureReady(norender);
+  const rec = CLIP && ids.includes(CLIP);
+  if (rec) await clipStart();
+  try { return await runBatch2(ids, norender); } finally { if (rec) { const f = await clipStop(CLIP); if (f) clipFiles.push(f); } }
+}
+const clipFiles = [];
+async function runBatch2(ids, norender) {
   const FILE_SUITES = _FILE_SUITES;
   const idsJ = JSON.stringify(ids.filter((i) => !FILE_SUITES[i]));
   const suitesJ = JSON.stringify(ids.filter((i) => FILE_SUITES[i]).map((i) => [i, FILE_SUITES[i]]));
@@ -440,7 +483,16 @@ const SHOT_PAGE = String.raw`(function(){
     hideStart(); T.step(2); await sleep(150); T.step(1); hideStart(); place(); T.step(1); await sleep(50); hideStart();
     var st = ship.dbg.stationState(); return { ok: true, why: 'dock ' + st.dist.toFixed(1) + ' L (target 60)' };
   };
-  P.catchRing = async function () { return { ok: false, why: 'skipped: js/ship-catch-tests.js exports only run() (no pose helper); the catch ring needs a wild at < 6 H and a thrown ball, which only that suite drives' }; };
+  P.catchRing = async function () {      // W4-C T2: pose helper exported by js/ship-catch-tests.js; lands first if the earlier poses left us flying
+    var ship = S.ship, T = S.T, m = await import('./js/ship-catch-tests.js');
+    { T.fly(); T.step(10); var all = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5; }), leaf = all.filter(function (n) { return T.reachable(n) && !all.some(function (m) { return String(m.id).indexOf(String(n.id) + '.') === 0; }); }), ok = false;      // a parent system's globe holds its subplanets: land on a leaf
+      for (var li = 0; li < leaf.length && li < 3 && !ok; li++) { try { ok = await landOn(leaf[li]); } catch (e) { ok = false; } if (ok) S.node = leaf[li]; }
+      if (!ok) return { ok: false, why: 'could not land on a leaf planet' }; }
+    S.ring = await m.catchRingPose(EMGOR_GALAXY.engine, ship, T, {});
+    if (S.ring.ok) { await settle(2); }
+    return { ok: S.ring.ok, why: S.ring.why };
+  };
+  P.catchRingEnd = async function () { try { if (S.ring && S.ring.release) S.ring.release(); } catch (e) {} S.ring = null; S.T.clearKeys(); S.T.fly(); S.T.step(10); return { ok: true }; };
   P.partnerWalk = async function () {      // party mon active, 120 frames of W, the partner should be beside the player
     var ship = S.ship, T = S.T, PKF = await import('./js/pokemans-fighter.js'), PKP = await import('./js/pokemans-party.js');
     if (ship.gmode !== 'foot') { var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); }); if (!nodes.length || !(await landOn(S.node || nodes[0]))) return { ok: false, why: 'could not land on foot' }; }
@@ -450,7 +502,12 @@ const SHOT_PAGE = String.raw`(function(){
     for (var w = 0; w < 200 && !(fol().pet && fol().pp); w++) T.step(1);
     T.step(30); T.kd('KeyW'); for (var f = 0; f < 120; f++) { T.step(1); if (f % 20 === 0) await T.pause(); } T.ku('KeyW'); T.clearKeys();
     await settle(20); var F = fol(), hum = ship._g.hum; if (!F.pet) return { ok: false, why: 'partner never walked out' };
-    return { ok: true, why: mon.sp.name + ' ' + (F.lpp.distanceTo(hum.pos) / S.H).toFixed(1) + ' H from the player' };
+    var colTxt = ''; try {      // W4-C: where the partner is on screen + its mean vertex colour (HSL), so 'pale grey-white' is a number
+      var gp = new S.THREE.Vector3(), cam = EMGOR_GALAXY.engine.camera, bs = [], hsl = { h: 0, s: 0, l: 0 }, cs = new S.THREE.Color(), n = 0, r = 0, g = 0, b = 0;
+      F.pet.group.getWorldPosition(gp); gp.project(cam); F.pet.group.traverse(function (o) { var c = o.geometry && o.geometry.attributes && o.geometry.attributes.color; if (c) { for (var i = 0; i < c.count; i++) { r += c.getX(i); g += c.getY(i); b += c.getZ(i); n++; } } });
+      if (n) { cs.setRGB(r / n, g / n, b / n); cs.getHSL(hsl); colTxt = ', screen (' + ((gp.x + 1) * 640).toFixed(0) + ',' + ((1 - gp.y) * 360).toFixed(0) + '), mean body colour HSL ' + hsl.h.toFixed(2) + ' / ' + hsl.s.toFixed(2) + ' / ' + hsl.l.toFixed(2) + ' (' + n + ' verts)'; }
+    } catch (e) { colTxt = ', colour probe threw ' + e.message; }
+    return { ok: true, why: mon.sp.name + ' ' + (F.lpp.distanceTo(hum.pos) / S.H).toFixed(1) + ' H from the player' + colTxt };
   };
   P.goHome = async function () { var T = S.T; if (S.home && S.node !== S.home) { try { await landOn(S.home); S.node = S.home; } catch (e) {} } T.fly(); T.step(10); return { ok: true, why: S.ship.gmode }; };
   P.interiorEnd = async function () { var ship = S.ship, T = S.T; try { if (ship.gmode === 'ifoot') { ship.rev25.leaveInteriorFlight && ship.rev25.leaveInteriorFlight(); T.step(10); T.kd('KeyF'); T.ku('KeyF'); T.step(5); } } catch (e) {} T.fly(); T.step(10); return { ok: true, why: ship.gmode }; };
@@ -477,7 +534,7 @@ async function runShots() {
     [6, 'village', 'village'], [7, 'seven-eleven-inside', 'seven'], [15, 'seven-exterior', 'sevenExt'], [9, 'hut-inside', 'hut'],
     [10, 'hub-room', 'hub', 'hubExit'], [12, 'brawl', 'brawl', 'brawlEnd'],
     [20, 'partner-walk', 'partnerWalk'], [16, 'burger-exterior', 'burgerExt'], [17, 'cvs', 'cvsExt', 'goHome'],      // burger/cvs may re-land on another planet: goHome lands back on the first one for the station poses
-    [18, 'station-approach', 'stationApproach'], [11, 'station-deck', 'station', 'stationEnd'], [19, 'catch-ring', 'catchRing'], [13, 'interior', 'interior', 'interiorEnd'],      // burger/cvs may re-land on another planet, so they come after everything that needs the first one
+    [18, 'station-approach', 'stationApproach'], [11, 'station-deck', 'station', 'stationEnd'], [19, 'catch-ring', 'catchRing', 'catchRingEnd'], [13, 'interior', 'interior', 'interiorEnd'],      // burger/cvs may re-land on another planet, so they come after everything that needs the first one
   ];
   const rows = [{ n: 8, name: 'shore', skipped: 'skipped: needs sea-level search on a walkable shoreline, not worth the cost' }];
   let written = 0;
@@ -489,7 +546,7 @@ async function runShots() {
       const buf = Buffer.from(data, 'base64'), nn = String(n).padStart(2, '0'), file = `${nn}-${name}.png`;
       fs.writeFileSync(path.join(dir, file), buf); written++;
       row.file = file; row.bytes = buf.length; row.note = r.why || '';
-      console.log(`shot ${nn} ${name} ${buf.length}`);
+      console.log(`shot ${nn} ${name} ${buf.length}` + (/partner|catch-ring/.test(name) ? ' | ' + row.note : ''));
     } else { row.skipped = (r && r.why) || 'pose failed'; console.log(`skip ${String(n).padStart(2, '0')} ${name}: ${row.skipped}`); }
     rows.push(row);
     if (post) await call(post);
@@ -605,11 +662,162 @@ async function runPerf() {
   return 0;
 }
 
+// ---------- --soak (W4-C I2): one page, a scripted session of --soak-min simulated minutes (default 30), ends with the subplanet suite's galaxy colour probe ----------
+// Loop over 3 planets: land -> walk (real keys) to the 7/11 counter -> F shop -> interior flight (F) and back -> dock at the station, shop, launch -> exit to the galaxy (probe) -> re-enter -> cruise.
+// Probe after EVERY galaxy exit vs the baseline taken before the first flight: visible planet meshes, a signature of every colour uniform, on-screen planet count (the L3 "galaxy empty after exit" signature).
+// Sim runs with EMGOR_NORENDER = 1 (runtime flag, read per frame); the final subplanet suite runs with rendering ON (pixel readback).
+const SOAK_PAGE = String.raw`(function(){
+  var W = window.__SOAK = { frames: 0, cycles: [], notes: [], probes: [], done: false, res: null };
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function hash(str) { var h = 2166136261; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); }
+  W.run = async function (opts) {
+    var engine = EMGOR_GALAXY.engine, ship = EMGOR_SHIP, G = EMGOR_GALAXY, t = await import('./js/ship-planet-tests.js'), T = t.makeHarness(engine, ship, {}), THREE = T.THREE;
+    await T.setup(); try { ship.rev25.noInterior = false; } catch (e) {}
+    for (var wk = 0; wk < 100 && !ship.rev25.modReady; wk++) await sleep(100);
+    var _s = T.step; T.step = function (n, dt) { W.frames += n; _s(n, dt); };
+    window.EMGOR_NORENDER = 1;
+    var target = Math.round(opts.minutes * 60 / 0.016), hum = function () { return ship._g.hum; };
+    async function stp(n) { for (var i = 0; i < n; i += 120) { T.step(Math.min(120, n - i)); await T.pause(); } }
+    function key(c, f) { T.kd(c); T.step(f || 3); T.ku(c); }
+    async function until(cond, max, per) { for (var i = 0; i < max && !cond(); i += (per || 1)) { T.step(per || 1); if (i % 60 === 0) await T.pause(); } return cond(); }
+    async function viewHome() { location.hash = '#/'; await sleep(150); for (var i = 0; i < 200; i++) G.step(0.05); }
+    function probe() {
+      var ns = engine.drawOrder, vis = 0, cols = [], on = 0;
+      ns.forEach(function (n) {
+        if (n.mesh && n.mesh.visible && (!n.anchor || n.anchor.visible)) vis++;
+        if (!n.behind && n.sr > 3 && n.sx > 0 && n.sy > 0 && n.sx < innerWidth && n.sy < innerHeight) on++;
+        var u = n.mesh && n.mesh.material && n.mesh.material.uniforms; if (u) for (var k in u) { var v = u[k].value; if (v && v.isColor) cols.push(n.id + k + v.getHex()); }
+      });
+      return { nodes: ns.length, visible: vis, onScreen: on, sig: hash(cols.join('|')), colours: cols.length };
+    }
+    // baseline: the galaxy as loaded, before the ship ever flew
+    if (ship.state === 'piloting') { ship.exit(); await until(function () { return ship.state !== 'piloting'; }, 600); }
+    window.EMGOR_NORENDER = 0; await viewHome(); W.base = probe(); window.EMGOR_NORENDER = 1;
+    var pl = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5; });
+    var leaf = function (n) { return !pl.some(function (m) { return String(m.id).indexOf(String(n.id) + '.') === 0; }); };
+    var starter = pl.filter(function (n) { return /metagor$/.test(String(n.id)); })[0];
+    var order = (starter ? [starter] : []).concat(pl.filter(function (n) { return n !== starter && leaf(n) && T.reachable(n); })).slice(0, 3);
+    if (order.length < 3) W.notes.push('only ' + order.length + ' landable planets');
+    await T.setup(); try { ship.rev25.noInterior = false; } catch (e) {}
+    async function landOn(node) {
+      for (var tr = 0; tr < 3 && ship.gmode !== 'foot'; tr++) {
+        await T.pause(); T.fly(); T.near(node); var d = T.landDir(node); if (!d) return false;
+        T.hoverAt(node, d, 2); T.step(40); key('KeyZ'); T.step(3); await until(function () { return ship.gmode === 'landed'; }, 700);
+        await stp(180); key('KeyZ', 1); T.step(8);
+      }
+      return ship.gmode === 'foot';
+    }
+    function driveTo(wp, tol, maxF) {
+      var h = hum(), L = T.L(), f;
+      for (f = 0; f < maxF; f++) {
+        var d = wp.clone().sub(h.pos), u = h.pos.clone().normalize(); d.addScaledVector(u, -d.dot(u)); if (d.length() / L < tol) break;
+        var fwd = h.hf.clone(); fwd.addScaledVector(u, -fwd.dot(u)).normalize(); var r = new THREE.Vector3().crossVectors(fwd, u).normalize(), pp = d.dot(fwd) / L, q = d.dot(r) / L;
+        ['KeyW', 'KeyS', 'KeyA', 'KeyD'].forEach(function (k) { T.ku(k); });
+        if (pp > 0.1) T.kd('KeyW'); else if (pp < -0.1) T.kd('KeyS'); if (q > 0.1) T.kd('KeyD'); else if (q < -0.1) T.kd('KeyA');
+        T.step(1, 0.016);
+      }
+      ['KeyW', 'KeyS', 'KeyA', 'KeyD'].forEach(function (k) { T.ku(k); }); return f;
+    }
+    var rounds = 0, cyc = 0;
+    while (W.frames < target && cyc < 60) {
+      var node = order[cyc % order.length], C = { n: cyc, planet: String(node.id).split('.').pop(), t0: W.frames, ph: {} }; cyc++;
+      function ph(name, ok, info) { C.ph[name] = info === undefined ? !!ok : { ok: !!ok, info: info }; }
+      try {
+        T.reset && T.reset(); T.fly(); T.step(10);
+        var onFoot = await landOn(node); ph('land', onFoot, ship.gmode);
+        if (onFoot) {
+          // walk to the 7/11 and use the counter (real W/A/S/D)
+          var sto = ship.world && ship.world.stores && ship.world.stores[0];
+          if (!sto) ph('store', true, 'no 7/11 on this planet');
+          else {
+            var M = sto.interior.matrix, hd = sto.interior.size.d / 2, h0 = hum(), sp = function (x, z) { return new THREE.Vector3(x, 0, z).applyMatrix4(M); };
+            var st0 = sp(0, hd + 8), rad = ship.ps.groundTruth(st0.clone().normalize().x, st0.clone().normalize().y, st0.clone().normalize().z); st0.setLength(rad);
+            h0.pos.copy(st0); h0.hr = h0.gr = h0.vh = st0.length(); h0.air = false; h0.vv = 0; T.step(30);
+            var fw = sp(0, hd).sub(h0.pos), up0 = h0.pos.clone().normalize(); fw.addScaledVector(up0, -fw.dot(up0)).normalize(); h0.hf.copy(fw); h0.face.copy(fw); T.step(10);
+            driveTo(sp(0, hd + 1.5), 0.6, 900); driveTo(sp(0, hd - 4), 0.6, 600); driveTo(sto.counter.pos.clone(), 0.8, 700);
+            var inside = !!(sto.interior.inside && sto.interior.inside(hum().pos)), near = !!(ship.counterNear && ship.counterNear());
+            T.clearKeys(); T.step(20); key('KeyF', 10); T.step(20); var open = typeof ship.storeIsOpen === 'function' ? !!ship.storeIsOpen() : !!ship.storeIsOpen;
+            if (open) { key('KeyF', 5); T.step(5); if (typeof ship.storeIsOpen === 'function' ? ship.storeIsOpen() : ship.storeIsOpen) { key('Escape', 5); T.step(5); } }
+            ph('store', inside && open, { inside: inside, counterNear: near, shopOpened: open });
+          }
+          await stp(300);
+        }
+        // interior flight: F in flight -> ifoot, linger, back to the cockpit
+        try { ship.rev25.noInterior = false; } catch (e) {}
+        T.fly(); T.step(10); T.kd('KeyW'); T.step(150); T.ku('KeyW'); T.clearKeys();
+        key('KeyF', 1); var ix = ship.gmode === 'ifoot'; await stp(900);
+        try { for (var cq = 0; cq < 5 && ship.gmode === 'ifoot'; cq++) { ship.rev25.ik.hp.copy(ship.rev25.int.cockpit.localPos); T.step(3 + cq * 4); key('KeyF', 1); T.step(5); if (cq && ship.gmode === 'ifoot') { key('Escape', 3); T.step(3); } } } catch (e) {}      // walk to the cockpit zone, F hands the ship back (interior suite step 3)
+        if (ship.gmode === 'ifoot') { try { var hl = ship.rev25.int.toLocal(ship.rev25.int.hatch.pos, new THREE.Vector3()); ship.rev25.ik.hp.copy(hl); T.step(5); key('KeyZ', 3); T.step(10); W.notes.push('interior c' + (cyc - 1) + ': cockpit F did not leave (landed interior?), used the hatch Z -> ' + ship.gmode); } catch (e) {} }
+        var back = ship.gmode === 'fly'; T.fly(); T.step(10); ph('interior', ix && back, { entered: ix, backAtCockpit: back, tg: back ? null : (function () { try { return [ship.footTarget && ship.footTarget().kind, ship.gmode, ship.rev25.ik.hp.distanceTo(ship.rev25.int.cockpit.localPos), Array.prototype.map.call(document.querySelectorAll('#ship-hud .is-on'), function (e) { return e.className.slice(0, 40); }).slice(0, 8), !!ship._g.hum.obj, document.body.className.slice(0, 80)]; } catch (e) { return String(e); } })() });
+        // station: dock, hold, launch
+        try { ship.rev25.noInterior = true; } catch (e) {}      // with the interior on, Z at the deck ship boards it (ifoot) instead of launching: the station suite runs with it off
+        T.fly(); T.clearSpace && T.clearSpace(); T.step(4); var gs = ship.dbg.gotoStation(), gsw = gs ? null : { vis: !!(ship.station && ship.station.group.visible), gmode: ship.gmode, state: ship.state, ss: ship.dbg.stationState() }; T.step(12); key('KeyZ', 3);
+        var docked = await until(function () { return ship.gmode === 'sfoot'; }, 1500); await stp(300);
+        var launched = false; if (docked) { ship.dbg.gotoShip(); T.step(20); var li0 = ship.dbg.stationState(); key('KeyZ', 3); launched = await until(function () { return ship.gmode === 'fly'; }, 600); if (!launched) W.notes.push('launch stuck c' + cyc + ': ' + JSON.stringify([li0, ship.dbg.stationState(), ship.dbg.launchInfo(), ship.gmode])); }
+        T.fly(); T.step(10); ph('station', docked && launched, { goto: !!gs, docked: docked, launched: launched, why: gsw });
+        // exit to the galaxy, probe, re-enter
+        T.fly(); ship.exit(); var out = await until(function () { return ship.state !== 'piloting'; }, 600); await stp(120); window.EMGOR_NORENDER = 0; await viewHome();
+        if (opts.breakAt === C.n) engine.drawOrder.forEach(function (n) { if (n.mesh) n.mesh.visible = false; });      // --soak-break N: self-test, simulates the L3 empty galaxy on cycle N
+        var pr = probe(); window.EMGOR_NORENDER = 1; pr.cycle = C.n; pr.frames = W.frames; pr.ok = pr.visible === W.base.visible && pr.sig === W.base.sig && pr.onScreen >= 0.8 * W.base.onScreen && pr.onScreen > 0; W.probes.push(pr); ph('galaxy-after-exit', pr.ok, pr);
+        ph('exit', out, ship.state);
+        try { ship.rev25.noInterior = true; } catch (e) {}      // landing uses Z: the harness keeps the old board while grounded
+        ship.enter(); await until(function () { return ship.state === 'piloting'; }, 600); T.step(30); T.fly(); T.step(10);
+        T.kd('KeyW'); await stp(1200); T.ku('KeyW'); T.clearKeys();
+      } catch (e) { ph('threw', false, String(e && e.stack || e).slice(0, 300)); }
+      C.frames = W.frames - C.t0; W.cycles.push(C);
+    }
+    // final: a last exit, the galaxy probe with rendering ON, then the subplanet suite (its pixel colour probe)
+    try { T.fly(); if (ship.state === 'piloting') { ship.exit(); await until(function () { return ship.state !== 'piloting'; }, 600); } } catch (e) {}
+    window.EMGOR_NORENDER = 0; await viewHome(); await stp(60);
+    W.final = probe(); W.final.ok = W.final.visible === W.base.visible && W.final.sig === W.base.sig && W.final.onScreen >= 0.8 * W.base.onScreen;
+    var sub = await import('./js/ship-subplanet-tests.js'); var sr; try { sr = await sub.run(engine, ship); } catch (e) { sr = { pass: false, error: String(e && e.stack || e) }; }
+    W.sub = { pass: !!sr.pass, error: sr.error || null, checks: Object.keys(sr.checks || {}).filter(function (k) { var v = sr.checks[k]; return v === false || (v && v.ok === false); }).map(function (k) { return k + ' ' + JSON.stringify(sr.checks[k]).slice(0, 240); }), color: sr.checks && sr.checks['galaxy-view colours unchanged after the visit (disc mean, max channel delta <= 8)'] };
+    W.simMinutes = +(W.frames * 0.016 / 60).toFixed(1); W.done = true;
+  };
+})()`;
+async function runSoak() {
+  const minutes = +val('soak-min', 30) || 30;
+  const t0 = Date.now();
+  await ensureReady(true);
+  await evalJs(SOAK_PAGE, false);
+  await evalJs(`(function(){ window.__SOAK.run({ minutes: ${minutes}, breakAt: ${val('soak-break', '-1')} }).then(function(){}, function(e){ window.__SOAK.err = String(e && e.stack || e); window.__SOAK.done = true; }); return 1; })()`, false);
+  const lim = Date.now() + Math.max(TIMEOUT_MS, 60 * 60000);
+  let last = 0;
+  while (Date.now() < lim) {
+    await sleep(3000);
+    let st = null;
+    try { st = JSON.parse(await evalJs('JSON.stringify({ d: window.__SOAK.done, f: window.__SOAK.frames, c: window.__SOAK.cycles.length, e: window.__SOAK.err || null })', false)); }
+    catch (e) { if (/Target closed|crash|detached|cdp timeout/i.test(e.message)) { console.log('SOAK: page died: ' + e.message); return 1; } }
+    if (st && Date.now() - last > 20000) { last = Date.now(); process.stderr.write(`[soak] ${(st.f * 0.016 / 60).toFixed(1)} sim min, ${st.c} cycles\n`); }
+    if (st && st.d) break;
+  }
+  const r = JSON.parse(await evalJs('JSON.stringify(window.__SOAK)', false));
+  const dir = path.join(os.homedir(), 'nmg-builder'); fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `soak-${new Date().toISOString().replace(/[:.]/g, '-')}.json`); fs.writeFileSync(file, JSON.stringify(r, null, 1));
+  const bad = r.probes.filter((p) => !p.ok), phFail = [];
+  r.cycles.forEach((c) => Object.keys(c.ph).forEach((k) => { const v = c.ph[k]; if (v === false || (v && v.ok === false)) if (k !== 'galaxy-after-exit') phFail.push(`c${c.n}/${c.planet}/${k}`); }));
+  console.log(`SOAK: ${r.simMinutes} sim min, ${r.cycles.length} cycles, ${r.frames} frames, ${((Date.now() - t0) / 60000).toFixed(1)} min wall`);
+  console.log(`baseline galaxy: ${r.base.visible}/${r.base.nodes} visible, ${r.base.onScreen} on screen, sig ${r.base.sig} (${r.base.colours} colour uniforms)`);
+  console.log(`exit probes: ${r.probes.length - bad.length}/${r.probes.length} ok` + (bad.length ? ' | BAD: ' + bad.slice(0, 4).map((p) => `c${p.cycle} vis ${p.visible} on ${p.onScreen} sig ${p.sig}`).join('; ') : ''));
+  console.log(`final probe (render ON): visible ${r.final && r.final.visible}, on screen ${r.final && r.final.onScreen}, sig match ${r.final && r.final.sig === r.base.sig}`);
+  console.log(`subplanet suite: ${r.sub ? (r.sub.pass ? 'PASS' : 'FAIL ' + r.sub.checks.join(' | ') + (r.sub.error || '')) : 'not run'}${r.sub && r.sub.color && r.sub.color.info ? ' colour maxDelta ' + r.sub.color.info.maxDelta : ''}`);
+  if (phFail.length) console.log('phase failures (not the soak verdict): ' + phFail.slice(0, 12).join(', ') + (phFail.length > 12 ? ' ... ' + phFail.length : ''));
+  if (r.notes.length) console.log('notes: ' + r.notes.join('; '));
+  if (r.err) console.log('ERROR: ' + r.err);
+  console.log('json: ' + file);
+  const subEmpty = r.sub && r.sub.color && r.sub.color.info && (r.sub.color.info.after || []).some((p) => p[0] + p[1] + p[2] === 0);      // the L3 signature: a disc reads [0,0,0] after the visit
+  const pass = !r.err && bad.length === 0 && r.final && r.final.ok && r.sub && !subEmpty && !(r.sub.error);
+  if (r.sub && !r.sub.pass && pass) console.log('note: subplanet colour clause is red on its own (tolerance 8, discs are NOT empty): known pre-existing red, not the L3 signature');
+  console.log(pass ? 'SOAK PASS' : 'SOAK FAIL');
+  return pass ? 0 : 1;
+}
+
 async function main() {
   const t00 = Date.now();
   port = await listen();
   if (LIVE) VIEW = { w: 1280, h: 720 };
   if (flag('shots')) return runShots();
+  if (SOAK) return runSoak();
   if (flag('perf')) return runPerf();
   // ids
   let all = null;

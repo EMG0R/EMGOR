@@ -1948,16 +1948,11 @@ export function createPlanetSurface(engine, L) {
     };
     ps.columns = function () { return alloc && alloc.cols ? alloc.cols.count : 0; };
     ps.columnMesh = function () { return alloc && alloc.cols ? alloc.cols : null; };      // harness: the instanced beacon-column mesh (gE2 checks it is visible + in frustum)
-    // approach direction (planet-local unit vector) for the first site; remembered per planet id so a reload keeps the same layout on this client
+    // P3 (A02): the first-site direction is a pure function of the planet id (PGEN.siteDirFor), identical on every client and every approach. shipPos is accepted and ignored
+    // (the old per-client approach dir + localStorage 'nmg-site-<id>' are gone: an old stored key is never read).
     function siteFor(n, shipPos) {
-        var key = 'nmg-site-' + n.id, v = null;
-        try { var sv = localStorage.getItem(key); if (sv) { v = JSON.parse(sv); if (!(v && v.length === 3)) v = null; } } catch (e) { v = null; }
-        if (v) { siteDir.set(+v[0], +v[1], +v[2]); if (siteDir.lengthSq() > 1e-6) { siteDir.normalize(); return; } }
-        var c = n.anchor.position;
-        if (shipPos) siteDir.set(shipPos.x - c.x, shipPos.y - c.y, shipPos.z - c.z); else siteDir.set(-c.x, -c.y, -c.z);      // pilot's approach; fallback: toward the system centre
-        if (siteDir.lengthSq() < 1e-12) siteDir.set(0, 1, 0);
-        qInv.copy(n.mesh.quaternion).invert(); siteDir.applyQuaternion(qInv).normalize();
-        try { localStorage.setItem(key, JSON.stringify([+siteDir.x.toFixed(5), +siteDir.y.toFixed(5), +siteDir.z.toFixed(5)])); } catch (e) { /* storage unavailable: per-session only */ }
+        var v = PGEN.siteDirFor(String(n.id));
+        siteDir.set(v[0], v[1], v[2]).normalize();
     }
     ps.siteFor = function (n, shipPos) { siteFor(n, shipPos); return siteDir; };
     // creature's planet-local position (the point ps.creatures() reports, without the spin) -> out, or null

@@ -65,13 +65,32 @@ test('family: pure function of the node own id, always one of the ten', () => {
   assert.ok(seen.size >= 8, 'roll covers the table: ' + seen.size);
 });
 
-test('colour inheritance: ' + 'what the code does today (see TWINK-LOG B-A27)', () => {
-  // seedIdentity/familyIndexForId roll EVERY node from its own id (restored pre-cdcc583 behaviour: "max variety, no family relationship").
-  // A child therefore inherits nothing from the parent. Pin that so a change is deliberate; flip INHERITS when the owner decides.
-  const INHERITS = false;
-  let same = 0, tot = 0;
-  for (const p of parents) if (p !== T.root) for (const k of p.kids) { tot++; if (PAL.familyIndexForId(k.id) === PAL.familyIndexForId(p.id)) same++; }
-  if (INHERITS) assert.equal(same, tot); else assert.ok(same < tot, 'some child differs from its parent family');
+// D2 (2026-12-27, built on the plan's recommendation): a child of a planet INHERITS its parent's family; hue + lightness re-roll inside it.
+function hslOf(h) { const r = ((h >> 16) & 255) / 255, g = ((h >> 8) & 255) / 255, b = (h & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2; let hh = 0, s = 0; if (mx !== mn) { const d = mx - mn; s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn); hh = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; hh /= 6; } return [hh * 360, s, l]; }
+// the node's mid ramp stop with its shared wobble applied, as galaxy3d.seedIdentity builds it (hue = family hue + dh)
+function midHue(n) { const id = PAL.identityFor(n), f = PAL.PALETTES[id.famIdx]; return (hslOf(f.ramp[2])[0] + id.dh * 360 + 720) % 360; }
+const hueDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+const planets = T.drawOrder.filter((n) => n.parentNode && n.parentNode !== T.root);
+test('D2 colour inheritance: every child node family == its parent family, hue differs >= 8 degrees, still inside the family', () => {
+  assert.ok(planets.length >= 20, 'children: ' + planets.length);
+  let minD = 1e9, maxOff = 0;
+  for (const k of planets) {
+    const p = k.parentNode, ik = PAL.identityFor(k), ip = PAL.identityFor(p);
+    assert.equal(ik.famIdx, ip.famIdx, 'family of ' + k.id + ' vs parent ' + p.id);
+    const d = hueDiff(midHue(k), midHue(p)); minD = Math.min(minD, d);
+    assert.ok(d >= 8, 'hue diff ' + d.toFixed(2) + ' deg: ' + k.id + ' vs ' + p.id);
+    assert.ok(Math.abs(ik.dh) <= PAL.TINT_DH_MAX + 1e-9 && Math.abs(ik.dl) <= PAL.TINT_DL_MAX + 1e-9, 'stays within the family wobble ' + k.id);
+    maxOff = Math.max(maxOff, Math.abs(ik.dh) * 360);
+  }
+  console.log('# D2: ' + planets.length + ' children, min hue diff to parent ' + minD.toFixed(1) + ' deg, max drift from family hue ' + maxOff.toFixed(1) + ' deg');
+});
+test('D2: a top-level planet still rolls its family from its own id; the black hole child set spans the families', () => {
+  const tops = T.drawOrder.filter((n) => n.parentNode === T.root), seen = new Set();
+  for (const n of tops) { assert.equal(PAL.identityFor(n).famIdx, PAL.familyIndexForId(n.id), n.id); seen.add(PAL.identityFor(n).famIdx); }
+  assert.ok(seen.size >= 5, 'top-level planets cover families: ' + seen.size);
+});
+test('D2: galaxy3d seeds identity through PAL.identityFor (one rule, no copy)', () => {
+  assert.match(src3d, /PAL\.identityFor\(node\)/);
 });
 
 const PIN = [

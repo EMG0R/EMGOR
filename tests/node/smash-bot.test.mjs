@@ -15,10 +15,10 @@ function idleRun(tier, seed, fid, seconds) {
 const SEEDS = [11, 222, 3333, 44444, 555555];
 const pooled = (a, b, n, secs) => { let w = 0, l = 0; for (const fid of ['pilot', 'swift', 'hauler', 'ranger']) { const r = rate(a, b, n, fid, secs || 120); w += r.w; l += r.l; } return { w, l, n: 4 * n, rate: w / (4 * n) }; };
 
-test('ladder table: 9 tiers, reaction 30 -> 6 frames (0.5 s -> 0.1 s), attack rate and shield / DI / edge flags only ever grow', () => {
+test('ladder table: 9 tiers, reaction 30 -> 2 frames (0.5 s -> 0.03 s), attack rate and shield / DI / edge flags only ever grow', () => {
   const T = BOT_TIERS.slice(1); assert.equal(T.length, 9);
   assert.deepEqual(T.map((t) => t.lvl), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.deepEqual(T.map((t) => t.react), [30, 25, 21, 17, 14, 11, 9, 7, 6]);
+  assert.deepEqual(T.map((t) => t.react), [30, 25, 20, 16, 12, 8, 6, 4, 2]);
   assert.deepEqual(T.map((t) => t.every), [12, 8, 5, 3, 2, 1, 1, 1, 1]);
   for (let i = 1; i < 9; i++) { const a = T[i - 1], b = T[i]; assert.ok(b.atk >= a.atk && b.miss <= a.miss && b.react < a.react && b.shield >= a.shield && b.di >= a.di && b.edge >= a.edge && b.kc >= a.kc && b.punish >= a.punish, 'L' + (i + 1)); }
   assert.deepEqual(T.map((t) => t.atk), [0.15, 0.25, 0.4, 0.55, 0.7, 0.8, 0.9, 0.95, 1]);

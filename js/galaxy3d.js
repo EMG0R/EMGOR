@@ -154,12 +154,11 @@ import * as PAL from './galaxy-pal.js';
     // ─── locked color + identity seeding ───────────────────────
     // Palette selection is deterministic but fully independent per node —
     // every body (top-level or deeply nested) rolls its own palette family
-    // from its own id, completely decoupled from its parent's. Per Emory's
-    // note: max variety, no family relationship between a system and its
-    // sub-bodies.
+    // from its own id; a child of a planet INHERITS the parent's family and
+    // re-rolls hue/lightness inside it (D2, 2026-12-27, pending owner eye).
     function familyIndexFor(node) {
         if (node._famIdx !== undefined) return node._famIdx;
-        var idx = PAL.familyIndexForId(node.id);
+        var idx = node.parentNode && node.parentNode.parentNode ? PAL.identityFor(node).famIdx : PAL.familyIndexForId(node.id);      // D2: a child inherits its parent's family; a top-level planet rolls its own
         node._famIdx = idx;
         return idx;
     }
@@ -185,7 +184,8 @@ import * as PAL from './galaxy-pal.js';
         // per-node tint stream (own id) — inherits the FAMILY, re-rolls
         // the exact hues, per the coherent-but-distinct subsystem rule.
         var crng = mulberry32(hash32(node.id + '::tint'));
-        var dh = (crng() - 0.5) * 0.05, dl = (crng() - 0.5) * 0.08, ramp = [], ri, ro = { h: 0, s: 0, l: 0 };
+        var idn = PAL.identityFor(node), dh = idn.dh, dl = idn.dl, ramp = [], ri, ro = { h: 0, s: 0, l: 0 };      // D2: top-level = the old own-id wobble; child = parent's wobble re-rolled >= 9 deg
+        crng(); crng();      // keep the stream position (the sea / atmo / acc jitters below read on from the old two draws)
         for (ri = 0; ri < 5; ri++) {      // one shared hue / lightness wobble so the ramp stays one ramp
             var rc = new THREE.Color(fam.ramp[ri]); rc.getHSL(ro);
             rc.setHSL(((ro.h + dh) % 1 + 1) % 1, ro.s, clamp(ro.l + dl, 0.05, 0.95)); ramp.push(rc);
@@ -2623,6 +2623,7 @@ import * as PAL from './galaxy-pal.js';
             disposeBody: disposeBody,
             setPilot: setPilot,
             setClock: function (fn) { clockFn = typeof fn === 'function' ? fn : null; },
+            spinLag: function (v) { if (v !== undefined) spinLag = +v || 0; return spinLag; },      // harness (ship-subplanet-tests): the terrain spin lag a piloting session accrues (intended); read before a visit, write back after it to compare the galaxy view at an equal spin phase
             focusNode: focusNode,
             openOverlay: function (node) { openOverlay(node); },
             nearestSystem: nearestSystem,
