@@ -65,6 +65,14 @@ export async function run(engine, ship, opts) {
     ship.dbg.gotoShelf(g2i); T.step(4); key('KeyF');
     chk('grabbed a GREAT GOR BALL (unpaid)', ship.dbg.shelfState().cart === 1 && owned('gorball-2') === n2 + 1);
     ship.dbg.gotoShip(); T.step(20); chk('prompt: launch', ship.dbg.stationState().near === 'ship');
+    // W4c-S: the deck uses the planet rule. Prompt names it; F = inside (a station-deck interior, ix.from sfoot) and back; tap Z launches (board), it never enters the interior.
+    try { ship.rev25.noInterior = false; } catch (e8) { /* harness */ }
+    for (var wk = 0; wk < 100 && !ship.rev25.modReady; wk++) await new Promise(function (r) { setTimeout(r, 100); });
+    T.step(24); chk('deck prompt names the rule: Z · BOARD · HOLD LAUNCH · F · INSIDE', /Z\s*·\s*BOARD\s*·\s*HOLD LAUNCH\s*·\s*F\s*·\s*INSIDE/.test(T.text('.gor-prompt')), T.text('.gor-prompt'));
+    key('KeyF'); var inI = ship.gmode === 'ifoot'; chk('F at the deck ship -> inside', inI, ship.gmode);
+    if (inI) { ship.rev25.leaveInterior(false); T.step(3); }
+    chk('back on the deck after the interior', ship.gmode === 'sfoot', ship.gmode);
+    ship.dbg.gotoShip(); T.step(20);
     key('KeyZ');
     var li = ship.dbg.launchInfo(), k = 0;
     chk('launching, T <= 2.5 s', li.mode === 'launching' && li.T <= 2.5, li);

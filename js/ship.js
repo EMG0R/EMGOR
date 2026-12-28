@@ -5157,7 +5157,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         else if (gmode === 'landed') { if (!R25.noInt && !enterInterior()) addRow('', '', 'INTERIOR NOT READY', 'is-sys'); }      // W1-S F3: F from the cockpit view goes inside too
         else if (gmode === 'fly') { if (!enterInteriorFlight() && !R25.noInt && !dead && !ix.on) R25.fWant = 1.2; }      // 2026-11-27: F in flight = step inside, instantly. W1-S: a press the guards refuse (module still loading, resume frame, menu fading) is held 1.2 s, not lost
         else if (gmode === 'ifoot') { if (ixTarget().kind !== 'hatch') interiorF(); }
-        else if (gmode === 'sfoot') { if (sk.lt > 0) return; if (stationInteract().kind !== 'ship') stationE(); }
+        else if (gmode === 'sfoot') { if (sk.lt > 0) return; if (stationInteract().kind !== 'ship') stationE(); else if (!R25.noInt && !enterInterior()) addRow('', '', 'INTERIOR NOT READY', 'is-sys'); }      // W4c-S: F at the deck ship = inside
     }
     function onKeyTalk() {         // T on foot: talk to the human in front of you (F challenges them); consistency: station NPCs use T too
         if (gmode === 'sfoot') { if (stationInteract().kind === 'npc') stationE(); return; }
@@ -7629,7 +7629,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             else { addRow('', '', ev[i].text, 'is-sys'); aPlay('hit', { vel: 0.4, pitch: 0.6 }); }
         }
     }
-    var vgSepT = 0, VG_SEP = 1.6;      // B-A12: m between two standing villagers (0.9 H)
+    var vgSepT = 0, VG_SEP = 1.6, VG_SEP_STALL = 2.5;      // B-A12: m between two standing villagers (0.9 H); W4c-S: 2.5 m from the stall-keeper (a farmer parked 1.6 m off the trader shadowed its prompt)
     function npcSpread(dt) {      // two villagers stacked on one stop shadow each other (the prompt names the nearer): nudge the later one aside, 2.5 x a second, walls respected
         vgSepT -= dt; if (vgSepT > 0 || !npcRelMod || !npcRelMod.separatePair || !VG.v) return; vgSepT = 0.4;
         var vs = VG.v.villagers, w = VG.v.walls, i, j, a, b, p;
@@ -7637,13 +7637,27 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             b = vs[j]; if (b.inside || b.hidden) continue;
             for (i = 0; i < j; i++) {
                 a = vs[i]; if (a.inside || a.hidden) continue;
-                p = npcRelMod.separatePair(a.x, a.z, b.x, b.z, VG_SEP, w, j); if (p) { b.x = p.x; b.z = p.z; }
+                p = npcRelMod.separatePair(a.x, a.z, b.x, b.z, (a.role === 'trader' || b.role === 'trader') ? VG_SEP_STALL : VG_SEP, w, j); if (p) { b.x = p.x; b.z = p.z; }
             }
         }
     }
+    var vtP = new THREE.Vector3(), vtF = new THREE.Vector3();
+    function villageFaced(r) {      // W4c-S: within r and 60 deg of the camera (or r / 3 at any angle), the villager you FACE most wins, a near-equal angle goes to the nearer; the nearest-in-cone pick let a farmer 1.6 m from the trader shadow its prompt
+        var sl = VG.v.solid; if (!sl || !sl.K || !sl.inv) return VG.v.nearVillager(hum.pos, r, hum.hf);
+        VG.v.toLocal(hum.pos, vtP); vtF.copy(hum.hf).transformDirection(sl.inv);
+        var vs = VG.v.villagers, rr = r / sl.K, fl = Math.hypot(vtF.x, vtF.z), best = null, bs = 1e9, i, q, dx, dz, dy, d, dh, ang, sc;
+        for (i = 0; i < vs.length; i++) {
+            q = vs[i]; if (q.inside) continue;
+            dx = q.x - vtP.x; dz = q.z - vtP.z; dy = (q.y || 0) - vtP.y; dh = Math.hypot(dx, dz); d = Math.sqrt(dh * dh + dy * dy * 0.1); if (d > rr) continue;
+            ang = (dh < 1e-6 || fl < 1e-6) ? 0 : Math.acos(clamp((dx * vtF.x + dz * vtF.z) / (dh * fl), -1, 1));
+            if (dh > rr / 3 && ang > 1.0472) continue;
+            sc = ang + 0.15 * d / rr; if (sc < bs) { bs = sc; best = q; }
+        }
+        return best;
+    }
     function villageTarget() {
         if (!VG.v || HB.in) return null;
-        var v = VG.v.nearVillager(hum.pos, 3 * hOf(L), hum.hf); if (!v) return null;      // Q29: within 3 H and 60 deg of the camera, no aim precision
+        var v = villageFaced(3 * hOf(L)); if (!v) return null;      // Q29: within 3 H and 60 deg of the camera, no aim precision
         ftI.kind = 'villager'; ftI.obj = v; ftI.label = fightLabel(v.id, v.role === 'trader' ? 'T · TALK / TRADE' : 'T · TALK'); if (v.trainer) ftI.label = ftI.label.replace('FIGHT', 'BATTLE');
         ftI.label = String(v.name).toUpperCase() + ' · ' + String(v.role).toUpperCase() + '   ' + ftI.label; return ftI;
     }
@@ -8300,6 +8314,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             else { var l = p.x - q.min.x, rr = q.max.x - p.x, t = p.z - q.min.z, bb = q.max.z - p.z, m = Math.min(l, rr, t, bb); if (m === l) p.x = q.min.x - r; else if (m === rr) p.x = q.max.x + r; else if (m === t) p.z = q.min.z - r; else p.z = q.max.z + r; }
         }
     }
+    var ikD = new THREE.Vector3();
+    function ixBoomT(A, B, rb, H) {      // fraction of A->B that stays inside the cabin (0.18 H off the walls, 0.35 H above the floor, 0.3 H under the ceiling), model units
+        var t = 1, d, lo, hi;
+        lo = rb.min.x + 0.18 * H; hi = rb.max.x - 0.18 * H; d = B.x - A.x; if (d > 1e-9 && B.x > hi) t = Math.min(t, (hi - A.x) / d); else if (d < -1e-9 && B.x < lo) t = Math.min(t, (lo - A.x) / d);
+        lo = rb.min.y + 0.35 * H; hi = rb.ceilY - 0.3 * H; d = B.y - A.y; if (d > 1e-9 && B.y > hi) t = Math.min(t, (hi - A.y) / d); else if (d < -1e-9 && B.y < lo) t = Math.min(t, (lo - A.y) / d);
+        lo = rb.min.z + 0.18 * H; hi = rb.max.z - 0.18 * H; d = B.z - A.z; if (d > 1e-9 && B.z > hi) t = Math.min(t, (hi - A.z) / d); else if (d < -1e-9 && B.z < lo) t = Math.min(t, (lo - A.z) / d);
+        return t;
+    }
     function interiorStep(dt) {
         var int = R25.int;
         if (!int) { leaveInterior(false); return; }
@@ -8315,7 +8337,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var wantJump = !cmd && !!keys.Space;
         if (!ik.air && wantJump && !ik.jumpHeld) { ik.air = true; ik.vv = 8.5 * H; }
         ik.jumpHeld = wantJump;
-        var nSub = clamp(Math.ceil(spd * dt / (0.15 * H)), 1, 24), h = dt / nSub, k, ceil = 8 - H;
+        var nSub = clamp(Math.ceil(spd * dt / (0.15 * H)), 1, 24), h = dt / nSub, k, ceil = int.room.ceilY - H;      // W4c-S: the cabin ceiling, not the old 8-unit hall (a jump peaks at 1.64 H)
         for (k = 0; k < nSub; k++) {
             if (moving) { p.x += mx * spd * h; p.z += mz * spd * h; }
             var fl = ikFloor(p.z);
@@ -8329,15 +8351,18 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         ikQ.setFromAxisAngle(Y, ik.yaw); hum.obj.group.quaternion.copy(grp.quaternion).multiply(ikQ);
         hum.obj.group.scale.setScalar(H * int.unit);
         hum.obj.update(dt, { moving: moving, running: run, airborne: ik.air, speed: moving ? (run ? 1 : 0.5) : 0, facing: 0 });
-        var cp = Math.cos(ik.pitch), spn = Math.sin(ik.pitch), cd = 6 * H;
+        var cp = Math.cos(ik.pitch), spn = Math.sin(ik.pitch), cd = 3.6 * H;      // W4c-S: boom 3.6 H (was 6 H in the old hall), shortened along its own ray by the cabin walls below
         ikA.set(p.x, p.y + 0.8 * H, p.z);
         ikB.set(ikA.x + sy * cp * cd, ikA.y + spn * cd, ikA.z + cy * cp * cd);
-        ikB.x = clamp(ikB.x, -9.9, 9.9); ikB.y = clamp(ikB.y, 0.05, 7.8); ikB.z = clamp(ikB.z, -29.8, 29.4);
+        var rb = int.room, rbT;      // W4c-S: the lens stays inside the room, pulled in along its own view ray so the aim never bends (ixBoomT); the smoothed camera gets the same hard clamp below
+        rbT = ixBoomT(ikA, ikB, rb, H); if (rbT < 1) ikB.lerpVectors(ikA, ikB, Math.max(0.2, rbT));
+        ikB.x = clamp(ikB.x, rb.min.x + 0.18 * H, rb.max.x - 0.18 * H); ikB.y = clamp(ikB.y, rb.min.y + 0.35 * H, rb.ceilY - 0.3 * H); ikB.z = clamp(ikB.z, rb.min.z + 0.18 * H, rb.max.z - 0.18 * H);
         int.toWorld(ikA, ikC); int.toWorld(ikB, vTmp);
         vA.copy(Y).applyQuaternion(grp.quaternion);
         mM.lookAt(vTmp, ikC, vA); gQ.setFromRotationMatrix(mM);
         groundCam(dt, ikC, vTmp, gQ, 16);
         if (ix.snap > 0) { ix.snap--; camera.position.copy(vTmp); camera.quaternion.copy(gQ); camRel.copy(vTmp).sub(ikC); }
+        int.toLocal(camera.position, ikD); rbT = ixBoomT(ikA, ikD, rb, H); if (rbT < 1) { ikD.lerpVectors(ikA, ikD, Math.max(0, rbT)); int.toWorld(ikD, camera.position); }      // the damped boom lags a fast walk toward a wall: clamp what the lens actually does
         try { int.update(performance.now() / 1000, dt, hum.w); } catch (e0) { console.info('[ship] interior.update', e0); }
         skCommon(dt);
         var t = ixTarget(); setPrompt(t.label, !!t.label);
@@ -9029,7 +9054,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var tr = STN().interior.trade; if (tr && tr.pos && hw.distanceTo(tr.pos) < Math.max(tr.radius || 0, 1.8 * L)) { skI.kind = 'trade'; skI.obj = tr; skI.label = 'F · TRADE'; return skI; }
         var yd = STN().interior.shipyard; if (yd && yd.pos && yd.ships && hw.distanceTo(yd.pos) < Math.max(yd.radius || 0, 1.5 * L)) { skI.kind = 'shipyard'; skI.obj = yd; skI.label = 'F · SHIPYARD'; return skI; }
         if (hw.distanceTo(ped.pos) < ped.radius + 0.3 * L) { skI.kind = 'map'; skI.label = 'F · GALAXY MAP'; return skI; }
-        if (hw.distanceTo(shipRoot.position) < BOARD_L * L) { skI.kind = 'ship'; skI.label = R25.mod ? 'Z · ENTER SHIP · HOLD LAUNCH' : 'Z · LAUNCH'; return skI; }
+        if (hw.distanceTo(shipRoot.position) < BOARD_L * L) { skI.kind = 'ship'; skI.label = R25.mod && !R25.noInt ? 'Z · BOARD · HOLD LAUNCH · F · INSIDE' : 'Z · LAUNCH';      return skI; }      // W4c-S: the planet rule on the deck (tap Z = board = seat + launch, hold Z = launch with the ring, F = inside); no F segment with the interior off
         return skI;
     }
     function stationE() {
@@ -9045,7 +9070,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             if (r28Talk({ id: 'station-' + n.name, name: n.name, role: 'shopper', kind: 'station', obj: n, seed: n.name })) return;
             addRow(String(n.name).toUpperCase(), '#ffd36a', n.lines[n.li] || '...'); aPlay('npc', { seed: n.name }); openQuests('station-' + n.name, n.name, 'board');
         } else if (si.kind === 'map') { setPrompt('', false); exit(); }
-        else if (si.kind === 'ship') { if (R25.noInt || !enterInterior()) beginLaunch(); }
+        else if (si.kind === 'ship') beginLaunch();      // W4c-S: Z never enters the interior (F does, onKeyF)
     }
     var skQ = new THREE.Quaternion(), skQ2 = new THREE.Quaternion();
     // B-A25 launch time law (station-local L): t < LAUNCH_A eases out of the bay from rest (s = lenA (t/tA)^2), then constant acceleration covers the lane so s(T) = len exactly

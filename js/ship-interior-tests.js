@@ -84,6 +84,10 @@ export async function run(engine, ship, opts) {
         if (fy === null) { fw0++; continue; }
         fmax = Math.max(fmax, Math.abs(feet.y - fy) / HM);
     }
+    // W4c-S: the boom sits 3.5-4 H behind the head where the cabin allows (centre of the room, looking down the cabin), so the player does not fill the frame
+    ship.rev25.ik.hp.set((rm.min.x + rm.max.x) / 2, rm.min.y, fz); ship.rev25.ik.yaw = 0; ship.rev25.ik.pitch = 0.3; ship.rev25.ik.vv = 0; ship.rev25.ik.air = false; T.step(40, dt);
+    var hdL = int.toLocal(hum.w, new THREE.Vector3()), cmL = int.toLocal(engine.camera.position, new THREE.Vector3()); hdL.y += 0.8 * HM;
+    chk('W4c-S camera boom 3.3-4.1 H from the head at the cabin centre', cmL.distanceTo(hdL) / HM >= 3.3 && cmL.distanceTo(hdL) / HM <= 4.1, { boomH: cmL.distanceTo(hdL) / HM });
     chk('A7 camera stays inside the cabin (9 spots)', camOut === 0, { outside: camOut });
     chk('A7 floor flat: feet vs rendered floor <= 0.01 H at 9 points', fw0 === 0 && fmax <= 0.01, { worstH: fmax, noHit: fw0 });
 
@@ -202,6 +206,27 @@ export async function run(engine, ship, opts) {
         try { ship.rev25.leaveInteriorFlight(); } catch (e7) { /* not in flight interior */ }
         T.fly(); T.step(5);
     } else chk('A7 hatch: planet available', false, 'none');
+    // 7. W4c-S: a 2nd visit. Exit to the galaxy and re-enter: F in flight must open the FLIGHT interior (cockpit target, autopilot, no hatch), never a landed one.
+    try {
+        T.fly(); T.clearKeys(); T.step(5);
+        ship.exit(); for (var x7 = 0; x7 < 900 && ship.state === 'piloting'; x7++) T.step(1);
+        chk('2nd visit: exited to the galaxy', ship.state !== 'piloting', ship.state);
+        ship.enter(); for (var e7 = 0; e7 < 900 && ship.state !== 'piloting'; e7++) T.step(1);
+        T.step(30); T.fly(); T.step(10); T.kd('KeyW'); T.step(150); T.ku('KeyW'); T.clearKeys();
+        chk('2nd visit: in flight before F', ship.gmode === 'fly' && ship.rev25.ix === false, { g: ship.gmode, ix: ship.rev25.ix });
+        T.kd('KeyF'); T.ku('KeyF'); T.step(2);
+        chk('2nd visit: F in flight -> interior in FLIGHT mode', ship.gmode === 'ifoot' && ship.rev25.ixf.on === true, { g: ship.gmode, ixf: ship.rev25.ixf.on });
+        if (ship.gmode === 'ifoot') {
+            T.step(10); var i7 = ship.rev25.int; ship.rev25.ik.hp.copy(i7.cockpit.localPos); T.step(3);
+            chk('2nd visit: cockpit is the target (not the hatch)', ship.rev25.ixTarget().kind === 'cockpit', ship.rev25.ixTarget().kind);
+            T.kd('KeyZ'); T.ku('KeyZ'); T.step(4);
+            chk('2nd visit: Z inside the flight interior does not step out', ship.gmode === 'ifoot' && ship.rev25.ixf.on === true, ship.gmode);
+            T.kd('KeyF'); T.ku('KeyF'); T.step(2);
+            chk('2nd visit: F at the cockpit returns to flight', ship.gmode === 'fly' && ship.rev25.ix === false, ship.gmode);
+        }
+    } catch (e8) { chk('2nd visit threw', false, String(e8 && e8.message || e8)); }
+    try { ship.rev25.leaveInteriorFlight(); } catch (e9) { /* not inside */ }
+    T.fly(); T.step(5);
     T.reset();
     return res;
 }

@@ -364,23 +364,6 @@ export function createInterior(engine, L, opts) {
   sync();
   const windows = [win];
   const _tg = new T.Vector3(), _v = new T.Vector3(), _inv = new T.Matrix4(), _n = new T.Vector3();
-  // The foot camera (ship.js interiorStep) boom is 6 H behind the head and its clamps are the old 20 x 60 hall: inside a 7.2 H cabin it would sit outside the shell.
-  // Until ship.js clamps to interior.room (see TWINK-LOG W3-I OPEN), pull the lens in along its own view ray to stay inside the cabin. Delete when ship.js does it.
-  const _cc = new T.Vector3(), _hh = new T.Vector3();
-  function containCamera(pl) {
-    const cam = engine.camera; if (!cam || !cam.position || !pl) return;
-    interior.toLocal(cam.position, _cc); _hh.set(pl.x, pl.y + h(0.8), pl.z);
-    const mg = h(0.18), lo = [-hx + mg, y0 + h(0.35), z0 + mg], hi = [hx - mg, y1 - h(0.3), FZ - mg], hv = [_hh.x, _hh.y, _hh.z], cv = [_cc.x, _cc.y, _cc.z];
-    let t = Math.min(1, h(2.8) / (Math.hypot(cv[0] - hv[0], cv[1] - hv[1], cv[2] - hv[2]) || 1));      // boom 6 H -> at most 2.8 H (a 7.2 H cabin), then the walls
-    const t0 = t;
-    for (let k = 0; k < 3; k++) {
-      const dd = cv[k] - hv[k];
-      const e = hv[k] + t0 * dd; if (dd > 1e-9 && e > hi[k]) t = Math.min(t, (hi[k] - hv[k]) / dd); else if (dd < -1e-9 && e < lo[k]) t = Math.min(t, (lo[k] - hv[k]) / dd);
-    }
-    if (t >= 1) return;
-    t = Math.max(0, t); _cc.set(hv[0] + t * (cv[0] - hv[0]), hv[1] + t * (cv[1] - hv[1]), hv[2] + t * (cv[2] - hv[2]));
-    interior.toWorld(_cc, cam.position);
-  }
   const interior = {
     group, pocket: group.position, unit: U, H: HM, rooms, room, windows, hatch, spawn, table, kitchen, cockpit, companion, pens, cargo,
     deck: { walls, floorAt(wp, out) {
@@ -423,7 +406,6 @@ export function createInterior(engine, L, opts) {
         if (od > PEN_R) { g.position.x = c.x + ox / od * PEN_R; g.position.z = c.z + oz / od * PEN_R; }
       }
       if (companionModel) updateCompanion(dt, pl);
-      if (pl) containCamera(pl);
     },
     dispose() {
       if (group.parent) group.parent.remove(group);

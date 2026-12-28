@@ -12,6 +12,8 @@
 import { makeHarness } from './ship-planet-tests.js';
 
 var DT = 0.016;
+// W4c-T: the camera contract is rate-limited per second (CONTAIN_RATE H/s) and counted in 0.016 s frames: sync fixed-dt steps on purpose. T.step would be rewritten by --live into real-dt rAF frames (page hung / frames 0 under load).
+function sstep(n) { var nr = window.EMGOR_NORENDER; window.EMGOR_NORENDER = 1; try { for (var i = 0; i < n; i++) window.EMGOR_GALAXY.step(DT); } finally { window.EMGOR_NORENDER = nr; } }      // draw skipped inside (runtime flag, as --soak does): thousands of rendered frames hang the page
 
 export async function run(engine, ship, opts) {
     opts = opts || {};
@@ -102,7 +104,7 @@ export async function run(engine, ship, opts) {
     function runPose(S, x, z, yaw, pitch, acc) {
         warp(S, x, z, yaw, pitch);
         for (var f = 0; f < 30; f++) {
-            T.step(1, DT);
+            sstep(1);
             if (!foot.CAMDBG.head) continue;
             rel(rel1);
             if (f >= 1) { var j = rel1.distanceTo(rel0) / H; if (f >= 20 && j > acc.maxJump) acc.maxJump = j; }
@@ -145,14 +147,14 @@ export async function run(engine, ship, opts) {
         var dr = S.door; if (!dr) { chk('doorway ' + S.name + ': no walk-in opening (n/a)', S.name === 'cvs', 'no door found'); return; }
         var o = { ikFall: 0, maxJumpH: 0, frames: 0 }, last = -1, jumpFrames = 0, lastIn = -1, f, ex = dr.x + dr.nx * 2 * S.Hm, ez = dr.z + dr.nz * 2 * S.Hm, yaw, hx, hz, ang;
         // face the room: the local direction -n; hum.hf is a world-tangent vector, so aim by trying yaws until it points along the inward local direction
-        warp(S, ex, ez, 0, 0.25); T.step(40, DT);
+        warp(S, ex, ez, 0, 0.25); sstep(40);
         var best = 1e9, by = 0, k, tgt = new THREE.Vector3(-dr.nx, 0, -dr.nz).transformDirection(S.M);
         for (k = 0; k < 72; k++) { warp(S, ex, ez, k * Math.PI / 36, 0.25); var dd = hum.hf.distanceTo(tgt); if (dd < best) { best = dd; by = k * Math.PI / 36; } }
-        warp(S, ex, ez, by, 0.25); T.step(40, DT);
+        warp(S, ex, ez, by, 0.25); sstep(40);
         rel(rel0); var steps = Math.ceil(5 * S.Hm / (7 * 0.016 * S.Hm)) + 20, inFrames = 0, outsideAfter = 0, lensOutAfter = 0;
         T.kd('KeyW');
         for (f = 0; f < 160; f++) {
-            T.step(1, DT); if (!foot.CAMDBG.head) continue; o.frames++;
+            sstep(1); if (!foot.CAMDBG.head) continue; o.frames++;
             var ik = foot.CAMDBG.ik; if (ik < last - 1e-6) o.ikFall++; last = ik;
             rel(rel1); var jj = rel1.distanceTo(rel0) / H; if (jj > o.maxJumpH) { o.maxJumpH = jj; o.jumpAt = { f: f, ik: +foot.CAMDBG.ik.toFixed(2), t: +foot.CAMDBG.t.toFixed(2), tW: +foot.CAMDBG.tW.toFixed(2), tC: +foot.CAMDBG.tC.toFixed(2), boom: +foot.CAMDBG.boom.toFixed(2), cIns: +foot.CAMDBG.cIns.toFixed(2) }; } rel0.copy(rel1);
             // head 2 H inside the threshold (planet-local feet -> store-local)
@@ -162,7 +164,7 @@ export async function run(engine, ship, opts) {
         }
         T.ku('KeyW');
         for (f = 0; f < 36; f++) {      // 0.58 s after reaching 2 H inside: the lens is inside the volume (inset 0.3 H) every frame from 0.5 s on; the blend stays monotone and smooth
-            T.step(1, DT); var ik2 = foot.CAMDBG.ik; if (ik2 < last - 1e-6) o.ikFall++; last = ik2;
+            sstep(1); var ik2 = foot.CAMDBG.ik; if (ik2 < last - 1e-6) o.ikFall++; last = ik2;
             rel(rel1); var j2 = rel1.distanceTo(rel0) / H; if (j2 > o.maxJumpH) o.maxJumpH = j2; rel0.copy(rel1);
             if (f >= 30) { camLocal(cl); if (!inVol(S, cl)) lensOutAfter++; }
         }
@@ -177,7 +179,7 @@ export async function run(engine, ship, opts) {
         var r = S.r, cx2 = (r.x0 + r.x1) / 2, cz2 = (r.z0 + r.z1) / 2, best = null;
         var cand = [[cx2, cz2], [cx2 + 0.5 * S.Hm, cz2], [cx2 - 0.5 * S.Hm, cz2], [cx2, cz2 + 0.5 * S.Hm], [cx2, cz2 - 0.5 * S.Hm]].filter(function (p) { return !solidAt(S, p[0], p[1], 0.5 * S.Hm); });
         if (!cand.length) { chk('compose hut', false, 'no free floor point'); return; }
-        warp(S, cand[0][0], cand[0][1], 0.3, 0); T.step(60, DT);
+        warp(S, cand[0][0], cand[0][1], 0.3, 0); sstep(60);
         var cd = foot.CAMDBG, lensH = (camLocal(cl).length() - hum.hr) / H, headH = (cd.head.length() - hum.hr) / H;
         // lateral offset of the head from the view axis: the camera right-vector component of (head - lens) after the shoulder shift
         var fw = new THREE.Vector3(), cam = T.engine.camera; cam.getWorldDirection(fw); var rt = new THREE.Vector3().crossVectors(fw, new THREE.Vector3().copy(hum.up).applyQuaternion(pnode.mesh.quaternion)).normalize();
@@ -192,7 +194,7 @@ export async function run(engine, ship, opts) {
         var dr = S.door; if (!dr) return;
         var bx = dr.x - dr.nx * 1.2 * S.Hm, bz = dr.z - dr.nz * 1.2 * S.Hm, best = 1e9, by = 0, k, tgt = new THREE.Vector3(-dr.nx, 0, -dr.nz).transformDirection(S.M);
         for (k = 0; k < 72; k++) { warp(S, bx, bz, k * Math.PI / 36, 0.1); var dd = hum.hf.distanceTo(tgt); if (dd < best) { best = dd; by = k * Math.PI / 36; } }
-        warp(S, bx, bz, by, 0.1); T.step(60, DT);
+        warp(S, bx, bz, by, 0.1); sstep(60);
         var cd = foot.CAMDBG, dist = camLocal(cl).distanceTo(cd.head) / H;
         chk('doorstep ' + S.name + ': lens inside, boom reported (room-limited)', inVol(S, cl), { distH: +dist.toFixed(2), bodyShown: !!hum.obj.group.visible });
         rep.doorstep[S.name] = { distH: +dist.toFixed(2), bodyShown: !!hum.obj.group.visible, inside: inVol(S, cl), ik: +cd.ik.toFixed(2), t: +cd.t.toFixed(2), tC: +cd.tC.toFixed(2), tW: +cd.tW.toFixed(2) };

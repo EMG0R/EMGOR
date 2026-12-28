@@ -715,15 +715,16 @@ export function createPet(THREE, o = {}) {
   if (shape && Array.isArray(o.ramp) && o.ramp.length >= 5) {
     const at = (i) => (i === 5 ? (o.accent != null ? o.accent : o.ramp[4]) : o.ramp[Math.max(0, Math.min(4, i))]);
     body.set(at(shape.pal[0])); belly.set(at(shape.pal[1])); dark.set(o.ramp[1]); glowC.set(at(shape.pal[2]));
-    // W4-C: the ramp's top stops (hi / sky) are near-white once the noon light + fog land on them: the partner read as a pale grey lump. Keep the planet hue, cap the lightness and floor the saturation (grafts / glow stay on the accent)
-    const fit = (c, lMax, sMin) => { const h = { h: 0, s: 0, l: 0 }; c.getHSL(h); c.setHSL(h.h, Math.max(h.s, sMin), Math.min(h.l, lMax)); };
-    fit(body, 0.46, 0.38); fit(belly, 0.58, 0.3);
   }
+  // W4-C: the ramp's top stops (hi / sky) are near-white once the noon light + fog land on them: the partner read as a pale grey lump. Keep the hue, cap the lightness and floor the saturation (grafts / glow stay on the accent).
+  // W4c-H: the cap runs on EVERY path (with a ramp, without one: the interior dash partner has no rec / ramp and its seed colour was uncapped)
+  { const fit = (c, lMax, sMin) => { const h = { h: 0, s: 0, l: 0 }; c.getHSL(h); c.setHSL(h.h, Math.max(h.s, sMin), Math.min(h.l, lMax)); };
+    fit(body, 0.46, 0.38); fit(belly, 0.58, 0.3); }
   const litMat = mkToon(THREE), emiMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const geoms = [], root = new THREE.Group(), bodyG = new THREE.Group();
   root.add(bodyG);
   const paint = (g, c) => {
-    g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('normal'); g.deleteAttribute('uv');
+    g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv');      // W4c-H: the primitives' own smooth normals stay: the toon shader shades the round bodies smooth
     const n = g.attributes.position.count, a = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { const sh = 0.92 + 0.08 * Math.sin(i * 1.7); a[i * 3] = c.r * sh; a[i * 3 + 1] = c.g * sh; a[i * 3 + 2] = c.b * sh; }
     g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g;

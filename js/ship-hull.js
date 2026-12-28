@@ -17,6 +17,7 @@ const mix3 = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p
 // segments x rings per size class and lod (triangles = seg * (2 * rings - 2))
 const QUAL = {
   hi: { L: [20, 12], M: [16, 10], S: [12, 8], T: [8, 6], X: [6, 4], B: [16, 4], N: [14, 8] },
+  hx: { L: [24, 14], M: [20, 11], S: [14, 8], T: [8, 6], X: [6, 4], B: [16, 4], N: [14, 8] },      // W4c-H: hauler hi only (it had ~1100 tris spare); fighter / explorer keep 'hi'
   lo: { L: [8, 5], M: [8, 5], S: [6, 4], T: [6, 3], X: [6, 3], B: [10, 3], N: [8, 5] },
 };
 
@@ -58,19 +59,39 @@ function blobTris(T, b, lod, out) {
     return CGLOW;
   };
   const vi = (i, j) => i * S + (j % S);
-  const tri = (a, c, d) => { for (const k of [a, c, d]) { out.p.push(P[k * 3], P[k * 3 + 1], P[k * 3 + 2]); const cc = col(L[k]); out.c.push(cc[0], cc[1], cc[2]); } };
+  const T3 = [];
   for (let i = 0; i < R; i++) for (let j = 0; j < S; j++) {
-    if (i === 0) tri(vi(0, j), vi(1, j), vi(1, j + 1));
-    else if (i === R - 1) tri(vi(i, j), vi(R, j), vi(i, j + 1));
-    else { tri(vi(i, j), vi(i + 1, j), vi(i + 1, j + 1)); tri(vi(i, j), vi(i + 1, j + 1), vi(i, j + 1)); }
+    if (i === 0) T3.push(vi(0, j), vi(1, j), vi(1, j + 1));
+    else if (i === R - 1) T3.push(vi(i, j), vi(R, j), vi(i, j + 1));
+    else { T3.push(vi(i, j), vi(i + 1, j), vi(i + 1, j + 1), vi(i, j), vi(i + 1, j + 1), vi(i, j + 1)); }
   }
+  // W4c-H: welded (area-weighted vertex-averaged) normals, oriented away from the blob centre, so the fragment shader shades the blob smooth.
+  // The two pole rows hold S coincident vertices each: their normals are summed so the pole has one normal.
+  const NN = new Float64Array(P.length);
+  for (let t = 0; t < T3.length; t += 3) {
+    const a = T3[t] * 3, c = T3[t + 1] * 3, d = T3[t + 2] * 3;
+    const ux = P[c] - P[a], uy = P[c + 1] - P[a + 1], uz = P[c + 2] - P[a + 2], wx = P[d] - P[a], wy = P[d + 1] - P[a + 1], wz = P[d + 2] - P[a + 2];
+    const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+    for (const k of [a, c, d]) { NN[k] += nx; NN[k + 1] += ny; NN[k + 2] += nz; }
+  }
+  for (const row of [0, R]) {
+    let sx = 0, sy = 0, sz = 0;
+    for (let j = 0; j < S; j++) { const k = vi(row, j) * 3; sx += NN[k]; sy += NN[k + 1]; sz += NN[k + 2]; }
+    for (let j = 0; j < S; j++) { const k = vi(row, j) * 3; NN[k] = sx; NN[k + 1] = sy; NN[k + 2] = sz; }
+  }
+  for (let k = 0; k < P.length; k += 3) {
+    let x = NN[k], y = NN[k + 1], z = NN[k + 2];
+    if (x * (P[k] - b.c[0]) + y * (P[k + 1] - b.c[1]) + z * (P[k + 2] - b.c[2]) < 0) { x = -x; y = -y; z = -z; }
+    const l = Math.hypot(x, y, z) || 1; NN[k] = x / l; NN[k + 1] = y / l; NN[k + 2] = z / l;
+  }
+  for (const k of T3) { out.p.push(P[k * 3], P[k * 3 + 1], P[k * 3 + 2]); const cc = col(L[k]); out.c.push(cc[0], cc[1], cc[2]); out.n.push(NN[k * 3], NN[k * 3 + 1], NN[k * 3 + 2]); }
 }
 // thin rounded ring (shield halo): torus about +Y
 function ringTris(T, c, R0, tube, m, out) {
   const A = 28, B = 5, P = [];
   for (let i = 0; i < A; i++) for (let j = 0; j < B; j++) { const a = 2 * Math.PI * i / A, bb = 2 * Math.PI * j / B; P.push([c[0] + (R0 + tube * Math.cos(bb)) * Math.cos(a), c[1] + tube * Math.sin(bb), c[2] + (R0 + tube * Math.cos(bb)) * Math.sin(a)]); }
   const cc = m === 'glow' ? CGLOW : CACC, id = (i, j) => (i % A) * B + (j % B);
-  const tri = (a, b, d) => { for (const k of [a, b, d]) { out.p.push(P[k][0], P[k][1], P[k][2]); out.c.push(cc[0], cc[1], cc[2]); } };
+  const tri = (a, b, d) => { for (const k of [a, b, d]) { out.p.push(P[k][0], P[k][1], P[k][2]); out.c.push(cc[0], cc[1], cc[2]); out.n.push(0, 0, 0); } };
   for (let i = 0; i < A; i++) for (let j = 0; j < B; j++) { tri(id(i, j), id(i + 1, j), id(i + 1, j + 1)); tri(id(i, j), id(i + 1, j + 1), id(i, j + 1)); }
 }
 // accent stripe = a thin band that hugs a body blob at z0 (same cross-section, 2 % proud)
@@ -140,13 +161,13 @@ function recipe(kind, o) {
 }
 
 function buildRaw(T, kind, lod, o) {
-  const rec = recipe(kind, o), lit = { p: [], c: [] }, emi = { p: [], c: [] };
-  const L = lod === 'lo';
+  const rec = recipe(kind, o), lit = { p: [], c: [], n: [] }, emi = { p: [], c: [], n: [] };
+  const L = lod === 'lo', ql = lod === 'hi' && kind === 'hauler' ? 'hx' : lod;
   for (const b of rec.B) {
     if (L && !b.lo) continue;
     const tgt = b.m === 'glow' ? emi : lit;
-    blobTris(T, b, lod, tgt);
-    if (b.mir) blobTris(T, Object.assign({}, b, { c: [-b.c[0], b.c[1], b.c[2]], rot: b.rot ? [-b.rot[0], b.rot[1], -b.rot[2]] : undefined }), lod, tgt);
+    blobTris(T, b, ql, tgt);
+    if (b.mir) blobTris(T, Object.assign({}, b, { c: [-b.c[0], b.c[1], b.c[2]], rot: b.rot ? [-b.rot[0], b.rot[1], -b.rot[2]] : undefined }), ql, tgt);
   }
   if (rec.shield) ringTris(T, [0, -0.04, 0.04], 0.24, 0.006, 'acc', lit);
   const thr = THR[kind].map((a) => a.slice());
@@ -159,7 +180,7 @@ function buildRaw(T, kind, lod, o) {
 
 // shared with ship-village.js (golum): blobs [{ c, r, n, rot, q, mir, rgb, rgb2 }] -> one BufferGeometry (position + colour, non-indexed)
 export function plushGeometry(T, blobs, lod) {
-  const d = { p: [], c: [] };
+  const d = { p: [], c: [], n: [] };
   for (const b of blobs) {
     blobTris(T, b, lod || 'hi', d);
     if (b.mir) blobTris(T, Object.assign({}, b, { c: [-b.c[0], b.c[1], b.c[2]], rot: b.rot ? [-b.rot[0], b.rot[1], -b.rot[2]] : undefined }), lod || 'hi', d);
@@ -170,6 +191,7 @@ function geoOf(T, d) {
   const g = new T.BufferGeometry();
   g.setAttribute('position', new T.Float32BufferAttribute(new Float32Array(d.p), 3));
   g.setAttribute('color', new T.Float32BufferAttribute(new Float32Array(d.c), 3));
+  if (d.n && d.n.length === d.p.length) g.setAttribute('normal', new T.Float32BufferAttribute(new Float32Array(d.n), 3));
   return g;
 }
 

@@ -30,12 +30,12 @@ Inputs: `01-criticism-log.md` (246 entries, 25 ranked themes), `02-hands-on-audi
 - A5 Golum: rounded stone body in village material b, eyes as the accent, 2.5 H not 4.5 H. Files: `js/ship-village.js`. Shot `village`. [done 2026-12-27]
 - A6 Shelves stocked: instanced item blocks (3 colours from the planet accent + 2 neutrals) on every shelf row, grabbable rows highlighted. Files: `js/ship-world.js`. Test: browser `shelfState` lists >= 1 item per shelf; shot `seven-eleven-inside`. [done 2026-12-27: instanced stock + rack glow; eye gate still open]
 - A7 Ship interior room: walls, floor and ceiling as one rounded shell, dash in accent, partner on the dash, pens; no floating slab. Files: `js/ship-interior.js`. Test: interior suite + shot `interior`. [done 2026-12-27]
-- A8 Rain: shorter streaks, lower count, planet tint. Files: `js/ship-planet.js` weather. Shot `night`. [open: streaks + count + tint done, roof test hook only (ps.rainSheltered), nothing sets it; not eyeballed]
+- A8 Rain: shorter streaks, lower count, planet tint. Files: `js/ship-planet.js` weather. Shot `night`. [done 2026-12-27: roof test wired (hum.underRoof -> ps.rainSheltered, W2 manager); night-rain shot pending eye]
 
 ### W2 View and floor inside structures (log #4 ground, #7 camera; live L1)
 - Gap: lens outside the 7/11 wall; apron lip visible; hub camera uncovered; prop in the hut doorway.
 - B1 Camera containment: when the head is inside a structure footprint, clamp the lens to the interior volume (inset 0.3 H) before LOS; never resolve LOS by leaving the room. Files: `js/ship-foot.js` (cam), `js/ship.js` `hubFootStep`. Test: browser, 200 random points inside 7/11 / Burger / CVS / hut / hub rooms: lens inside the same volume 100 %; `--live` run of the same. [open: 7/11, hut, Burger (by suite) done 2026-12-27 in ship-foot.js; CVS needs a roof solid in ship-world.js (TWINK-LOG W1-C OPEN 4); hub part [done 2026-12-27] by W2-S (ship.js hubFootStep, suite `hub` = js/ship-hub-tests.js, needs the _FILE_SUITES line); no --live run]
-- B2 Apron lip: apron top = terrain height at every vertex (not a flat disc), skirt faces removed; by eye no lip from 2 H. Files: `js/ship-world.js`. Test: browser, 16 rays around the apron edge: apron minus ground <= 0.02 H; shot `seven-exterior`. [open: built behind BURGER_ON_PLAZA = true, D5 pending; village avoid list now knows the Burger once the world exists (W3-L, ship.js villagePn); apron lip probe compares the same point: apron 0.005 H, parking slabs 0.009 H (W3-L, g29)]
+- B2 Apron lip: apron top = terrain height at every vertex (not a flat disc), skirt faces removed; by eye no lip from 2 H. Files: `js/ship-world.js`. Test: browser, 16 rays around the apron edge: apron minus ground <= 0.02 H; shot `seven-exterior`. [done 2026-12-27: skin follows terrain, same-point probe 0.005 H apron / 0.009 H slabs (W2-W, W3-L)]
 - B3 Floors = rendered mesh: feet vs the RENDERED floor mesh sampled by raycast (not the registered rect) <= 0.02 H across 7/11, Burger, CVS, huts, hub, station. Files: `js/ship-planet-tests.js` (new clause), fixes where found. Test: extend g22/g25.
 - B4 Hut interior composition: indoor boom 2.6 H, lens 1.2 H over the floor, player offset 0.4 H to the side so the room is visible. Files: `js/ship-foot.js`. Shot `hut-inside`. [done 2026-12-27]
 
@@ -75,7 +75,7 @@ Inputs: `01-criticism-log.md` (246 entries, 25 ranked themes), `02-hands-on-audi
 Each wave ends with: node 0 fail, `--full` 0 fail, `--live` 0 fail, gallery published to him, TWINK-LOG entry with VERIFY BY EYE rows, queue lines at `[eye]`. He flips them to `[x]`.
 
 ## 4. Open bugs carried from the 12-12 run (fix in wave 1)
-- `station` suite: first-steps no longer points at the station marker, DOCK beam not visible (suspect `ship-onboard.js` `nov` change from B-A17).
-- `subplanet` suite: galaxy pixels black after the visit (same family as live L3).
-- `gE2` flaky (`won` false first try; injected win path, see C4).
+- `station` suite: first-steps no longer points at the station marker, DOCK beam not visible (suspect `ship-onboard.js` `nov` change from B-A17). [done 2026-12-27: title regex, W1]
+- `subplanet` suite: galaxy pixels black after the visit (same family as live L3). [done 2026-12-27: spin-phase sampling, W4b-G; soak 25/25 clean]
+- `gE2` flaky (`won` false first try; injected win path, see C4). [done 2026-12-27: real F,F fight, W4-C]
 - Live relay on gorcave not redeployed since the B-A18 protocol change (`gen`, 4005): needs his go.

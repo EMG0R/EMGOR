@@ -117,6 +117,11 @@ export async function run(engine, ship, opts) {
         if (ship.gmode === 'ifoot') { ship.rev25.leaveInterior(false); T.step(3); }
         T.kd('KeyZ'); T.step(200); T.ku('KeyZ'); T.step(3);
         chk('hold Z at the ship on foot -> lift off (fly)', ship.gmode === 'fly', ship.gmode);
+        // 9 (W4c-S): the station deck prints the same rule
+        T.fly(); T.clearSpace && T.clearSpace(); T.step(4); ship.dbg.gotoStation(); T.step(12); T.kd('KeyZ'); T.ku('KeyZ');
+        for (var d9 = 0; d9 < 1500 && ship.gmode !== 'sfoot'; d9++) T.step(1);
+        if (ship.gmode === 'sfoot') { T.step(120); ship.dbg.gotoShip(); T.step(24); chk('deck Z prompt names the rule', /Z\s*·\s*BOARD\s*·\s*HOLD LAUNCH\s*·\s*F\s*·\s*INSIDE/.test(T.text('.gor-prompt')), T.text('.gor-prompt')); T.kd('KeyZ'); T.ku('KeyZ'); T.step(4); chk('tap Z on the deck launches, not the interior', ship.gmode !== 'ifoot', ship.gmode); for (d9 = 0; d9 < 600 && ship.gmode !== 'fly'; d9++) T.step(1); }
+        else chk('deck reached', false, ship.gmode);
     } catch (e) { res.pass = false; res.error = String(e && e.stack || e); }
     T.clearKeys();
     return res;

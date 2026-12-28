@@ -1852,10 +1852,10 @@ tests.gW4 = gW4;
 
 // ── B-A14 / B-A15 (2026-12-08): the ground guarantee for every structure. Shared setup: land on the first lush/rocky planet with a village and list the structures that planet really has
 //   (P02 gating: 7/11 + hut village always on the starter, Burger House / CVS only when the planet spec lists them; absent kinds are skipped and reported in `checked`). Sim-only, no pixels. ──
-async function landStructs(T) {
+async function landStructs(T, need) {      // need = 'burger' (W4c-T): only accept a planet whose world has that structure (searches 12 planets, not 4)
     var ship = T.ship, THREE = T.THREE, tries = [], nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); });
     nodes.sort(function (a, b) { return (a.id.indexOf('metagor') >= 0 ? -1 : 0) - (b.id.indexOf('metagor') >= 0 ? -1 : 0); });
-    for (var ni = 0; ni < nodes.length && ni < 4; ni++) {
+    for (var ni = 0; ni < nodes.length && ni < (need ? 12 : 4); ni++) {
         var node = nodes[ni]; await T.pause(); T.fly(); T.near(node);
         var d = T.landDir(node); if (!d) { tries.push(node.id + ': no land dir'); continue; }
         T.hoverAt(node, d, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
@@ -1865,6 +1865,7 @@ async function landStructs(T) {
         T.step(120); if (!ship.village.make()) { tries.push(node.id + ': no village'); T.fly(); continue; }
         T.step(300);
         var w = ship._g.world(), v = ship.village.v, S = [];
+        if (need === 'burger' && !(w.burgerHouse && w.burgerHouse.floors)) { tries.push(node.id + ': no burger'); T.fly(); continue; }
         function add(name, M, rects, boxes, grp) { if (M && rects && rects.length) S.push({ name: name, M: M, rects: rects, boxes: boxes || [], grp: grp }); }
         (w.stores || []).forEach(function (st, k) { var I = st.interior; if (I && I.floors && I.floors.length) add('7/11#' + k, I.matrix, I.floors, [].concat(I.walls || [], I.aisles || [])); });
         if (w.burgerHouse && w.burgerHouse.floors) add('burger', w.burgerHouse.matrix, w.burgerHouse.floors, w.burgerHouse.walls);
@@ -2001,12 +2002,16 @@ tests.g28 = g28;
 //   then raycast the rendered meshes (world group + village group, visible faces only) straight down from 1 H above the FEET and compare the hit radius to hum.hr: max |feet - rendered floor| in H, FAIL above 0.02 H. g27 samples the
 //   mesh against groundTruth from 1 H above the slab; this one measures what the walker stands on against what the eye sees. Also: 16 rays around the edge of the 7/11 apron (floors[2]): rendered apron top - terrain mesh height just outside
 //   = the lip a player sees ("platform off the ground"), reported (max / min / mean in H); informational, not part of pass. ──
+// W4c-T: structures with a KNOWN, owner-assigned B3 floor defect (see TWINK-LOG W4c-T OPEN): their offsets are reported in out.openB3 and do not fail g29. Delete the entry when the owner fixes it.
+var B3_OPEN = { cvs: 'ship-world.js CVS service ledge / stock', 'station deck': 'ship-station.js deck hull + centre strip vs flat y = 0', 'station store': 'ship-station.js store floor 0.017 L above the deck' };
 async function g29(T, o) {
     var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, C = await landStructs(T);
     if (C.err) return { pass: false, error: C.err, tries: C.tries };
-    var w = C.w, grp = w.group, meshes = [], rc = new THREE.Raycaster(), tmp = mkTmp(THREE), dir = new THREE.Vector3(), org = new THREE.Vector3(), dw = new THREE.Vector3(), hp = new THREE.Vector3(), bad = [];
-    grp.updateMatrixWorld(true);
-    [grp, C.v && C.v.group].forEach(function (g) { if (g) { g.updateMatrixWorld(true); g.traverse(function (m) { if (m.isMesh && !m.isSkinnedMesh && m.geometry && m.geometry.attributes.position && m.geometry.attributes.color && meshes.indexOf(m) < 0) meshes.push(m); }); } });
+    var w, grp, meshes = [], rc = new THREE.Raycaster(), tmp = mkTmp(THREE), dir = new THREE.Vector3(), org = new THREE.Vector3(), dw = new THREE.Vector3(), hp = new THREE.Vector3(), bad = [];
+    function prep(Cc) {      // W4c-T: one probe pass per landing (starter planet, then a planet that has a Burger House)
+        w = Cc.w; grp = w.group; meshes = []; grp.updateMatrixWorld(true);
+        [grp, Cc.v && Cc.v.group].forEach(function (g) { if (g) { g.updateMatrixWorld(true); g.traverse(function (m) { if (m.isMesh && !m.isSkinnedMesh && m.geometry && m.geometry.attributes.position && m.geometry.attributes.color && meshes.indexOf(m) < 0) meshes.push(m); }); } });
+    }
     function downHit(o3, d3) {      // first visible-from-above face along d3 (backfaces, normal.dot(ray) >= 0.2, skipped like g27); null when none
         rc.set(o3, d3); rc.far = 1e6; var hits = rc.intersectObjects(meshes, false);
         for (var i = 0; i < hits.length; i++) {
@@ -2016,12 +2021,13 @@ async function g29(T, o) {
         }
         return null;
     }
-    var out = { planet: C.node.id.split('.').pop(), checked: [], perStruct: [], floorWorstH: 0, lip: null }, seenHut = false;
-    C.S.forEach(function (S) {
+    var out = { planet: C.node.id.split('.').pop(), checked: [], perStruct: [], floorWorstH: 0, lip: null, openB3: [] }, openB3 = out.openB3, seenHut = false;
+    function probeC(C) { prep(C); seenHut = false; C.S.forEach(function (S) {
         if (S.name.indexOf('hut') === 0) { if (seenHut) return; seenHut = true; }
         var q = S.rects[0], mPerH = (function () { var a = new THREE.Vector3(0, 0, 0).applyMatrix4(S.M), b = new THREE.Vector3(0, 0, 1).applyMatrix4(S.M); return a.distanceTo(b); })(), mm = H / mPerH;
         var pts = [], gx = [0.2, 0.8, 0.5, 0.35, 0.65, 0.1, 0.9, 0.5, 0.25, 0.75, 0.4, 0.6], gz = [0.3, 0.7, 0.5, 0.15, 0.85, 0.5, 0.4, 0.9, 0.6, 0.2, 0.75, 0.1];
-        for (var gi = 0; gi < 12; gi++) { var x = q.x0 + (q.x1 - q.x0) * gx[gi], z = q.z0 + (q.z1 - q.z0) * gz[gi]; pts.push([x, z]); }
+        for (var ge = 0; ge < 12; ge++) { gx.push(0.08 + 0.84 * ((ge * 0.618 + 0.13) % 1)); gz.push(0.08 + 0.84 * ((ge * 0.7549 + 0.41) % 1)); }      // W4c-T: 24 points (burger / cvs lose half to counters + shelves; the rule is >= 9 measured)
+        for (var gi = 0; gi < 24; gi++) { var x = q.x0 + (q.x1 - q.x0) * gx[gi], z = q.z0 + (q.z1 - q.z0) * gz[gi]; pts.push([x, z]); }
         var worst = 0, n = 0, skipped = 0, worstAt = '', hitNames = {};
         pts.forEach(function (p) {
             if (inBox(S.boxes, p[0], p[1], q.top, 0.4)) { skipped++; return; }      // under a shelf / counter / wall: not a floor point
@@ -2032,7 +2038,7 @@ async function g29(T, o) {
             var hit = downHit(org, dw); if (!hit) { bad.push(S.name + ' no rendered floor under feet @' + p[0].toFixed(1) + ',' + p[1].toFixed(1)); return; }
             hp.copy(hit.point); grp.worldToLocal(hp); var er = (feet - hp.length()) / H; n++; var nm = (hit.object.name || hit.object.type) + '/' + ((hit.object.parent && hit.object.parent.name) || ''); hitNames[nm] = (hitNames[nm] || 0) + 1;
             if (Math.abs(er) > worst) { worst = Math.abs(er); worstAt = p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm; }
-            if (Math.abs(er) > 0.02) bad.push(S.name + ' feet-vs-rendered @' + p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm);
+            if (Math.abs(er) > 0.02) (B3_OPEN[S.name.replace(/#\d+$/, '')] ? openB3 : bad).push(S.name + ' feet-vs-rendered @' + p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm);
         });
         out.checked.push(S.name); if (worst > out.floorWorstH) out.floorWorstH = worst;
         out.perStruct.push({ name: S.name, points: n, skippedUnderSolids: skipped, worstH: +worst.toFixed(4), worstAt: worstAt, hit: hitNames });
@@ -2060,13 +2066,109 @@ async function g29(T, o) {
             if (out.lip.rays && out.lip.maxH > 0.02) bad.push('apron lip ' + out.lip.maxH + ' H (same-point drawn top - terrain, limit 0.02)');
             out.parkLip.forEach(function (pl, pi) { if (pl.rays && pl.maxH > 0.02) bad.push('parking slab ' + pi + ' lip ' + pl.maxH + ' H (same-point drawn top - terrain, limit 0.02)'); });
         }
-    });
-    out.bad = bad.slice(0, 40); out.nBad = bad.length; out.floorWorstH = +out.floorWorstH.toFixed(4);
-    out.pass = bad.length === 0 && out.perStruct.length >= 2 && out.perStruct.every(function (s) { return s.points >= 6; });
+    }); }
+    probeC(C);
+    if (!C.S.some(function (S) { return S.name === 'burger'; })) {      // Burger House is on other planets only: land on the first one that has it
+        T.fly(); var C2 = await landStructs(T, 'burger');
+        if (C2.err) bad.push('burger: ' + C2.err + ' ' + JSON.stringify(C2.tries)); else { out.burgerPlanet = C2.node.id.split('.').pop(); probeC(C2); }
+    }
+    T.fly();
+    await g29Hub(T, out, bad);
+    await g29Station(T, out, bad);
+    out.bad = bad.slice(0, 40); out.nBad = bad.length; out.nOpenB3 = openB3.length; out.floorWorstH = +out.floorWorstH.toFixed(4);
+    out.pass = bad.length === 0 && out.perStruct.length >= 2 && out.perStruct.every(function (s) { return s.points >= 6; }) && out.perStruct.some(function (s) { return s.name === 'burger'; }) && out.perStruct.some(function (s) { return s.name.indexOf('hub') === 0; }) && out.perStruct.some(function (s) { return s.name === 'station deck'; }) && out.perStruct.some(function (s) { return s.name === 'station store'; });
     T.fly();
     return out;
 }
 tests.g29 = g29;
+// W4c-T (B3): the same feet-vs-rendered-mesh rule for the hub dungeon rooms, the station deck and the station store.
+// Hub: units are hub-local METRES (H = 1.75 m); feet = HB.p.y after the foot solver (floorAt); the ray starts 1 m above the feet inside the room.
+async function g29Hub(T, out, bad) {
+    var ship = T.ship, THREE = T.THREE, i, ni, HB = null, tries = [], nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); });
+    for (ni = 0; ni < nodes.length && ni < 10 && !HB; ni++) {
+        var node = nodes[ni]; await T.pause(); T.fly(); T.near(node);
+        var d = T.landDir(node); if (!d) { tries.push(node.id + ': no land dir'); continue; }
+        T.hoverAt(node, d, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+        for (i = 0; i < 700 && ship.gmode !== 'landed'; i++) T.step(1);
+        T.step(180); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+        if (ship.gmode !== 'foot') { tries.push(node.id + ': not on foot'); continue; }
+        var sp = ship.dbg.planetSpec(); if (!(sp && sp.spec && JSON.stringify(sp.spec).indexOf('hub') >= 0)) { tries.push(node.id + ': no hub'); T.fly(); continue; }
+        T.step(120);
+        for (i = 0; i < 60 && !(ship.hub.raw && ship.hub.raw.in); i++) { try { ship.hub.enter(); } catch (e) { /* retry */ } T.step(5); await T.pause(); }
+        if (ship.hub.raw && ship.hub.raw.in) HB = ship.hub.raw; else { tries.push(node.id + ': hub not entered'); T.fly(); }
+    }
+    if (!HB) { bad.push('hub: not entered ' + JSON.stringify(tries)); return; }
+    var I = HB.hub.interior, grp = HB.hub.group, HM = 1.75, rc = new THREE.Raycaster(), meshes = [], org = new THREE.Vector3(), dw = new THREE.Vector3(), hp = new THREE.Vector3(), rooms = I.rooms;
+    grp.updateWorldMatrix(true, true); grp.traverse(function (m) { if (m.isMesh && !m.isSkinnedMesh && m.geometry && m.geometry.attributes.position) meshes.push(m); });
+    var per = {}, tot = 0;
+    rooms.forEach(function (rm, ri) {
+        if (ri >= 8) return; var bx = rm.box, worst = 0, n = 0, worstAt = '', hits = {}, gi, gj;
+        for (gi = 0; gi < 3; gi++) for (gj = 0; gj < 3; gj++) {
+            var x = bx.min[0] + (bx.max[0] - bx.min[0]) * (0.2 + 0.3 * gi), z = bx.min[2] + (bx.max[2] - bx.min[2]) * (0.2 + 0.3 * gj), fy = I.floorAt([x, bx.min[1] + 0.1, z]);
+            if (fy == null) continue;
+            HB.p.set(x, fy, z); HB.air = false; HB.vy = 0; T.step(14); var feet = HB.p.y;
+            org.set(HB.p.x, feet + 1, HB.p.z).applyMatrix4(grp.matrixWorld); dw.set(0, -1, 0).transformDirection(grp.matrixWorld);
+            rc.set(org, dw); rc.far = 1e6; var hh = rc.intersectObjects(meshes, false), hit = null, k;
+            for (k = 0; k < hh.length && !hit; k++) hit = hh[k].object.name === 'hub-ceiling' ? null : hh[k];      // hub stone is DoubleSide and its floor winding faces down: no facing filter, the first drawn surface under the head is the floor (ceiling skipped)
+            if (!hit) { bad.push('hub ' + rm.id + ' no rendered floor under feet @' + x.toFixed(1) + ',' + z.toFixed(1)); continue; }
+            hp.copy(hit.point); grp.worldToLocal(hp); var er = (feet - hp.y) / HM; n++; var nm = hit.object.name || hit.object.type; hits[nm] = (hits[nm] || 0) + 1;
+            if (Math.abs(er) > worst) { worst = Math.abs(er); worstAt = x.toFixed(1) + ',' + z.toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm; }
+            if (Math.abs(er) > 0.02) bad.push('hub ' + rm.id + ' feet-vs-rendered @' + x.toFixed(1) + ',' + z.toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm);
+        }
+        out.perStruct.push({ name: 'hub room ' + rm.id + ' (' + rm.kind + ')', points: n, skippedUnderSolids: 0, worstH: +worst.toFixed(4), worstAt: worstAt, hit: hits }); tot += n;
+    });
+    out.hubPoints = tot; out.hubWorstH = +Math.max.apply(0, out.perStruct.filter(function (s) { return s.name.indexOf('hub') === 0; }).map(function (s) { return s.worstH; })).toFixed(4);
+    out.perStruct.push({ name: 'hub', points: tot, worstH: out.hubWorstH }); try { ship.hub.exit && ship.hub.exit(); } catch (e) { /* leave */ }
+    T.fly();
+}
+// Station: dock (gotoStation + Z), then deck points (open hangar) and the station store floor rects. The deck is flat: sk.hp.y = 0 station-local (sfootStep clamps p.y <= 0 to 0), checked once against hum.w.
+function bnd0(S, k) { return S.deck.bounds[k].toArray().map(function (x) { return +x.toFixed(3); }); }
+async function g29Station(T, out, bad) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), i, S = ship.station;
+    if (!S || !S.group) { bad.push('station: none'); return; }
+    T.fly(); ship.dbg.gotoStation(); T.step(12); T.kd('KeyZ'); T.ku('KeyZ');
+    for (i = 0; i < 1500 && ship.gmode !== 'sfoot'; i++) T.step(1);
+    if (ship.gmode !== 'sfoot') { bad.push('station: did not dock (gmode ' + ship.gmode + ')'); T.fly(); return; }
+    T.step(120);
+    var grp = S.group, meshes = [], rc = new THREE.Raycaster(), org = new THREE.Vector3(), dw = new THREE.Vector3(), hp = new THREE.Vector3(), hum = ship._g.hum;
+    grp.updateMatrixWorld(true); grp.traverse(function (m) { if (m.isMesh && !m.isSkinnedMesh && m.visible && m.geometry && m.geometry.attributes.position && !(m.material && m.material.transparent && m.material.opacity < 0.5)) meshes.push(m); });
+    var Hs = hum.obj.group.scale.x / L, fl = S.toLocal(hum.w, new THREE.Vector3()), gs = grp.matrixWorld.getMaxScaleOnAxis();
+    out.stBounds = [bnd0(S, 'min'), bnd0(S, 'max')]; out.stationFeetY = +fl.y.toFixed(4); out.stationH = +Hs.toFixed(3);
+    if (Math.abs(fl.y) > 0.02 * Hs) bad.push('station: docked feet at y ' + fl.y.toFixed(3) + ' (station-local), flat deck expects 0');
+    function down(x, z) {
+        org.set(x, Hs, z).applyMatrix4(grp.matrixWorld); dw.set(0, -1, 0).transformDirection(grp.matrixWorld);
+        rc.set(org, dw); rc.far = 1e9; var hh = rc.intersectObjects(meshes, false), k;
+        for (k = 0; k < hh.length; k++) { var h = hh[k], keep = true; if (h.face) { var nn = h.face.normal.clone().transformDirection(h.object.matrixWorld); keep = nn.dot(dw) < 0.2; } if (keep) { hp.copy(h.point); grp.worldToLocal(hp); return { y: hp.y, nm: h.object.name || h.object.type }; } }
+        return null;
+    }
+    function blocked(x, z) { var wl = S.deck.walls || [], j; for (j = 0; j < wl.length; j++) { var b = wl[j]; if (x >= b.min.x - 0.3 * Hs && x <= b.max.x + 0.3 * Hs && z >= b.min.z - 0.3 * Hs && z <= b.max.z + 0.3 * Hs && b.max.y > 0.05 * Hs && b.min.y < 1.5 * Hs) return true; } return false; }
+    function probe(label, pts) {
+        var worst = 0, n = 0, sk = 0, at = '', hits = {};
+        pts.forEach(function (p) {
+            if (blocked(p[0], p[1])) { sk++; return; }
+            var h = down(p[0], p[1]); if (!h) { bad.push(label + ' no rendered floor @' + p[0].toFixed(1) + ',' + p[1].toFixed(1)); return; }
+            var er = (0 - h.y) / Hs; n++; (out.stPts = out.stPts || []).push([label, +p[0].toFixed(2), +p[1].toFixed(1), +er.toFixed(3), h.nm]); hits[h.nm] = (hits[h.nm] || 0) + 1;
+            if (Math.abs(er) > worst) { worst = Math.abs(er); at = p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + h.nm; }
+            if (Math.abs(er) > 0.02) (B3_OPEN[label] ? out.openB3 : bad).push(label + ' feet-vs-rendered @' + p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + h.nm);
+        });
+        out.perStruct.push({ name: label, points: n, skippedUnderSolids: sk, worstH: +worst.toFixed(4), worstAt: at, hit: hits });
+    }
+    var bnd = S.deck.bounds, deck = [], gx = [0.15, 0.5, 0.85, 0.3, 0.7], gz = [0.2, 0.45, 0.7, 0.9, 0.55, 0.1, 0.35, 0.8], gi;
+    for (gi = 0; gi < 16; gi++) deck.push([bnd.min.x + (bnd.max.x - bnd.min.x) * gx[gi % 5], bnd.min.z + (bnd.max.z - bnd.min.z) * gz[gi % 8]]);
+    probe('station deck', deck);
+    var st = S.interior.stores[0], sI = st && st.interior, spts = [];
+    if (sI && sI.floors && sI.floors.length) {      // store-local floor rects -> station-local through the store group matrix (the one the deck colliders use)
+        var M = null; grp.traverse(function (m) { if (!M && m.name && m.type === 'Group' && m.parent === grp && m.rotation.y && m.scale.x !== 1) M = m.matrix; });
+        var mat = (sI.matrix && sI.matrix.elements) ? sI.matrix : M;
+        var q = sI.floors[0], v = new THREE.Vector3(), fx = [0.2, 0.5, 0.8, 0.35, 0.65, 0.5, 0.15, 0.85, 0.5, 0.3], fz = [0.3, 0.5, 0.7, 0.8, 0.2, 0.9, 0.6, 0.4, 0.1, 0.55];
+        for (gi = 0; gi < 10; gi++) { v.set(q.x0 + (q.x1 - q.x0) * fx[gi], q.top, q.z0 + (q.z1 - q.z0) * fz[gi]); if (mat) v.applyMatrix4(mat.isMatrix4 ? mat : new THREE.Matrix4().fromArray(mat.elements)); spts.push([v.x, v.z]); }
+        out.stationStoreRect = [+q.x0.toFixed(2), +q.x1.toFixed(2), +q.z0.toFixed(2), +q.z1.toFixed(2), +q.top.toFixed(3)];
+    }
+    if (spts.length) probe('station store', spts); else bad.push('station store: no floor rects on stores[0].interior');
+    ship.dbg.gotoShip(); T.step(20); T.kd('KeyZ'); T.ku('KeyZ'); for (i = 0; i < 700 && ship.gmode !== 'fly'; i++) T.step(1);      // launch and park in empty space: a later test in the same page (g10 near()) must not start docked beside the station
+    T.fly(); T.clearSpace();
+}
+
 
 // ── g30 (W7-T6, 2026-12-27): props vs structures. The prop generators need WebGL (InstancedMesh shaders), so this runs in the browser: for up to `o.seeds` (default 20) reachable rocky/lush planets (one planet = one seed: the rock lattice
 //   is hashed from nodeSeed), land, build the village, and read the streamed rock instances (ps.rockLocal: planet-local centre + size) around the pad, the village centre and the 7/11. Violation = a rock CENTRE

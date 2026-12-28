@@ -13,6 +13,8 @@
 import { makeHarness } from './ship-planet-tests.js';
 
 var DT = 0.016;
+// W4c-T: fixed-dt sync steps on purpose (every clause here counts frames x 0.016 s: speeds, cruise windows, chunk lifetimes). --live rewrites T.step into real-dt rAF frames, which under load changes what 190 frames mean; draw skipped inside (runtime flag, as --soak).
+function sstep(n) { var nr = window.EMGOR_NORENDER; window.EMGOR_NORENDER = 1; try { for (var i = 0; i < n; i++) window.EMGOR_GALAXY.step(DT); } finally { window.EMGOR_NORENDER = nr; } }
 var CRUISE = 4, SLOW_L = 25, SLOW_MIN = 0.35;      // ship.js:37 / :56 (Q58). Mirrored here on purpose: a change to the table must show up as a failing check.
 function slowCap(altL) { var s = altL / SLOW_L; s = s < 0 ? 0 : s > 1 ? 1 : s; return CRUISE * (SLOW_MIN + (1 - SLOW_MIN) * s * s * (3 - 2 * s)); }
 
@@ -63,11 +65,11 @@ export async function run(engine, ship, opts) {
             var PN = null, cs = null, dNear = null, bestS = -1, cF, cN;
             for (var ci = 0; ci < nodes.length && ci < 16; ci++) { cF = clearScore(nodes[ci], [3.6, 6]); cN = clearScore(nodes[ci], [2.8]); var sc = Math.min(cF.min, cN.min); if (sc > bestS) { bestS = sc; PN = nodes[ci]; cs = { d: cF.d, min: sc }; dNear = cN.d; } if (sc > 5) break; }
             var d = cs.d, trisOf = function (g) { return g.index ? g.index.count / 3 : g.attributes.position.count / 3; };
-            T.fly(); T.place(PN, 6, d, 0); T.step(20);
+            T.fly(); T.place(PN, 6, d, 0); sstep(20);
             var act6 = ps.active ? String(ps.active.id).split('.').pop() : null, r6 = T.ratio(PN), far = ps.globeInfo(), farGeo = PN.mesh.geometry, farTris = trisOf(farGeo), farActive = ps.active === PN;
-            T.place(PN, 2.8, dNear, 0); T.step(40);
+            T.place(PN, 2.8, dNear, 0); sstep(40);
             var near = ps.globeInfo(), q = ps.quality | 0, want = q >= 3 ? 192 : q === 2 ? 128 : q === 1 ? 96 : 0, nearGeo = PN.mesh.geometry, nearTris = trisOf(nearGeo);
-            T.place(PN, 3.6, d, 0); T.step(40); var back = ps.globeInfo(), backGeo = PN.mesh.geometry, backTris = trisOf(backGeo);
+            T.place(PN, 3.6, d, 0); sstep(40); var back = ps.globeInfo(), backGeo = PN.mesh.geometry, backTris = trisOf(backGeo);
             var ok = !far.on && !farActive && farTris < 8000 && (want === 0 ? !near.on : (near.on && near.seg === want && nearTris > 5 * farTris)) && !back.on && backTris < 8000 && backGeo !== nearGeo;
             var gp = backGeo.parameters || {}, segs = gp.widthSegments || Math.sqrt(backTris / 2), aR = Math.asin(1 / 3.6), rPx = 0.5 * (engine.renderer.domElement.height || 720) * Math.tan(aR) / Math.tan(cam.fov * Math.PI / 360), sagPx = rPx * (1 - Math.cos(Math.PI / segs));
             ok = ok && sagPx < 4;
@@ -79,9 +81,9 @@ export async function run(engine, ship, opts) {
             T.fly(); var d = T.landDir(P0), rows = [], bad = [], prev = 0, boostPeak = 0, row, i, s, a, cap;
             [2, 5, 12, 25, 40].forEach(function (altL) { rows.push({ altL: altL }); });
             for (var ri = 0; ri < rows.length; ri++) {
-                row = rows[ri]; T.clearKeys(); T.hoverAt(P0, d, row.altL); T.step(30); T.kd('KeyW'); var peak = 0, worst = 0, altMax = 0, altMin = 1e9;
+                row = rows[ri]; T.clearKeys(); T.hoverAt(P0, d, row.altL); sstep(30); T.kd('KeyW'); var peak = 0, worst = 0, altMax = 0, altMin = 1e9;
                 for (i = 0; i < 190; i++) {      // ~3 s
-                    T.step(1, DT); s = ship.dbg.vel.length(); a = ship.lf.alt / L; peak = Math.max(peak, s); altMax = Math.max(altMax, a); altMin = Math.min(altMin, a);
+                    sstep(1); s = ship.dbg.vel.length(); a = ship.lf.alt / L; peak = Math.max(peak, s); altMax = Math.max(altMax, a); altMin = Math.min(altMin, a);
                     cap = slowCap(a); if (ship.lf.cap && s > worst * 0 + cap * 1.06 + 0.02) worst = Math.max(worst, s / cap);
                 }
                 T.ku('KeyW'); row.peak = fixed(peak, 2); row.capAtStart = fixed(slowCap(row.altL), 2); row.capAtEnd = fixed(slowCap(altMax), 2); row.altEndL = fixed(altMax, 1); row.overCap = worst ? fixed(worst, 2) : 0;
@@ -90,8 +92,8 @@ export async function run(engine, ship, opts) {
                 if (peak < prev * 0.9) bad.push('not monotone at ' + row.altL + ' L'); prev = Math.max(prev, peak);
             }
             // Space boosts through the slow zone (the spec: "Space to boost off")
-            T.clearKeys(); T.hoverAt(P0, d, 2); T.step(30); T.kd('KeyW'); T.kd('Space');
-            for (i = 0; i < 190; i++) { T.step(1, DT); boostPeak = Math.max(boostPeak, ship.dbg.vel.length()); }
+            T.clearKeys(); T.hoverAt(P0, d, 2); sstep(30); T.kd('KeyW'); T.kd('Space');
+            for (i = 0; i < 190; i++) { sstep(1); boostPeak = Math.max(boostPeak, ship.dbg.vel.length()); }
             T.ku('Space'); T.ku('KeyW'); T.clearKeys();
             var lowPeak = rows[0].peak, hiPeak = rows[rows.length - 1].peak;
             if (!(lowPeak < 0.6 * hiPeak)) bad.push('2 L peak ' + lowPeak + ' not < 0.6 x 40 L peak ' + hiPeak);
@@ -105,33 +107,33 @@ export async function run(engine, ship, opts) {
             var pick = null, base = 0, dir = null, tbStart = 0;      // every break before the hook call below is a real treeStep hit (a32's low flights, the hover)
             for (var ni = 0; ni < nodes.length && ni < 5 && !pick; ni++) {
                 var nd = nodes[ni]; T.fly(); T.near(nd); var d = T.landDir(nd); if (!d) continue;
-                T.hoverAt(nd, d, 14); T.step(90); base = ps.standingTrees();
+                T.hoverAt(nd, d, 14); sstep(90); base = ps.standingTrees();
                 if (ps.info().flora > 0 && base > 0) { pick = nd; dir = d; }
             }
             if (!pick) { absent('a31', 'no flora on the first 5 reachable planets'); return; }
             var N0 = base, b0 = ps.brokenCount(), tb0 = ps.treeBreaks, hit = ps.breakNearestTree(ship.shipRoot.position, 400), tb1 = ps.treeBreaks, chunks = ps.chunkLive(), bk1 = ps.brokenCount(), N1 = ps.standingTrees();
-            T.step(70, DT); var chunks1s = ps.chunkLive(); T.step(250, DT); var chunks5s = ps.chunkLive(), bk5 = ps.brokenCount();      // 1 s .. 5.3 s: chunk life 3 s; the tree stays gone while you are on the planet
-            T.fly(); T.place(pick, 6, clearDir(pick, [6, 1.45]), 0); T.step(30); var left = ps.active !== pick, bkLeft = ps.brokenCount();
-            T.near(pick); T.hoverAt(pick, dir, 14); T.step(90); var N3 = ps.standingTrees(), b3 = ps.brokenCount();
+            sstep(70); var chunks1s = ps.chunkLive(); sstep(250); var chunks5s = ps.chunkLive(), bk5 = ps.brokenCount();      // 1 s .. 5.3 s: chunk life 3 s; the tree stays gone while you are on the planet
+            T.fly(); T.place(pick, 6, clearDir(pick, [6, 1.45]), 0); sstep(30); var left = ps.active !== pick, bkLeft = ps.brokenCount();
+            T.near(pick); T.hoverAt(pick, dir, 14); sstep(90); var N3 = ps.standingTrees(), b3 = ps.brokenCount();
             var ok = hit && tb1 === tb0 + 1 && bk1 === b0 + 1 && N1 <= N0 && chunks >= 4 && chunks <= 6 && chunks5s === 0 && bk5 >= bk1 && left && bkLeft === 0 && b3 === 0 && N3 > 0;
             set('a31', ok, { planet: String(pick.id).split('.').pop(), trees: N0, afterBreak: N1, brokenCount: [b0, bk1, bk5, bkLeft, b3], chunksAtBreak: chunks, chunksAt1s: chunks1s, chunksAt5s: chunks5s, leftPlanet: left, afterReturn: N3, treeBreaks: [tb0, tb1] });
             // informational: a real fly-through (treeStep) at 0.8 L over the ground, cruise 5 s
-            try { T.clearKeys(); T.hoverAt(pick, dir, 0.8); T.step(20); var tb = ps.treeBreaks; T.kd('KeyW'); T.step(420, DT); T.ku('KeyW'); res.a31.flyThroughBroke = ps.treeBreaks - tb; res.a31.realHits = (tb0 - tbStart) + res.a31.flyThroughBroke; if (!(res.a31.realHits >= 1)) { res.a31.ok = false; res.pass = false; } } catch (e) { /* informational */ }
+            try { T.clearKeys(); T.hoverAt(pick, dir, 0.8); sstep(20); var tb = ps.treeBreaks; T.kd('KeyW'); sstep(420); T.ku('KeyW'); res.a31.flyThroughBroke = ps.treeBreaks - tb; res.a31.realHits = (tb0 - tbStart) + res.a31.flyThroughBroke; if (!(res.a31.realHits >= 1)) { res.a31.ok = false; res.pass = false; } } catch (e) { /* informational */ }
         });
 
         // ---------------- A34 FOV table over flight + land + walk; A33 / A36 / A20 on the landing ----------------
         var land = null, orderG = [];
         async function landFoot(node, wantVillage) {
             await T.pause(); T.fly(); T.near(node); var d = T.landDir(node); if (!d) return null;
-            T.hoverAt(node, d, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
-            for (var k = 0; k < 700 && ship.gmode !== 'landed'; k++) T.step(1);
-            T.step(180); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8); if (ship.gmode !== 'foot') return null;
-            T.step(120); var vOk = false; try { vOk = !!ship.village.make(); } catch (e) { vOk = false; } if (wantVillage && !vOk) return null;
-            T.step(200); return { node: node, w: ship._g.world(), v: vOk ? ship.village.v : null };
+            T.hoverAt(node, d, 2); sstep(40); T.kd('KeyZ'); T.ku('KeyZ'); sstep(3);
+            for (var k = 0; k < 700 && ship.gmode !== 'landed'; k++) sstep(1);
+            sstep(180); T.kd('KeyZ'); T.ku('KeyZ'); sstep(8); if (ship.gmode !== 'foot') return null;
+            sstep(120); var vOk = false; try { vOk = !!ship.village.make(); } catch (e) { vOk = false; } if (wantVillage && !vOk) return null;
+            sstep(200); return { node: node, w: ship._g.world(), v: vOk ? ship.village.v : null };
         }
         await guard('a34', async function () {
             var FV = await import('./ship-fov.js'), base = 42, lo = Math.min(base, FV.FOV_FOOT) - 0.5, hi = Math.max(FV.FOV_FLY_CAP, FV.FOV_FOOT + FV.FOV_INDOOR_ADD) + 0.5, n = 0, out = 0, mn = 1e9, mx = -1e9, mode = {};
-            function fr(k) { for (var i = 0; i < k; i++) { T.step(1, DT); var f = cam.fov; n++; if (f < mn) mn = f; if (f > mx) mx = f; if (!(f >= lo && f <= hi)) out++; } }
+            function fr(k) { for (var i = 0; i < k; i++) { sstep(1); var f = cam.fov; n++; if (f < mn) mn = f; if (f > mx) mx = f; if (!(f >= lo && f <= hi)) out++; } }
             // Burger planet first (spec lists it), else first village planet. dbg.planetSpec needs the planet active.
             var order = orderG, i;
             var PG = await import('./ship-planet-gen.js');
@@ -175,24 +177,24 @@ export async function run(engine, ship, opts) {
                 function loc() { inv.copy(M).invert(); return q.copy(hum.pos).applyMatrix4(inv); }
                 // enter on foot with W only: 5 m in front of the door, then waypoints door -> inside the door -> past the booths -> the counter lane (structure metres). Facing is re-aimed every frame.
                 var wp = [[DOORX, WZ + 0.2], [DOORX, WZ - 0.9], [0.9, 2.4], [0.2, 0.6]], reached = [], stall = 0, zMin = 1e9, tgt = new THREE.Vector3(), z0, lz;
-                place(M, DOORX, 0.3, WZ + 5); T.step(30); hum.pitch = 0.1; z0 = loc().z;
+                place(M, DOORX, 0.3, WZ + 5); sstep(30); hum.pitch = 0.1; z0 = loc().z;
                 for (var wi = 0; wi < wp.length; wi++) {
                     var ok1 = false; T.kd('KeyW');
                     for (var i = 0; i < 300; i++) {
                         var lq = loc(), dx = wp[wi][0] - lq.x, dz = wp[wi][1] - lq.z; if (Math.hypot(dx, dz) < 0.45) { ok1 = true; break; }
-                        tgt.set(dx, 0, dz).normalize().transformDirection(M); face(tgt); var zb = lq.z; T.step(1, DT); lz = loc().z; zMin = Math.min(zMin, lz); if (Math.abs(lz - zb) < 1e-5 && Math.abs(loc().x - lq.x) < 1e-5) stall++;
+                        tgt.set(dx, 0, dz).normalize().transformDirection(M); face(tgt); var zb = lq.z; sstep(1); lz = loc().z; zMin = Math.min(zMin, lz); if (Math.abs(lz - zb) < 1e-5 && Math.abs(loc().x - lq.x) < 1e-5) stall++;
                     }
                     T.ku('KeyW'); reached.push(ok1); if (!ok1) break;
                 }
-                T.step(20); var inside = loc(), entered = reached.length === wp.length && reached.every(Boolean);
+                sstep(20); var inside = loc(), entered = reached.length === wp.length && reached.every(Boolean);
                 // sit: booth bench seat first, stool as fallback
                 var attempts = [], tries = [['booth', 1.55, 0.4], ['booth-x', 1.5, -0.3],  ['stool', 0.05 + 0.9, -2.4 + 0.2]], seat = null, prompt = '', sitOn = false, stoodUp = false;
                 for (var ti = 0; ti < tries.length && !sitOn; ti++) {
-                    place(M, tries[ti][1], 0.3, tries[ti][2]); T.step(25); var ia = w.interactNear(hum.pos);
+                    place(M, tries[ti][1], 0.3, tries[ti][2]); sstep(25); var ia = w.interactNear(hum.pos);
                     if (!(ia && ia.kind === 'sit')) continue;
-                    prompt = ia.label; var ftk = ''; try { ftk = ship.footTarget().kind; } catch (e) { /* ignore */ } T.kd('KeyF'); T.ku('KeyF'); T.step(40); sitOn = !!SEAT.on; attempts.push({ at: tries[ti][0], kind: ia.kind, on: sitOn, k: fixed(SEAT.k, 2), footTargetBeforeF: ftk });
-                    if (sitOn) { seat = tries[ti][0]; var p1 = hum.pos.clone(); T.step(60); var held = hum.pos.distanceTo(p1) < 0.01 * H; sitOn = held && SEAT.k > 0.9;
-                        T.kd('KeyW'); T.step(30); T.ku('KeyW'); T.step(20); stoodUp = !SEAT.on; }
+                    prompt = ia.label; var ftk = ''; try { ftk = ship.footTarget().kind; } catch (e) { /* ignore */ } T.kd('KeyF'); T.ku('KeyF'); sstep(40); sitOn = !!SEAT.on; attempts.push({ at: tries[ti][0], kind: ia.kind, on: sitOn, k: fixed(SEAT.k, 2), footTargetBeforeF: ftk });
+                    if (sitOn) { seat = tries[ti][0]; var p1 = hum.pos.clone(); sstep(60); var held = hum.pos.distanceTo(p1) < 0.01 * H; sitOn = held && SEAT.k > 0.9;
+                        T.kd('KeyW'); sstep(30); T.ku('KeyW'); sstep(20); stoodUp = !SEAT.on; }
                 }
                 var clerk = !!(bh.clerk && bh.menu && bh.menu.length);
                 set('a33', entered && sitOn && stoodUp && clerk, { entered: entered, local: [fixed(inside.x, 2), fixed(inside.z, 2)], zStart: fixed(z0, 2), zMin: fixed(zMin, 2), waypointsReached: reached.filter(Boolean).length + '/' + wp.length, stallFrames: stall, seat: seat, attempts: attempts, prompt: prompt, sat: sitOn, stoodUp: stoodUp, menu: clerk ? bh.menu.length : 0 });
@@ -210,14 +212,14 @@ export async function run(engine, ship, opts) {
             await guard('a36', async function () {
                 var sto = w.stores && w.stores[0], I = sto && sto.interior, rows = [], bad = [];
                 function stand(name, M, x, y, z) {
-                    place(M, x, y, z); T.step(80, DT); var inv = new THREE.Matrix4().copy(M).invert(), l0 = hum.pos.clone().applyMatrix4(inv), d0 = wdist(M), dm = 0, wm = 0, gm = 0, g0 = hum.hr, maxAir = 0;
-                    for (var i = 0; i < 600; i++) { T.step(1, DT); var l = hum.pos.clone().applyMatrix4(inv); dm = Math.max(dm, l.distanceTo(l0)); wm = Math.max(wm, Math.abs(wdist(M) - d0)); gm = Math.max(gm, Math.abs(hum.hr - g0)); if (hum.air) maxAir++; }
+                    place(M, x, y, z); sstep(80); var inv = new THREE.Matrix4().copy(M).invert(), l0 = hum.pos.clone().applyMatrix4(inv), d0 = wdist(M), dm = 0, wm = 0, gm = 0, g0 = hum.hr, maxAir = 0;
+                    for (var i = 0; i < 600; i++) { sstep(1); var l = hum.pos.clone().applyMatrix4(inv); dm = Math.max(dm, l.distanceTo(l0)); wm = Math.max(wm, Math.abs(wdist(M) - d0)); gm = Math.max(gm, Math.abs(hum.hr - g0)); if (hum.air) maxAir++; }
                     var m = M.elements, unit = Math.hypot(m[0], m[1], m[2]) || 1; dm *= 1; var r = { name: name, localDrift_H: fixed(dm / H, 4), worldDistDrift_H: fixed(wm / H, 4), radialDrift_H: fixed(gm / H, 4), airFrames: maxAir };
                     rows.push(r); if (!(dm < 0.01 * H) || !(wm < 0.01 * H) || !(gm < 0.01 * H) || maxAir > 0) bad.push(name);
                 }
                 if (I && I.matrix) { var hd = I.size.d / 2; stand('7/11', I.matrix, 0, 0.3, hd - 4); } else absent('a36', 'no 7/11 interior');
-                if (v && v.solid && v.huts && v.huts.length) { var hut = v.huts[0], c = hut.center, cw = new THREE.Vector3(); v.toParent(new THREE.Vector3(c[0], 0.3, c[1]), cw); var pn = cw.clone().normalize(); hum.pos.copy(pn.multiplyScalar(Math.max(ps.groundTruth(pn.x, pn.y, pn.z), 0) || cw.length())); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = false; hum.vv = 0; T.step(80, DT);
-                    var l0 = hum.pos.clone(), r0 = hum.hr, ma = 0, md = 0; for (var i = 0; i < 600; i++) { T.step(1, DT); md = Math.max(md, hum.pos.distanceTo(l0)); if (hum.air) ma++; }
+                if (v && v.solid && v.huts && v.huts.length) { var hut = v.huts[0], c = hut.center, cw = new THREE.Vector3(); v.toParent(new THREE.Vector3(c[0], 0.3, c[1]), cw); var pn = cw.clone().normalize(); hum.pos.copy(pn.multiplyScalar(Math.max(ps.groundTruth(pn.x, pn.y, pn.z), 0) || cw.length())); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = false; hum.vv = 0; sstep(80);
+                    var l0 = hum.pos.clone(), r0 = hum.hr, ma = 0, md = 0; for (var i = 0; i < 600; i++) { sstep(1); md = Math.max(md, hum.pos.distanceTo(l0)); if (hum.air) ma++; }
                     rows.push({ name: 'hut', localDrift_H: fixed(md / H, 4), airFrames: ma }); if (!(md < 0.01 * H) || ma) bad.push('hut'); }
                 if (rows.length) set('a36', !bad.length, { rows: rows, bad: bad, frames: 600 });
             });
@@ -255,8 +257,8 @@ export async function run(engine, ship, opts) {
             } catch (e) { out.touch = { error: String(e).slice(0, 120) }; }
             // photo: P on / P off through the real key path while piloting
             try {
-                T.fly(); T.clearSpace(); T.step(10); var b0 = document.body.classList.contains('sh-photo'); T.kd('KeyP'); T.ku('KeyP'); T.step(3); var on = document.body.classList.contains('sh-photo');
-                T.kd('BracketRight'); T.ku('BracketRight'); T.step(3); var fovOn = cam.fov; T.kd('KeyP'); T.ku('KeyP'); T.step(3); var off = document.body.classList.contains('sh-photo');
+                T.fly(); T.clearSpace(); sstep(10); var b0 = document.body.classList.contains('sh-photo'); T.kd('KeyP'); T.ku('KeyP'); sstep(3); var on = document.body.classList.contains('sh-photo');
+                T.kd('BracketRight'); T.ku('BracketRight'); sstep(3); var fovOn = cam.fov; T.kd('KeyP'); T.ku('KeyP'); sstep(3); var off = document.body.classList.contains('sh-photo');
                 out.photo = { before: b0, on: on, off: off, fovInPhoto: fixed(fovOn, 1), toast: !!document.querySelector('.sh-ph') };
             } catch (e) { out.photo = { error: String(e).slice(0, 120) }; }
             // board: the static page is served, and its scripts run to completion in an iframe without an error
@@ -285,11 +287,11 @@ export async function run(engine, ship, opts) {
 
         // ---------------- A26 galaxy colours after exit (last: it leaves the game) ----------------
         await guard('a26', async function () {
-            T.fly(); var node = nodes[0]; T.near(node); var d = T.landDir(node); T.hoverAt(node, d, 2); T.step(30); ship.ps.sunElev = -0.6; T.step(60);      // night, at the surface
+            T.fly(); var node = nodes[0]; T.near(node); var d = T.landDir(node); T.hoverAt(node, d, 2); sstep(30); ship.ps.sunElev = -0.6; sstep(60);      // night, at the surface
             var inGame = galaxySnap(); ship.exit();
-            for (var i = 0; i < 900 && ship.state !== 'away'; i++) { T.step(1, DT); if (i % 60 === 0) await T.pause(); }
-            T.step(30, DT); try { ship.ps.sunElev = null; } catch (e) { /* ignore */ }
-            await new Promise(function (r) { setTimeout(r, 900); }); T.step(10, DT);      // galaxy3d.js:2273 drops the landed look (AgX + night exposure) 600 ms of WALL clock after the last setLook, not frames
+            for (var i = 0; i < 900 && ship.state !== 'away'; i++) { sstep(1); if (i % 60 === 0) await T.pause(); }
+            sstep(30); try { ship.ps.sunElev = null; } catch (e) { /* ignore */ }
+            await new Promise(function (r) { setTimeout(r, 900); }); sstep(10);      // galaxy3d.js:2273 drops the landed look (AgX + night exposure) 600 ms of WALL clock after the last setLook, not frames
             var after = galaxySnap(), diffs = [], inGameDiffs = 0;
             var vis = []; function cmp(a, b, tag) { var out = []; if (Math.abs(a.exp - b.exp) > 1e-6) out.push('exposure ' + a.exp + ' -> ' + b.exp); if (JSON.stringify(a.fog) !== JSON.stringify(b.fog)) out.push('fog ' + JSON.stringify(a.fog) + ' -> ' + JSON.stringify(b.fog)); if (JSON.stringify(a.bloom) !== JSON.stringify(b.bloom)) out.push('bloom');
                 Object.keys(a.nodes).forEach(function (id) { var x = a.nodes[id], y = b.nodes[id]; if (!y) { out.push(id + ' missing'); return; } if (x.mv !== y.mv) vis.push(id.split('.').pop()); Object.keys(x.uni).forEach(function (k) { var p = x.uni[k], q = y.uni[k]; if (typeof p === 'number' ? Math.abs(p - q) > 1e-6 * Math.max(1, Math.abs(p)) : p !== q) out.push(id.split('.').pop() + ' ' + k + ' ' + p + ' -> ' + q); }); }); return out; }

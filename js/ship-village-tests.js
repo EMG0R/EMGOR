@@ -6,6 +6,8 @@
 // and the first-steps chain skips the VISIT THE VILLAGE step.
 import { makeHarness } from './ship-planet-tests.js';
 
+// W4c-T: the straight-walk budget is 3600 frames x 0.016 s: fixed-dt sync steps on purpose (--live would give real-dt rAF frames, so a fast display halves the distance per frame and the budget runs out; the W key is still a real CDP key).
+function sstep5() { var nr = window.EMGOR_NORENDER; window.EMGOR_NORENDER = 1; try { for (var i = 0; i < 5; i++) window.EMGOR_GALAXY.step(0.016); } finally { window.EMGOR_NORENDER = nr; } }
 export async function run(engine, ship, opts) {
     opts = opts || {};
     var T = makeHarness(engine, ship, opts), THREE = engine.THREE, res = { pass: true, checks: {}, planets: {} }, dt = 0.016, plName = '';
@@ -75,7 +77,7 @@ export async function run(engine, ship, opts) {
         var walked = 0, last = hum.pos.clone(), stall = 0, maxStall = 0, lastCheck = hum.pos.clone(), f, reach = -1;
         for (f = 0; f < 3600; f += 5) {
             if (f % 60 === 0) { var up2 = hum.pos.clone().normalize(), f2 = vpos.clone().sub(hum.pos); f2.addScaledVector(up2, -f2.dot(up2)); if (f2.lengthSq() > 0) { f2.normalize(); hum.hf.copy(f2); hum.face.copy(f2); } }
-            if (f === 0) T.kd('KeyW'); T.step(5, dt); walked += hum.pos.distanceTo(last) / L(); last.copy(hum.pos);
+            if (f === 0) T.kd('KeyW'); sstep5(); walked += hum.pos.distanceTo(last) / L(); last.copy(hum.pos);
             if (f % 125 === 120) { if (hum.pos.distanceTo(lastCheck) / L() < 0.3) stall += 125; else stall = 0; maxStall = Math.max(maxStall, stall); lastCheck.copy(hum.pos); }
             if (hum.pos.distanceTo(vpos) / L() < 6) { reach = f; break; }
         }

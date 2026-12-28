@@ -112,7 +112,7 @@ function mkB(T, p, r) {
   b.add = (geo, col, o = {}) => {
     const g = geo.index ? geo.toNonIndexed() : geo;
     if (o.m) g.applyMatrix4(o.m);
-    g.deleteAttribute('uv'); g.deleteAttribute('normal'); g.computeVertexNormals();
+    g.deleteAttribute('uv'); g.deleteAttribute('normal');   // flat (derivative) shading stays for parts: no normal attribute
     const P = g.attributes.position, n = P.count, C = new Float32Array(n * 3), F = new Float32Array(n * 4), PV = new Float32Array(n * 3), LM = new Float32Array(n * 2);
     const base = col.isColor ? col : tmp.set(col), bc = base.clone(), jit = o.jit === undefined ? 0.14 : o.jit;
     for (let i = 0; i + 2 < n; i += 3) {
@@ -748,11 +748,11 @@ uniform float uTime; uniform float uPh; uniform float uWave; uniform float uTn;
 uniform vec3 uAmp; uniform float uSp; uniform float uK; uniform float uBreath; uniform float uHsp; uniform float uPulse;
 uniform vec4 uSwA[8]; uniform vec4 uSwT[8]; uniform vec3 uSwP[8]; uniform float uGl; uniform float uGait;
 attribute vec4 aFx; attribute vec3 aPiv; attribute vec2 aLm;
-varying vec3 vC; varying vec3 vV; varying float vGl;
+varying vec3 vC; varying vec3 vV; varying float vGl; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_vertex>
 void main(){
-  vC = color;
+  vC = color; vN = vec3(0.0);
   vec3 p = position;
   float md = aFx.z;
   if (md < 0.5 || abs(md - 5.0) < 0.5) {
@@ -822,11 +822,11 @@ void main(){
 }`;
 const VERT_STATIC = /* glsl */`
 uniform float uTime; uniform float uPh;
-varying vec3 vC; varying vec3 vV; varying float vGl;
+varying vec3 vC; varying vec3 vV; varying float vGl; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_vertex>
 void main(){
-  vC = color; vGl = 0.0;
+  vC = color; vGl = 0.0; vN = normalMatrix * normal;   // W4c-H: hull / golum blobs ship welded normals (smooth); no normal attribute = (0,0,0) = flat fallback in the fragment
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   vV = mv.xyz;
   gl_Position = projectionMatrix * mv;
@@ -834,12 +834,12 @@ void main(){
 }`;
 const FRAG_LIT = /* glsl */`
 uniform float uTime; uniform float uPh; uniform float uHit; uniform vec3 uRim; uniform float uGl; uniform vec3 uGlC; uniform float uTn; uniform float uSt;
-varying vec3 vC; varying vec3 vV; varying float vGl;
+varying vec3 vC; varying vec3 vV; varying float vGl; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_fragment>
 void main(){
   #include <logdepthbuf_fragment>
-  vec3 n = normalize(cross(dFdx(vV), dFdy(vV)));
+  vec3 n = dot(vN, vN) > 0.01 ? normalize(vN) : normalize(cross(dFdx(vV), dFdy(vV)));   // W4c-H: smooth where the geometry carries normals, flat (hard edges) where it does not
   vec3 L = normalize(mat3(viewMatrix) * normalize(vec3(-0.62, 0.52, 0.4)));
   float d = max(0.0, dot(n, L)) * 0.7 + 0.3;
   float rim = pow(1.0 - max(0.0, dot(n, normalize(-vV))), 3.0);
@@ -860,7 +860,7 @@ void main(){
 }`;
 const FRAG_EMI = /* glsl */`
 uniform float uTime; uniform float uPh;
-varying vec3 vC; varying vec3 vV; varying float vGl;
+varying vec3 vC; varying vec3 vV; varying float vGl; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_fragment>
 void main(){
@@ -870,7 +870,7 @@ void main(){
 }`;
 const FRAG_GLASS = /* glsl */`
 uniform float uTime; uniform float uPh; uniform float uHit;
-varying vec3 vC; varying vec3 vV; varying float vGl;
+varying vec3 vC; varying vec3 vV; varying float vGl; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_fragment>
 void main(){

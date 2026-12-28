@@ -38,7 +38,7 @@ export async function run(engine, ship, opts) {
         P.set(x, y, z).applyMatrix4(M); var n = P.clone().normalize(); P.copy(n).multiplyScalar(Math.max(ps.groundTruth(n.x, n.y, n.z), 0) || P.length());
         hum.pos.copy(P); hum.hr = hum.gr = hum.vh = P.length(); hum.air = false; hum.vv = 0; up.copy(P).normalize();
     }
-    function sim(n) { T.step(n, DT); }
+    function sim(n) { for (var si = 0; si < n; si++) T.G.step(DT); }      // W4c-T: sync fixed-dt steps on purpose (not T.step: --live rewrites that into real-dt rAF frames, and the fade budgets below are counted in DT)
     // outside -> inside -> outside timing for one roof material. inLocal / outLocal = [M, x, y, z].
     function cross(name, mat, inL, outL, wallMat, roofGeo, wallGeo) {
         var o = { name: name };

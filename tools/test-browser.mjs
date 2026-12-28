@@ -21,12 +21,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes('--' + n);
 const val = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
-const ONLY = val('only', null) || val('clip', null);
+const LIVEALL = flag('live-all');      // W4c-T: every file suite live, one fresh Chrome per suite (the --live group loop), interior/hud/npc/station last
+const ONLY = val('only', null) || val('clip', null) || (LIVEALL ? 'camera,roof,village,catch,party,hub,subplanet,verify,interior,hud,npc,station' : null);
 const BATCH = Math.max(1, +val('batch', 4) || 4);
 const TIMEOUT_MS = (+val('timeout', 25) || 25) * 60000;
 const CLIP = val('clip', null);      // W4-C1: --clip <suite> = live run + CDP screencast to ~/nmg-builder/clips/<ts>/<suite>.gif|webm
 const SOAK = flag('soak');
-const LIVE = flag('live') || !!CLIP;
+const LIVE = flag('live') || LIVEALL || !!CLIP;
 const NEED_PIXELS = new Set(['g9', 'g26', 'gH1', 'subplanet', 'g31']);
 const SMOKE = ['g1', 'g10', 'gW3', 'interior'];
 // file-based suites: id -> js module (each exports run(engine, ship) -> { pass, ... }). Each runs alone on a clean page; add a line here for a new suite.
@@ -869,6 +870,7 @@ async function main() {
   report.summary = { pass, fail, flaky, seconds: total };
   fs.writeFileSync(file, JSON.stringify(report, null, 1));
   if (LIVE) console.log(`live bridge: ${liveStats.keys} key events, ${liveStats.mouse} mouse events` + (liveStats.unknown.size ? ', unmapped codes: ' + [...liveStats.unknown].join(',') : ''));
+  if (LIVEALL) console.log('LIVE-ALL: ' + ids.map((i) => i + ' ' + (report.tests[i] && report.tests[i].status)).join(' | '));
   console.log(`BROWSER: ${pass} pass / ${fail} fail / ${flaky} flaky in ${total} s`);
   console.log('json: ' + file);
   return fail ? 1 : 0;
