@@ -5400,7 +5400,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         // 2026-10-14 regression fix: ps.update picks the active body from the position it is given. hum.w is last frame's SMOOTHED feet, and exitShip did
         // not write it, so the first foot frame handed ps the previous walk's spot (another planet): ps re-activated on the parent (archive), the feet then
         // read that planet's floor (radius 702 vs land.node R 20) and the player was stranded off the ship for good. Feed it this frame's ground pose instead.
-        if (ps) { try { ps.footMode = gmode === 'foot'; ps.rainSheltered = gmode === 'foot' && !!hum.underRoof; ps.update(dt, groundPos(node, c, qM, P)); r25HideTaken(); } catch (e2) { planetFail(e2); } }
+        if (ps) { try { ps.footMode = gmode === 'foot'; ps.rainSheltered = gmode === 'foot' && (!!hum.underRoof || inHutNow()); ps.update(dt, groundPos(node, c, qM, P)); r25HideTaken(); } catch (e2) { planetFail(e2); } }
         if (gmode === 'landing') {
             if (land.t === 0) {            // the flight position was placed against last frame's planet: remember the offset and fade it out over the descent
                 land.off.copy(P).sub(gA.copy(land.gDir).multiplyScalar(land.r0).applyQuaternion(qM).add(c));
@@ -7629,7 +7629,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             else { addRow('', '', ev[i].text, 'is-sys'); aPlay('hit', { vel: 0.4, pitch: 0.6 }); }
         }
     }
-    var vgSepT = 0, VG_SEP = 1.6, VG_SEP_STALL = 2.5;      // B-A12: m between two standing villagers (0.9 H); W4c-S: 2.5 m from the stall-keeper (a farmer parked 1.6 m off the trader shadowed its prompt)
+    var hutP = new THREE.Vector3();
+    function inHutNow() {      // W4e-S: huts are village structures (no foot-camera roof containment): the player inside a hut footprint (outer box minus half a wall) under its ceiling shelters from rain
+        var v = VG && VG.v; if (!v || !v.huts || !v.toLocal || !hum.pos) return false;
+        v.toLocal(hum.pos, hutP);
+        for (var i = 0; i < v.huts.length; i++) { var bx = v.huts[i].box; if (hutP.x > bx.min[0] + 0.5 && hutP.x < bx.max[0] - 0.5 && hutP.z > bx.min[2] + 0.5 && hutP.z < bx.max[2] - 0.5 && hutP.y > bx.min[1] - 0.5 && hutP.y < bx.max[1]) return true; }
+        return false;
+    }
+    var vgSepT = 0, VG_SEP = 1.6, VG_SEP_STALL = 2.5, VG_SEP_PLOT = 2.0;      // B-A12: m between two standing villagers (0.9 H); W4c-S: 2.5 m from the stall-keeper (a farmer parked 1.6 m off the trader shadowed its prompt)
     function npcSpread(dt) {      // two villagers stacked on one stop shadow each other (the prompt names the nearer): nudge the later one aside, 2.5 x a second, walls respected
         vgSepT -= dt; if (vgSepT > 0 || !npcRelMod || !npcRelMod.separatePair || !VG.v) return; vgSepT = 0.4;
         var vs = VG.v.villagers, w = VG.v.walls, i, j, a, b, p;
@@ -7637,7 +7644,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             b = vs[j]; if (b.inside || b.hidden) continue;
             for (i = 0; i < j; i++) {
                 a = vs[i]; if (a.inside || a.hidden) continue;
-                p = npcRelMod.separatePair(a.x, a.z, b.x, b.z, (a.role === 'trader' || b.role === 'trader') ? VG_SEP_STALL : VG_SEP, w, j); if (p) { b.x = p.x; b.z = p.z; }
+                p = npcRelMod.separatePair(a.x, a.z, b.x, b.z, (a.role === 'trader' || b.role === 'trader') ? VG_SEP_STALL : (a.role === 'farmer' || b.role === 'farmer') ? VG_SEP_PLOT : VG_SEP, w, j); if (p) { b.x = p.x; b.z = p.z; }
             }
         }
     }
@@ -9818,12 +9825,14 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var pet; try { var pal0 = p.rec ? palOf() : null; pet = humanMod.createPet(THREE, { seed: p.seed, plan: p.plan, rec: p.rec, size: p.hs ? p.hs / 0.4 : 1, ramp: pal0 ? pal0.ramp : null, accent: pal0 ? pal0.accent : null }); } catch (e0) { return false; }
         pet.group.traverse(function (o) { o.frustumCulled = false; });
         var hsW = p.hs || 0.4;      // W3-L (burger-exterior pale solid = this partner): a 'blob' body is 2.2 x wider than tall (0.74 x 0.35 per unit of size), so a 2.7 H mon (hs = height) was 5 H wide and filled the left 40 % of the frame. Cap the LARGEST extent at 2.4 H
-        if (p.hs) { var pb = new THREE.Box3().setFromObject(pet.group), pxz = Math.max(pb.max.x - pb.min.x, pb.max.y - pb.min.y, pb.max.z - pb.min.z); if (pxz > 2.4) { pet.group.scale.multiplyScalar(2.4 / pxz); hsW = p.hs * 2.4 / pxz; } }      // the group is still unparented here (identity frame, units = H)
+        if (p.hs) { var pb = new THREE.Box3().setFromObject(pet.group), pxz = Math.max(pb.max.x - pb.min.x, pb.max.y - pb.min.y, pb.max.z - pb.min.z); if (pxz > 2.4) { pet.group.scale.multiplyScalar(2.4 / pxz); hsW = p.hs * 2.4 / pxz; } }
+        var pr = new THREE.Box3().setFromObject(pet.group), prx = 0.5 * Math.max(pr.max.x - pr.min.x, pr.max.z - pr.min.z);      // W4e-S: horizontal body radius in H (the lens keeps 1.5 H + this from the CENTRE, so a 2.4 H blob does not swallow the lens)      // the group is still unparented here (identity frame, units = H)
         var hd = new THREE.Group(); hd.add(pet.group); scene.add(hd);
-        f.key = it.id; f.pet = pet; f.holder = hd; f.init = false; f.name = p.name; f.chk = 0; f.hs = hsW;
+        f.rad = prx; f.key = it.id; f.pet = pet; f.holder = hd; f.init = false; f.name = p.name; f.chk = 0; f.hs = hsW;
         addRow('', '', p.name + ' follows you · right-click again to stow', 'is-sys'); aPlay('tame', { vel: 0.5 });
         return true;
     }
+    var pcAw = new THREE.Vector3(), pcSd = new THREE.Vector3(), pcDl = new THREE.Vector3();
     function petFollowTick(dt) {
         var f = R27.follow; if (!f.pet) return;
         f.chk -= dt; if (f.chk <= 0) { f.chk = 1; var pf = curProfile(); if (!pf || !(PKP.monById(pf, f.key) || pf.items.some(function (r) { return r.id === f.key; }))) { petStow(); return; } }
@@ -9840,6 +9849,18 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         f.pet.group.position.set(0, 0, 0);
         f.pet.follow(r27T, dt, { dist: 0.45 + 0.5 * hx, rate: 3, catchUp: 2 });
         r27D.copy(f.pet.group.position).multiplyScalar(H).applyQuaternion(hq); f.pp.add(r27D); f.pet.group.position.set(0, 0, 0);
+        // W4e-S: never inside 1.5 H of the camera lens (the near-fade dithered the body into a faceted bubble 0.7 L from the lens): slide to the player's side AWAY from the lens (behind the player along lens->player, never between the two)
+        pcAw.copy(hum.w).sub(camera.position); pcAw.addScaledVector(r27U, -pcAw.dot(r27U));
+        if (pcAw.lengthSq() > 1e-12) {
+            pcAw.normalize(); pcSd.crossVectors(pcAw, r27U); pcDl.copy(f.pp).sub(hum.w); var sg = pcDl.dot(pcSd) < 0 ? -1 : 1;
+            pcDl.copy(f.pp).sub(camera.position); pcDl.addScaledVector(r27U, -pcDl.dot(r27U));
+            var clr = (1.6 + (f.rad || 0)) * H;
+            if (pcDl.length() < clr) {
+                f.pp.copy(hum.w).addScaledVector(pcAw, 0.5 * H).addScaledVector(pcSd, sg * 1.0 * H);
+                pcDl.copy(f.pp).sub(camera.position); pcDl.addScaledVector(r27U, -pcDl.dot(r27U)); var pdl = pcDl.length();
+                if (pdl < clr && pdl > 1e-9) f.pp.addScaledVector(pcDl, (clr - pdl) / pdl);
+            }
+        }
         try {
             var fo = ps.floorAt(f.pp, r27Fo);
             if (fo && fo.r > 0) {

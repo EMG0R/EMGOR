@@ -704,6 +704,17 @@ export function createHuman(THREE, opts = {}) {
 
 // ── companion critter: 3 silhouettes, ~0.4 human height (feet at y=0, forward -Z), <= 600 tris, no skeleton ──
 import { PLANS as PK_PLANS, bodyShape } from './pokemans-gen.js';
+// W4e-S: weld coincident vertices (same position + colour) into one indexed mesh (own helper: the node test shim of BufferGeometryUtils has no mergeVertices)
+function weldGeo(THREE, g) {
+  const pos = g.attributes.position, col = g.attributes.color, idx = g.index, n = idx ? idx.count : pos.count, map = new Map(), out = [], cols = [], ind = new Uint32Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = idx ? idx.getX(i) : i, k = Math.round(pos.getX(v) * 1e5) + ',' + Math.round(pos.getY(v) * 1e5) + ',' + Math.round(pos.getZ(v) * 1e5) + (col ? ',' + Math.round(col.getX(v) * 255) + Math.round(col.getY(v) * 255) + Math.round(col.getZ(v) * 255) : '');
+    let j = map.get(k); if (j === undefined) { j = out.length / 3; map.set(k, j); out.push(pos.getX(v), pos.getY(v), pos.getZ(v)); if (col) cols.push(col.getX(v), col.getY(v), col.getZ(v)); }
+    ind[i] = j;
+  }
+  const w = new THREE.BufferGeometry(); w.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); if (col) w.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  w.setIndex(new THREE.BufferAttribute(ind, 1)); g.dispose(); return w;
+}
 export function createPet(THREE, o = {}) {
   const seed = o.seed != null ? (o.seed | 0) : 1, rng = pmul(seed * 131 + 7), PLANS = ['walker', 'jelly', 'strider'];
   let plan = o.plan; if (typeof plan === 'number') plan = PLANS[((plan % 3) + 3) % 3];
@@ -723,13 +734,13 @@ export function createPet(THREE, o = {}) {
   const litMat = mkToon(THREE), emiMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const geoms = [], root = new THREE.Group(), bodyG = new THREE.Group();
   root.add(bodyG);
-  const paint = (g, c) => {
-    g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv');      // W4c-H: the primitives' own smooth normals stay: the toon shader shades the round bodies smooth
-    const n = g.attributes.position.count, a = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { const sh = 0.92 + 0.08 * Math.sin(i * 1.7); a[i * 3] = c.r * sh; a[i * 3 + 1] = c.g * sh; a[i * 3 + 2] = c.b * sh; }
-    g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g;
+  const paint = (g, c) => {      // W4e-S: WELDED + indexed (was toNonIndexed per-primitive normals): the shimmer is a function of position so coincident seam vertices stay equal and weld; then smooth vertex normals over the welded mesh = a plush blob at every distance
+    g.deleteAttribute('uv'); g.deleteAttribute('normal');
+    const n = g.attributes.position.count, a = new Float32Array(n * 3), P = g.attributes.position;
+    for (let i = 0; i < n; i++) { const sh = 0.92 + 0.08 * Math.sin(P.getX(i) * 37 + P.getY(i) * 53 + P.getZ(i) * 29); a[i * 3] = c.r * sh; a[i * 3 + 1] = c.g * sh; a[i * 3 + 2] = c.b * sh; }
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g = weldGeo(THREE, g); g.computeVertexNormals(); return g;
   };
-  const sph = (r, w, h, sx, sy, sz, x, y, z, c) => { const g = new THREE.SphereGeometry(r, w, h); g.scale(sx, sy, sz); g.translate(x, y, z); return paint(g, c); };
+  const sph = (r, w, h, sx, sy, sz, x, y, z, c) => { const g = new THREE.SphereGeometry(r, Math.max(w, 12), Math.max(h, 8)); g.scale(sx, sy, sz); g.translate(x, y, z); return paint(g, c); };
   const cyl = (r0, r1, h, seg, x, y, z, c) => { const g = new THREE.CylinderGeometry(r0, r1, h, seg, 1); g.translate(x, y, z); return paint(g, c); };
   const mesh = (list, mat, parent) => { const g = mergeGeometries(list); geoms.push(g); const m = new THREE.Mesh(g, mat); m.frustumCulled = false; parent.add(m); return m; };
   const legs = [], hang = [], wings = [], wave = [];   // pivots animated in update
@@ -811,9 +822,9 @@ export function createPet(THREE, o = {}) {
     gp.forEach((part, i) => { const sz = GS[part] || GS.glow, a = 0.9 + i * 2.2, ky = 0.2 + 0.07 * (i % 3); emi.push(sph(0.5, 6, 4, sz[0] * 2, sz[1] * 2, sz[2] * 2, Math.sin(a) * 0.12, ky + (part === 'spike' ? 0.1 : 0), Math.cos(a) * 0.1, glowC)); });
   }
   mesh(lit, litMat, bodyG); const emiMesh = mesh(emi, emiMat, bodyG);
-  let tris = 0; geoms.forEach(g => { tris += g.attributes.position.count / 3; });
+  let tris = 0; geoms.forEach(g => { tris += (g.index ? g.index.count : g.attributes.position.count) / 3; });
   const size = o.size > 0 ? Math.max(0.3, Math.min(10, +o.size)) : 1; if (size !== 1) root.scale.setScalar(size);      // o.size = height in H (nominal kit height ~0.4 H, so size 1 = a 0.4 H critter; ship.js passes sp.h / 0.4)
-  root.userData.tris = tris; root.userData.plan = shape ? plan : plan; root.userData.height = 0.4 * size;
+  root.userData.smooth = true; root.userData.tris = tris; root.userData.plan = shape ? plan : plan; root.userData.height = 0.4 * size;
   let t = rng() * 20, mood = 0.5, spd = 0, hop = 0, yawT = 0, followed = false;
   const lerp = (a, b, k) => a + (b - a) * k;
   function setMood(m) { mood = Math.max(0, Math.min(1, +m || 0)); emiMat.color.setScalar(0.35 + 1.25 * mood); }

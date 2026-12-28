@@ -69,6 +69,27 @@ export async function run(engine, ship, opts) {
         chk('follower never inside the ground (>= -0.05 H under the mesh floor)', tr.minClear >= -0.05, tr.minClear);
         chk('follower visible while walking', tr.hidden === 0, tr.hidden);
 
+        // ── 1b. W4e-S: camera behind, 120 frames of W: the partner is never inside 1.5 H of the lens, and its body is a plush welded mesh (smooth normals) ──
+        { var lensMin = 1e9, lensEnd = 0, hh2 = H();
+          T.kd('KeyW'); for (var lf = 0; lf < 120; lf++) { T.step(1, dt); var FL = fol(); if (FL.pet && FL.holder && lf >= 10) lensMin = Math.min(lensMin, FL.holder.position.distanceTo(cam.position) / hh2); }
+          T.ku('KeyW'); T.step(20, dt); var FP = fol(); lensEnd = FP.holder ? FP.holder.position.distanceTo(cam.position) / hh2 : 0;
+          var sm = { meshes: 0, welded: 0, smooth: 0, tris: 0, flat: 0 };
+          if (FP.pet) FP.pet.group.traverse(function (o) {
+              if (!o.isMesh || !o.geometry.attributes.normal || o.material.isMeshBasicMaterial) return; var g = o.geometry, nA = g.attributes.normal, pA = g.attributes.position, ix = g.index; sm.meshes++;
+              if (ix && pA.count < ix.count * 0.7) sm.welded++;
+              var a0 = new THREE.Vector3(), b0 = new THREE.Vector3(), c0 = new THREE.Vector3(), fn = new THREE.Vector3(), vn = new THREE.Vector3(), worst = 1, bad = 0, nt = ix ? ix.count / 3 : 0;
+              for (var t = 0; t < nt; t++) {      // dot of each vertex normal with its own face normal: a flat-shaded mesh reads 1.0, a welded smooth one averages the neighbours (dot < 1 on a curved mesh) AND shares vertices across faces
+                  var ia = ix.getX(t * 3), ib = ix.getX(t * 3 + 1), ic = ix.getX(t * 3 + 2); a0.fromBufferAttribute(pA, ia); b0.fromBufferAttribute(pA, ib); c0.fromBufferAttribute(pA, ic);
+                  fn.subVectors(b0, a0).cross(c0.sub(a0)); if (fn.lengthSq() < 1e-14) continue; fn.normalize(); vn.fromBufferAttribute(nA, ia);
+                  var dv = vn.dot(fn); if (dv > 0.9999) bad++; worst = Math.min(worst, dv);
+              }
+              sm.tris += nt; sm.flat += bad; if (nt && bad < nt * 0.5) sm.smooth++;
+          });
+          res.measured.lens = { minH: +lensMin.toFixed(2), endH: +lensEnd.toFixed(2), body: sm, flag: !!(FP.pet && FP.pet.group.userData.smooth) };
+          chk('partner stays >= 1.5 H from the camera lens over 120 W frames', lensMin >= 1.5 && lensEnd >= 1.5, res.measured.lens);
+          chk('partner body is welded + smooth-normalled (plush)', !!FP.pet && FP.pet.group.userData.smooth === true && sm.meshes > 0 && sm.welded === sm.meshes && sm.smooth === sm.meshes, res.measured.lens);
+        }
+
         // ── 2. rides the ship: board (Z), fly, land, step out ──
         var petId = fol().key; T.fly(); T.step(40, dt);
         var fly = { gmode: ship.gmode, state: ship.state, pet: !!fol().pet, vis: !!(fol().holder && fol().holder.visible) };

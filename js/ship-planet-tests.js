@@ -1232,9 +1232,14 @@ async function wildCatchLoop(ship, T) {
     ship._gb.warpToCreature(wc.id, 6); T.step(8); await new Promise(function (r) { setTimeout(r, 150); });
     ship.rev27.flushCreat(); T.step(2);
     o.id = wc.id; o.size = ship._gb.creatSize(wc.id); o.chance0 = ship._gb.catchChance(wc.id, 1);
+    for (var rw = 0; rw < 4 && !(o.chance0 >= 0); rw++) {      // W4e-S: lock fields read -1 until the wild is live + in range; poll up to 90 frames, then re-warp onto it (the herd can shuffle it out of range)
+        for (a = 0; a < 90 && !(o.chance0 >= 0); a++) { T.step(1); o.chance0 = ship._gb.catchChance(wc.id, 1); }
+        if (!(o.chance0 >= 0)) { ship._gb.warpToCreature(wc.id, 6); T.step(8); await new Promise(function (r) { setTimeout(r, 150); }); ship.rev27.flushCreat(); T.step(2); }
+    }
     // B-A07 (gP2 flake root cause): the blast used wildNear(1)[0] AFTER the warp = the nearest creature, which was not always wc.id (a herd neighbour), and a {id,kind,d} stub instead of the creature record: the wrong wild took the damage, so chance0 == chance1 == 0.044. Blast THE record of wc.id.
     var c = ship.rev27.creatList().filter(function (q) { return q.id === wc.id; })[0]; o.blastRecord = !!c; if (!c) return o;
     for (a = 0; a < 80 && ship._gb.wildHp(wc.id) > 0.15; a++) ship._gb.wildBlast(c, 12.8);
+    for (a = 0; a < 30 && !(ship._gb.catchChance(wc.id, 1) >= 0); a++) T.step(1);
     o.hp = ship._gb.wildHp(wc.id); o.chance1 = ship._gb.catchChance(wc.id, 1);
     o.caught = ship._gb.catchNow(wc.id);
     return o;
