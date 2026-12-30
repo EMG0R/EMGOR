@@ -1,7 +1,7 @@
 // ship-planet-tests.js — re-runnable checks for docs/ship-mode.md "Revision 18 — planet flight model (guaranteed)".
 //
 //   const t = await import('./js/ship-planet-tests.js');
-//   const res = await t.runAll(window.EMGOR_GALAXY.engine, window.EMGOR_SHIP);          // every guarantee (g1-g14, g16-g26, gP*, gC*, gH1, gE*, gW3)
+//   const res = await t.runAll(window.EMGOR_GALAXY.engine, window.EMGOR_SHIP);          // every guarantee (g1-g14, g16-g26, gP*, gC*, gH1, gE*, gW3, gW4)
 //   await t.runAll(engine, ship, { only: ['g2', 'g4'], minutes: 5, trials: 20 });
 // 2026-11-27 spine cut: g15 (mashup on foot) and gF1-gF3 (style feel) removed with the movement styles.
 // rev 19 (docs/ship-mode.md "Revision 19 -> A"): g8 every-planet landing sweep, g9 never-see-through (id-pass readback), g10 land/foot/board/lift-off on 3 sites,
@@ -20,7 +20,14 @@ function mk(engine, ship, opts) {
         pause: function () { return new Promise(function (r) { var c = new MessageChannel(); c.port1.onmessage = function () { c.port1.close(); r(); }; c.port2.postMessage(0); }); },     // a macrotask that background-tab timer throttling cannot stretch     // let the page breathe during long runs (a tool call can poll window.__res)
         kd: function (c) { window.dispatchEvent(new KeyboardEvent('keydown', { code: c, bubbles: true })); },
         ku: function (c) { window.dispatchEvent(new KeyboardEvent('keyup', { code: c, bubbles: true })); },
+        // W7-T1 live bridge: file suites run through tools/test-browser.mjs --live have T.kd/T.ku/T.step rewritten to these awaited forms. window.__LIVE (installed by the runner) sends real CDP key events and
+        // waits real rAF frames; without it they fall back to the synthetic key + engine.step above, so a suite behaves the same headless. The sync kd/ku/step stay for the harness's own helpers.
+        lkd: function (c) { var L = window.__LIVE; if (L) return L.kd(c); T.kd(c); return Promise.resolve(); },
+        lku: function (c) { var L = window.__LIVE; if (L) return L.ku(c); T.ku(c); return Promise.resolve(); },
+        lstep: function (n, dt) { var L = window.__LIVE; if (L) return L.step(n); T.step(n, dt); return Promise.resolve(); },
         L: function () { return ship.scale.L; },
+        // B-FLAKES-1: the harness profile is a fresh 'claude' one; ship-onboard grace (gt < 300 s or chain step < 7) gates waves + night mobs. A player past the station step has none: do the same here
+        endGrace: function () { var o = ship.quests && ship.quests.onb, c = o && o.c; if (c) { c.gt = 1e9; c.i = Math.max(c.i, 7); } return !!c; },
         planets: function () {
             var out = [];
             engine.drawOrder.forEach(function (n) { var u = n.mesh && n.mesh.material && n.mesh.material.uniforms; if (u && u.uSeed && n.anchor && n.anchor.visible && n.mesh.scale.x > 0) out.push(n); });
@@ -148,7 +155,7 @@ function mk(engine, ship, opts) {
             T.clearKeys();
             if (ship.gmode === 'foot') {
                 T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
-                if (ship.gmode === 'foot') { var h = ship._g.hum, l = ship._g.land; h.pos.copy(l.sPos).normalize().multiplyScalar(h.hr); T.step(3); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3); }
+                if (ship.gmode === 'foot') { var h = ship._g.hum, l = ship._g.land; h.pos.copy(l.sPos).normalize().multiplyScalar(l.sPos.length()); h.hr = h.gr = l.sPos.length(); T.step(3); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3); }      // W4b: to the SHIP's radius, not the hum's own (on a village hill the hum is 7+ L above the ship and nearShip() never held, the next planet then started on foot)
             }
             if (ship.gmode === 'landed') { T.kd('KeyW'); T.ku('KeyW'); T.step(40); }
             if (ship.gmode === 'landing') { T.step(200); if (ship.gmode === 'landed') { T.kd('KeyW'); T.ku('KeyW'); T.step(40); } }
@@ -471,13 +478,16 @@ async function g6(T, o) {
 async function g7(T, o) {
     var ship = T.ship, node = T.pick(), THREE = T.THREE, cam = T.engine.camera, res = { pass: true }, R = node.mesh.scale.x;
     T.clearKeys(); T.ship.dbg.setPulseT(0);
-    var d = T.safeWorldDir(node, 1.7); T.place(node, 1.7, d, 30); T.step(200);      // let the fov settle outside
+    var d = T.safeWorldDir(node, 1.7); T.place(node, 1.7, d, 0); T.step(200);      // let the fov settle outside
     res.fovOutside = +cam.fov.toFixed(2);
-    var haloOut = node.atmoMat ? node.atmoMat.uniforms.uAlpha.value : null;
-    ship.dbg.vel.copy(new THREE.Vector3(0, 0, -1).applyQuaternion(ship.shipRoot.quaternion)).multiplyScalar(30); ship.dbg.setSpeed(30); T.kd('KeyW');
+    // the halo's altitude fade (haloAlphaK, ship-planet.js hookHalo) is applied inside the atmo mesh's onBeforeRender: sim-only frames never render, so run the hook by hand before reading
+    function haloNow() { if (!node.atmoMat) return null; for (var hi = 0, ch = node.mesh.children; hi < ch.length; hi++) if (ch[hi].material === node.atmoMat && ch[hi].onBeforeRender) { try { ch[hi].onBeforeRender(); } catch (e) { /* no renderer args */ } } return node.atmoMat.uniforms.uAlpha.value; }
+    var haloOut = haloNow();
+    var vIn = Math.max(30, 0.45 * R / 5);      // B-FLAKES-1: a fixed 30 u/s never reached a planet 12875 L wide inside 1200 frames (its own orbit moved faster); close 0.45 R in ~5 s whatever the size
+    ship.dbg.vel.copy(new THREE.Vector3(0, 0, -1).applyQuaternion(ship.shipRoot.quaternion)).multiplyScalar(vIn); ship.dbg.setSpeed(vIn); T.kd('KeyW');
     var fovs = [], crossed = -1, fovAtCross = 0;
     for (var i = 0; i < 1200; i++) {
-        if (!ship.lf.cap) ship.dbg.setSpeed(30);      // keep it closing without boost / pulse (those add their own fov)
+        if (!ship.lf.cap) { T.aim(node); ship.dbg.vel.copy(new THREE.Vector3(0, 0, -1).applyQuaternion(ship.shipRoot.quaternion)).multiplyScalar(vIn); ship.dbg.setSpeed(vIn); }      // keep it closing on the centre: whatever turned the nose (the planet's frame) must not matter; before the cap      // keep it closing without boost / pulse (those add their own fov)
         T.step(1);
         if (crossed < 0 && ship.lf.cap) { crossed = i; fovAtCross = cam.fov; }
         if (crossed >= 0 && (i - crossed) % 25 === 0) fovs.push(+cam.fov.toFixed(2));
@@ -485,11 +495,14 @@ async function g7(T, o) {
     }
     T.ku('KeyW');
     res.fovAtCross = +fovAtCross.toFixed(2); res.fovAfter2s = fovs.slice(0, 10); res.fovFinal = +cam.fov.toFixed(2);
-    if (!(res.fovFinal >= 49.3 && res.fovFinal <= 51.5)) { res.pass = false; res.fovBad = true; }
-    if (!(fovAtCross < 44.5)) { res.pass = false; res.fovStartBad = true; }
+    // B-FLAKES-1: the rev 19 numbers (settle to 50, narrow below 44.5 at the cap) predate B-A19's FOV table (ship-fov.js: flying = base + FOV_FLY_ADD, capped at FOV_FLY_CAP, "A34 zoomed in"). Atmosphere entry must not add FOV: settle on base + 8 (+-1.5), never past the cap
+    var FV = await import('./ship-fov.js'), fovBase = 50, fovLo = fovBase + FV.FOV_FLY_ADD - 1.5, fovHi = fovBase + FV.FOV_FLY_ADD + 1.5;
+    res.fovBand = [fovLo, fovHi]; res.fovMax = Math.max.apply(null, fovs.concat([fovAtCross]));
+    if (!(res.fovFinal >= fovLo && res.fovFinal <= fovHi)) { res.pass = false; res.fovBad = true; }
+    if (!(crossed >= 0 && fovAtCross <= FV.FOV_FLY_CAP && res.fovMax <= FV.FOV_FLY_CAP + 1e-6)) { res.pass = false; res.fovStartBad = true; }
     // halo: low over the surface the orbital atmo shell must be (almost) invisible
     var dl = T.landDir(node); T.hoverAt(node, dl, 30); T.step(40);
-    res.haloAlphaOutside = haloOut; res.haloAlphaInside = node.atmoMat ? +node.atmoMat.uniforms.uAlpha.value.toFixed(4) : null;
+    res.haloAlphaOutside = haloOut; res.haloAlphaInside = node.atmoMat ? +haloNow().toFixed(4) : null;
     if (node.atmoMat && !(res.haloAlphaInside < 0.02 * Math.max(0.01, haloOut || 1))) { res.pass = false; res.haloBad = true; }
     res.fogK = +ship.ps.depth.toFixed(3);
     return res;
@@ -682,7 +695,7 @@ async function g12(T, o) {
     if (!(n >= 4 && minBolt > 0 && ahead > 0)) { res.pass = false; res.speedFail = true; }
     ship.dbg.vel.set(0, 0, 0); ship.dbg.setSpeed(0); ship.dbg.setPulseT(0); ship.dbg.liveBolts().forEach(function () {});
     // (b) 100 bolts at a parked wave-8 boss from 50 L
-    ship.cmd('/hostile'); ship.cmd('/wave 8'); T.step(60);
+    T.endGrace(); ship.cmd('/hostile'); ship.cmd('/wave 8'); T.step(60);
     var E = ship.dbg.enemies, boss = null;
     for (var i = 0; i < 400 && !boss; i++) { T.step(1, 0.05); for (var k = 0; k < E.length; k++) if (E[k].alive && E[k].isBoss && (!boss || E[k].len > boss.len)) boss = E[k]; }
     if (!boss) { res.pass = false; res.noBoss = true; return res; }
@@ -709,7 +722,7 @@ async function g12(T, o) {
 async function g13(T, o) {
     var ship = T.ship, L = T.L(), THREE = T.THREE, res = { pass: true };
     T.fly(); T.clearKeys(); ship.god = true; res.clearance_R = +T.clearSpace().toFixed(1); var home = ship.shipRoot.position.clone();
-    ship.cmd('/hostile'); ship.cmd('/wave 20');
+    T.endGrace(); ship.cmd('/hostile'); ship.cmd('/wave 20');
     var E = ship.dbg.enemies, bosses = [];
     for (var i = 0; i < 700; i++) { T.step(1, 0.05); ship.dbg.vel.set(0, 0, 0); ship.shipRoot.position.copy(home); bosses = E.filter(function (e) { return e.alive && e.isBoss; }); if (bosses.length >= 3) break; }
     res.bosses = bosses.length;
@@ -840,7 +853,7 @@ async function flightSub(T, ship, node, o) {
     r.entered = !!hum.air && alt0 >= 1; r.alt0_H = +alt0.toFixed(2);
     if (!r.entered) { r.pass = false; r.why = 'Space hold did not lift the jetpack (alt ' + alt0.toFixed(2) + ' H, air ' + hum.air + ')'; T.ku('Space'); return r; }
     if (o.shot) { T.kd('KeyW'); for (i = 0; i < Math.round(3 / dt); i++) T.step(1, dt); r.shot = true; return r; }
-    var held = {}, codes = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ShiftLeft'], minClr = 1e9, nan = 0, maxAlt = 0, frames = Math.round(20 / dt), rnd = T.rng ? T.rng() : Math.random;
+    var held = {}, codes = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ShiftLeft'], minClr = 1e9, nan = 0, maxAlt = 0, frames = Math.round(20 / dt), rnd = T.rng || Math.random;      // T.rng IS the generator (B-A19: was T.rng(), a number)
     for (f = 0; f < frames; f++) {
         if (f % 250 === 0) await T.pause();
         if (f % 30 === 0) { var c = codes[Math.floor(rnd() * codes.length)]; if (held[c]) { T.ku(c); held[c] = false; } else { T.kd(c); held[c] = true; } }
@@ -966,7 +979,7 @@ async function g19(T, o) {         // Q29: villagers by day: >= 70 % outside, no
         rows.push({ planet: node.id.split('.').pop(), n: r.n, outsideFrac: +r.outsideFrac.toFixed(2), inside: r.inside.length, unreachable: r.unreachable.length, badSpawn: r.badSpawn.length, night: +v.night.toFixed(2), pass: r.pass });
         T.fly();
     }
-    return { pass: rows.length > 0 && rows.every(function (x) { return x.pass || x.night > 0.55; }), rows: rows, tries: tries };
+    return { pass: rows.length > 0 && rows.every(function (x) { return x.pass || x.night >= 0.55; }), rows: rows, tries: tries };
 }
 
 // ─── 21. site ground (2026-11-05): the rendered ground inside the village / hub pads equals the analytic height wherever the player-centred lattice sits; discs follow the player ───
@@ -1203,7 +1216,7 @@ async function g20(T, o) {         // Q45: station docking: gotoStation -> Z aut
     T.kd('KeyF'); T.ku('KeyF'); T.step(3);      // close the shop
     out.shopClosed = !ship.dbg.stationState().store;
     out.ship = ship.dbg.gotoShip(); T.step(20); out.near = ship.dbg.stationState().near;
-    T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+    T.kd('KeyZ'); T.step(200); T.ku('KeyZ'); T.step(3);      // W6: deck Z is a HOLD to launch (a tap seats)
     for (i = 0; i < 1500 && ship.gmode !== 'fly'; i++) T.step(1);
     out.undocked = ship.gmode === 'fly';
     out.pass = !!(out.docked && !out.fEarly && out.lightsDone && out.counter && out.shopOpen && out.stock.every(Boolean) && out.bought && out.shopClosed && out.undocked);
@@ -1217,16 +1230,23 @@ async function wildCatchLoop(ship, T) {
     for (a = 0; a < 8 && !wc; a++) { wc = ship._gb.wildNear(1)[0]; if (!wc) { T.step(20); await new Promise(function (r) { setTimeout(r, 120); }); } }
     if (!wc) return o;
     ship._gb.warpToCreature(wc.id, 6); T.step(8); await new Promise(function (r) { setTimeout(r, 150); });
+    ship.rev27.flushCreat(); T.step(2);
     o.id = wc.id; o.size = ship._gb.creatSize(wc.id); o.chance0 = ship._gb.catchChance(wc.id, 1);
-    var list = ship._gb.wildNear(1), c = list[0];
+    for (var rw = 0; rw < 4 && !(o.chance0 >= 0); rw++) {      // W4e-S: lock fields read -1 until the wild is live + in range; poll up to 90 frames, then re-warp onto it (the herd can shuffle it out of range)
+        for (a = 0; a < 90 && !(o.chance0 >= 0); a++) { T.step(1); o.chance0 = ship._gb.catchChance(wc.id, 1); }
+        if (!(o.chance0 >= 0)) { ship._gb.warpToCreature(wc.id, 6); T.step(8); await new Promise(function (r) { setTimeout(r, 150); }); ship.rev27.flushCreat(); T.step(2); }
+    }
+    // B-A07 (gP2 flake root cause): the blast used wildNear(1)[0] AFTER the warp = the nearest creature, which was not always wc.id (a herd neighbour), and a {id,kind,d} stub instead of the creature record: the wrong wild took the damage, so chance0 == chance1 == 0.044. Blast THE record of wc.id.
+    var c = ship.rev27.creatList().filter(function (q) { return q.id === wc.id; })[0]; o.blastRecord = !!c; if (!c) return o;
     for (a = 0; a < 80 && ship._gb.wildHp(wc.id) > 0.15; a++) ship._gb.wildBlast(c, 12.8);
+    for (a = 0; a < 30 && !(ship._gb.catchChance(wc.id, 1) >= 0); a++) T.step(1);
     o.hp = ship._gb.wildHp(wc.id); o.chance1 = ship._gb.catchChance(wc.id, 1);
     o.caught = ship._gb.catchNow(wc.id);
     return o;
 }
 
 // ── g24 (real-time wild: blaster HP, odds rise as HP falls, catch lands in the POKEDEX roster) ──
-// ── (old g24 pixel battle text follows): land on foot, start a battle via _gb.battle, FIGHT until the wild is under 40 % hp, throw BALL on a forced-catch seed, expect the party/box to grow by one ──
+// ── g24 (B-FLAKES-2: stale comment replaced): lands on foot through the real Z key path, then wildCatchLoop (blaster to <= 15 % HP, ball throw). The old pixel-battle text block (_gb.battle) was removed from the game; nothing here calls it. ──
 async function g24(T, o) {
     var ship = T.ship, out = { tries: [] }, nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); }), ITM = await import('./ship-items.js');
     for (var ni = 0; ni < nodes.length && ni < 4 && ship.gmode !== 'foot'; ni++) {
@@ -1282,14 +1302,29 @@ async function gpFoot(T) {
 }
 async function gP1(T, o) {
     var ship = T.ship, out = {};
-    if (!(await gpFoot(T))) return { pass: false, error: 'never reached foot' };
+    // P02: a village exists only where planetSpec lists it (metagor always does): land metagor first, then any other lush / rocky planet, until one has it
+    var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); });
+    nodes.sort(function (a, b) { return (/metagor$/.test(String(b.id)) ? 1 : 0) - (/metagor$/.test(String(a.id)) ? 1 : 0); });
+    for (var ni = 0; ni < nodes.length && ni < 5 && !out.spec; ni++) {
+        var node = nodes[ni]; await T.pause(); T.fly(); T.near(node);
+        var d0 = T.landDir(node); if (!d0) continue;
+        T.hoverAt(node, d0, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+        for (var i0 = 0; i0 < 700 && ship.gmode !== 'landed'; i0++) T.step(1);
+        T.step(180); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+        if (ship.gmode !== 'foot') continue;
+        var sp0 = ship.dbg.planetSpec(); if (sp0 && sp0.spec.structures.indexOf('village') >= 0) out.spec = sp0.id;
+    }
+    if (!out.spec) return { pass: false, error: 'never reached foot on a planet whose spec lists a village', tried: ni };
     T.step(30); ship.village.make(); T.step(10);
     // `human` is only true once the villager's rig is spawned (near you), so it is not a lookup key: use the roster position and walk up
-    var vs = ship.village.info().villagers.filter(function (v) { return v.role !== 'elder' && v.role !== 'golum'; });
-    if (!vs.length) return { pass: false, error: 'no human villager' };
+    ship.village.night(0); ship.village.goto(0, 11); T.step(300);      // day, player at the well: nobody is indoors
+    var vs = ship.village.info().villagers.filter(function (v) { return v.role !== 'elder' && v.role !== 'golum' && !v.inside; });
+    if (!vs.length) return { pass: false, error: 'no human villager', v: ship.village.info().villagers.map(function (q) { return q.role + (q.inside ? 'I' : '') + (q.human ? 'h' : ''); }).join(',') };
+    // harness puts you 2 H in front of one (facing it); everything after is keys
     for (var a = 0; a < vs.length && ship.footTarget().kind !== 'villager'; a++) {
-        ship.village.goto(vs[a].x, vs[a].z - 6); T.step(30);
-        for (var i = 0; i < 14 && ship.footTarget().kind !== 'villager'; i++) { T.kd('KeyW'); T.step(10); T.ku('KeyW'); T.step(4); }
+        var ns = ship.dbg.npcs(), ix = -1; for (var k = 0; k < ns.length; k++) if (ns[k].kind === 'villager' && ns[k].id === vs[a].id) ix = k;
+        if (ix < 0 || !ship.dbg.gotoNpc(ix)) continue; T.step(30);
+        for (var i = 0; i < 6 && ship.footTarget().kind !== 'villager'; i++) { T.kd('KeyW'); T.step(4); T.ku('KeyW'); T.step(4); }
     }
     out.target = ship.footTarget().kind; if (out.target !== 'villager') { out.pass = false; out.error = 'never faced a villager by WASD'; return out; }
     var fov0 = T.engine.camera.fov;
@@ -1421,7 +1456,7 @@ async function g25(T, o) {
         var u = I ? I.unit : 1, sc = { H_m: +(H / u).toFixed(3) }, mm = H / u;
         if (I) { var ceil = I.size.h - 0.02, ctr = I.aisles.filter(function (a) { return a.name === 'counter'; })[0]; sc.ceilingH = +(ceil / mm).toFixed(2); sc.counterH = ctr ? +((ctr.max.y - ctr.min.y) / mm).toFixed(2) : null }
         var res = { planet: node.id.split('.').pop(), points: rows.length, worst_H: +worst.toFixed(4), bad: bad, rows: rows, scale: sc };
-        res.pass = rows.length >= 6 && bad.length === 0 && sc.ceilingH <= 1.85 && sc.counterH <= 0.6;
+        res.pass = rows.length >= 6 && bad.length === 0 && sc.ceilingH >= 3.9 && sc.ceilingH <= 4.5 && sc.counterH >= 0.8 && sc.counterH <= 1.0;      // B-A14: 2026-11-27 world3 proportions (ceiling 4.2 H, counter 0.9 H); the old 1.8 H / 0.55 H caps were stale
         T.fly();
         return res;
     }
@@ -1461,7 +1496,7 @@ async function gH1(T, o) {
 tests.gH1 = gH1;
 
 // ── gE1 (E / F8): the first 3 minutes of a FRESH profile with real key events: W -> fly -> Z land -> Z step out -> beacon -> ball -> catch -> villager win. Every FIRST STEPS step must complete, the end state has >= 1 pokeman and the fight win, in < 180 simulated seconds.
-//    Teleports stand in for long walks only (the 7/11 is 1K+ L away: the game says to fly there); the villager win is injected through the same obWon() hook fightResult() calls. ──
+//    Teleports stand in for long walks only (the 7/11 is 1K+ L away: the game says to fly there); the villager fight is real F, F + scripted J / D presses (ship-npc-tests.js villagerFight, C4). ──
 async function gE1(T, o) {
     var ship = T.ship, THREE = T.THREE, out = { steps: [], t: 0 }, frames = 0, ITM = await import('./ship-items.js'), OBm = await import('./ship-onboard.js');
     function step(n) { T.step(n); frames += n; }
@@ -1475,14 +1510,17 @@ async function gE1(T, o) {
     function mark(id) { var cur = OBm.current(c); out.steps.push({ id: id, at: +(frames * 0.016).toFixed(1), i: c.i, now: cur ? cur.id : 'done' }); }
     function want(id) { var idx = OBm.STEPS.map(function (s) { return s.id; }).indexOf(id); return c.i > idx; }
     T.kd('KeyW'); step(60); T.ku('KeyW'); step(40);
-    var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); }), node = null, d = null;
+    var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); }), node = null, d = null, PGE1 = await import('./ship-planet-gen.js');
+    function hasVil(n) { try { var nid = String(n.id), sp = PGE1.applySpecRules(PGE1.planetSpec(nid, { biome: ship.ps.lookOf(n), palette: n.pal }), nid, /metagor$/.test(nid)); return PGE1.hasStructure(sp, 'village') && PGE1.hasStructure(sp, 'store711'); } catch (e) { return false; } }
+    nodes.sort(function (a, b) { return (hasVil(b) ? 1 : 0) - (hasVil(a) ? 1 : 0); });      // C4: the fight needs a village (and the beacon step a 7/11): land on a planet whose spec lists both
     for (var ni = 0; ni < nodes.length && ni < 5 && !d; ni++) { node = nodes[ni]; T.fly(); try { d = T.landDir(node); } catch (e) { d = null; } }
     if (!d) { out.pass = false; out.error = 'no landable planet'; return out; }
     T.hoverAt(node, d, 2); step(40); skip(20);      // the flight there (~20 s)
     step(40); out.planet = want('planet'); mark('planet');
     T.kd('KeyZ'); T.ku('KeyZ'); step(3); for (var i = 0; i < 700 && ship.gmode !== 'landed'; i++) step(1);
     step(180); out.land = want('land'); mark('land');
-    T.kd('KeyZ'); T.ku('KeyZ'); step(8); out.foot = ship.gmode === 'foot';
+    T.kd('KeyZ'); T.ku('KeyZ'); step(8); for (var zr = 0; zr < 3 && ship.gmode === 'landed'; zr++) { step(40); T.kd('KeyZ'); T.ku('KeyZ'); step(8); }      // a Z tap during the landing settle is swallowed (gE1 flake 03:24): tap again like a player would
+    out.foot = ship.gmode === 'foot';
     // beacon: the nearest 7/11 beacon within 15 L on foot (teleport = the walk)
     var g = ship._g, hum = g.hum, pn = ship.ps.active; ship.dbg.syncPlanet(pn);
     var q = pn.mesh.quaternion.clone().invert(), cc = pn.anchor.position, pois = ship.ps.pois().filter(function (p) { return p.kind === '7/11'; });
@@ -1495,7 +1533,9 @@ async function gE1(T, o) {
     var pf = ship.dbg.profile(), n0 = pf.pokemans.length; await wildCatchLoop(ship, { step: step, ship: ship });
     skip(30); step(60); out.caught = want('catch'); mark('catch');
     out.mons = pf.pokemans.length - n0 + n0;
-    g.obWon(); step(60); skip(30); out.won = want('fight'); out.winFlag = c.won; mark('fight');
+    { var NPC = await import('./ship-npc-tests.js'), vf = await NPC.villagerFight(T, ship, { tries: 4 });      // C4: real F, F + scripted J / D presses on a village planet, no obWon() injection
+      out.fightSecs = +((vf.frames + 600) * 0.016).toFixed(1); out.fight = vf; }      // the fight is reported on its own: `secs` stays the first-minutes budget up to the fight
+    step(60); skip(10); out.won = want('fight'); out.winFlag = c.won; mark('fight');
     out.secs = +(frames * 0.016).toFixed(1);
     out.pass = !!(out.planet && out.land && out.foot && out.beacon && out.ball && out.caught && out.won && out.winFlag && pf.pokemans.length + (pf.pen ? pf.pen.length : 0) >= 1 && out.secs < 180);
     return out;
@@ -1504,7 +1544,7 @@ tests.gE1 = gE1;
 
 // ── gE2 (E2 / core-loop): the first 3 minutes with NO teleports. Fresh profile -> starter spawn (low orbit over the starter planet, nose to the 7/11 pad) -> real W/Z key events to the pad -> real Z step out ->
 //    closed-loop W/A/S/D key events to the 7/11 counter -> F -> buy (shop API, the store UI has no keyboard row picker) -> creature marker visible -> catch (harness battle: aiming a throw needs the mouse) ->
-//    villager F,F (the fight itself is injected through obWon(), the hook fightResult() calls). Hostiles stay on for the whole run: the grace period must keep enemies at 0 until the chain passes FIGHT.
+//    villager F,F (the fight is real F, F + scripted J / D presses: ship-npc-tests.js villagerFight, C4). Hostiles stay on for the whole run: the grace period must keep enemies at 0 until the chain passes FIGHT.
 //    pass = chain reached the fight step, <= 180 simulated s, total foot walk <= 60 L, spawn well-formed. ──
 async function gE2(T, o) {
     var ship = T.ship, THREE = T.THREE, G = ship._g, out = { steps: [], t: 0, maxEnemies: 0 }, frames = 0, ITM = await import('./ship-items.js'), OBm = await import('./ship-onboard.js');
@@ -1546,9 +1586,12 @@ async function gE2(T, o) {
     // ── walk (key events only) to the counter: forward/right components in the walker's own frame ──
     var hum = G.hum, walk = 0, lastW = hum.pos.clone(), door = null;
     function driveTo(wp, tol, maxF) {
+        var best = 1e9, stall = 0, side = 1, esc = 0;      // B-A07: a straight line into a wall / prop stalled the walk 27 L short of the village (the step needs <= 25 L); a stalled walker side-steps with A/D + a jump, like a player
         for (var f = 0; f < maxF; f++) {
             var wl = typeof wp === 'function' ? wp() : wp, d = wl.clone().sub(hum.pos), up = hum.pos.clone().normalize();      // planet-LOCAL frame: the world frame moves ~1K L per frame on an orbiting moon
             d.addScaledVector(up, -d.dot(up)); var dl = d.length() / L(); if (dl < tol) break;
+            if (dl < best - 0.3) { best = dl; stall = 0; } else if (++stall > 40 && esc <= 0) { esc = 30; side = -side; stall = 0; }
+            if (esc > 0) { esc--; ['KeyW', 'KeyS', 'KeyA', 'KeyD'].forEach(function (k) { T.ku(k); }); T.kd(side > 0 ? 'KeyD' : 'KeyA'); T.kd('KeyW'); if (esc % 10 === 9) { T.kd('Space'); T.ku('Space'); } step(2); walk += hum.pos.distanceTo(lastW) / L(); lastW.copy(hum.pos); continue; }
             var fw = hum.hf.clone(); fw.addScaledVector(up, -fw.dot(up)).normalize(); var rt = new THREE.Vector3().crossVectors(fw, up).normalize();
             var a = d.dot(fw) / L(), b = d.dot(rt) / L();
             ['KeyW', 'KeyS', 'KeyA', 'KeyD'].forEach(function (k) { T.ku(k); });
@@ -1583,14 +1626,26 @@ async function gE2(T, o) {
     if (VG) {
         var vpos = VG.anchor.pos, padLocal = ship.ps.outposts[0].pad.position.clone();
         out.villageFromPad = +(vpos.distanceTo(padLocal) / L()).toFixed(1);
-        var cm = ship.ps.columnMesh(); out.colCount = ship.ps.columns(); out.colVisible = !!(cm && cm.visible && cm.count >= 3);
+        var cm = ship.ps.columnMesh(); out.colCount = ship.ps.columns(); out.colVisible = !!(cm && cm.visible && cm.count >= 1);      // B-A07: the village column is what this step needs; the other site columns (7/11, CVS, hub) come and go with SITE range (3 in the first baseline run, 1 on its retry: not deterministic), so count >= 3 was a flake source
         // face the village (the mouse would), then ask the camera frustum for the village column
         var upv = hum.pos.clone().normalize(), fv = vpos.clone().sub(hum.pos); fv.addScaledVector(upv, -fv.dot(upv)).normalize(); hum.hf.copy(fv); hum.face.copy(fv); step(20);
         ship.dbg.syncPlanet(qn); T.engine.camera && T.engine.camera.updateMatrixWorld && 0;
         var cam = ship.camera || T.engine.camera, fr = new THREE.Frustum(); cam.updateMatrixWorld(true); fr.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+        // B-A07: setting hum.hf no longer turns the follow camera (it follows the look state); turn with the mouse like a player: closed loop on the village column's yaw in camera space
+        { var plD = Object.getOwnPropertyDescriptor(Document.prototype, 'pointerLockElement'), vtmp = new THREE.Vector3(); Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: function () { return document.body; } });
+          for (var mf = 0; mf < 90; mf++) {
+              ship.dbg.syncPlanet(qn); cam.updateMatrixWorld(true); vtmp.copy(vpos).applyQuaternion(qn.mesh.quaternion).add(qn.anchor.position).applyMatrix4(cam.matrixWorldInverse);
+              var yE = vtmp.z > 0 ? Math.sign(vtmp.x || 1) * 3 : Math.atan2(vtmp.x, -vtmp.z); if (Math.abs(yE) < 0.05) break;
+              window.dispatchEvent(new MouseEvent('mousemove', { movementX: yE / (0.0019 * 1.3) * 0.7, movementY: 0, bubbles: true })); step(2);
+          }
+          try { delete document.pointerLockElement; } catch (e0) { /* ignore */ } }
+        step(20); out.colTurnFrames = mf;
         var base = vpos.clone().applyQuaternion(qn.mesh.quaternion).add(qn.anchor.position), upw = vpos.clone().normalize().applyQuaternion(qn.mesh.quaternion), inF = false;
-        for (var hk = 0; hk <= 20 && !inF; hk++) inF = fr.containsPoint(base.clone().addScaledVector(upw, hk * 10 * L()));
-        out.colInFrustum = inF;
+        for (var fk = 0; fk < 6 && !inF; fk++) {      // B-A07: the follow camera eases onto the new heading (0.2-1 s); re-test as it settles instead of one sample 20 frames after the turn
+            if (fk) { step(30); ship.dbg.syncPlanet(qn); cam.updateMatrixWorld(true); fr.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); base = vpos.clone().applyQuaternion(qn.mesh.quaternion).add(qn.anchor.position); upw = vpos.clone().normalize().applyQuaternion(qn.mesh.quaternion); }      // the world frame moves each frame (orbiting moon): rebuild the world-space base / up with the frustum
+            for (var hk = 0; hk <= 20 && !inF; hk++) inF = fr.containsPoint(base.clone().addScaledVector(upw, hk * 10 * L()));
+        }
+        out.colInFrustum = inF; { var cf = new THREE.Vector3(); cam.getWorldDirection(cf); var tb = base.clone().sub(cam.position); out.colDbg = { fov: +cam.fov.toFixed(1), ang: +(cf.angleTo(tb) * 57.3).toFixed(1), d: +(tb.length() / L()).toFixed(1), pitch: +(hum.pitch || 0).toFixed(2), asp: +cam.aspect.toFixed(2) }; }
         var w0 = walk; driveTo(function () { return vpos.clone(); }, 6, 1200); out.walkToVillage = +(walk - w0).toFixed(1); out.villageDist = +(vpos.distanceTo(hum.pos) / L()).toFixed(1);
         step(60); out.villageStep = c.i >= 5; mark('village');
     }
@@ -1602,7 +1657,9 @@ async function gE2(T, o) {
     out.creatureMarker = mk.length; out.guideOn = document.querySelectorAll('#ship-hud .sh-gd.is-on').length; try { out.wild = ship._gb.wildNear(2).map(function (w) { return +w.d.toFixed(1); }); } catch (e) { /* ignore */ } out.markKind = OBm.markKind(c);
     var n0 = pf.pokemans.length; await wildCatchLoop(ship, { step: step, ship: ship });
     skip(25); step(60); out.caught = c.i >= 5; mark('catch');
-    G.obWon(); step(60); skip(20); out.won = c.i >= 6; out.winFlag = c.won; mark('fight');
+    { var NPC2 = await import('./ship-npc-tests.js'), vf2 = await NPC2.villagerFight(T, ship, { tries: 4 });      // C4: real F, F + scripted J / D presses, no obWon() injection
+      out.fightSecs = +((vf2.frames + 600) * 0.016).toFixed(1); out.fight = vf2; }      // reported on its own: `secs` stays the first-minutes budget up to the fight
+    step(60); skip(10); out.won = c.i >= 6; out.winFlag = c.won; mark('fight');
     out.secs = +(frames * 0.016).toFixed(1);
     out.pass = !!(out.planetStep && out.land && out.foot && out.beacon && out.ball && out.caught && out.won && out.winFlag && out.spawnL > 0 && out.zAt <= 40 && out.walk <= 60 && out.secs <= 180 && out.maxEnemies === 0 && out.villageBuilt && out.villageFromPad <= 60 && out.walkToVillage <= 70 && out.colVisible && out.colInFrustum && out.villageStep);
     return out;
@@ -1677,3 +1734,670 @@ async function gW3(T, o) {
     return out;
 }
 tests.gW3 = gW3;
+
+// ── gW4 (B-A16 / H01, 2026-12-08): the foot camera around and inside every structure kind the planet has (7/11, CVS, Burger House, a hut; the hub dungeon interior is hubFootStep in ship.js, not covered here).
+//   Per structure: 9 spiral stations from 6 L out to the centre x 3 pitches x 8 yaws = 216 poses (teleport, resolve out of solids, 12 frames of 0.05 s so the roof debounce + indoor blend settle). Every frame the REAL camera must:
+//   sit >= 0.39 H over max(terrain, structure slab); not be inside a structure solid, a pad plate or a rock bounding sphere; be >= 0.35 H clear of every opaque mesh in the structure groups that has no NEAR_FADE dither;
+//   and (settled, head inside the structure's wall footprint under a roof) have a boom <= 2.2 H + a lens under the roof. Plus: the indoor blend rises monotonically through a doorway and CAM.ROOF_ON + CAM.INDOOR_EASE <= 0.4 s. Sim-only. ──
+async function gW4(T, o) {
+    var C = await landStructs(T); if (C.err) return { pass: false, error: C.err, tries: C.tries };
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, foot = await import('./ship-foot.js'), node = ps.active, w = C.w, v = C.v;
+    var out = { planet: C.node.id.split('.').pop(), checked: C.S.map(function (s) { return s.name; }), poses: 0, frames: 0, headInSolid: 0, viol: { ground: 0, solid: 0, plate: 0, rock: 0, undither: 0, boom: 0, roof: 0, mono: 0 }, minH: 99, minBoomIn: 99, maxBoomIn: 0, rocks: 0, undithered: [], bad: [], ms: 0, perKind: {} };
+    var qi = new THREE.Quaternion(), cl = new THREE.Vector3(), a = new THREE.Vector3(), up = new THREE.Vector3(), tx = new THREE.Vector3(), tz = new THREE.Vector3(), dir = new THREE.Vector3(), P = new THREE.Vector3(), inv = new THREE.Matrix4(), q4 = new THREE.Vector3();
+    // ---- static audit: opaque structure meshes without the NEAR_FADE uniform (their world AABB, expanded 0.35 H, must never contain the lens) ----
+    var plain = [];
+    [w && w.group, v && v.group].forEach(function (g) { if (!g) return; g.updateMatrixWorld(true); g.traverse(function (m) {
+        if (!m.isMesh || m.isSkinnedMesh || m.isInstancedMesh || !m.visible || !m.material) return; var mt = Array.isArray(m.material) ? m.material[0] : m.material;
+        if (mt.transparent || mt.blending === THREE.AdditiveBlending || (mt.uniforms && mt.uniforms.uNear)) return;
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); plain.push({ n: (m.name || m.parent && m.parent.name || 'mesh'), m: m });
+    }); });
+    out.plainMeshes = plain.length; plain.slice(0, 6).forEach(function (p) { out.undithered.push(p.n); });
+    var rocks = [], n = ps.rockCount();      // all rocks, planet-local (the camera only knows the nearest 8; this is the independent truth)
+    function refreshRocks() { rocks.length = 0; qi.copy(node.mesh.quaternion).invert(); for (var i = 0; i < ps.rockCount(); i++) { var r = ps.rockAt(i, a); if (!(r > 0)) continue; rocks.push([a.clone().sub(node.anchor.position).applyQuaternion(qi), r]); } out.rocks = rocks.length; }
+    function segBoxPt(pt, m, boxes) {      // point in any store-local AABB
+        if (!boxes) return false; inv.copy(m).invert(); q4.copy(pt).applyMatrix4(inv);
+        for (var i = 0; i < boxes.length; i++) { var b = boxes[i]; if (b.min && b.max && q4.x >= b.min.x && q4.x <= b.max.x && q4.y >= b.min.y && q4.y <= b.max.y && q4.z >= b.min.z && q4.z <= b.max.z) return b.name || 'box'; }
+        return null;
+    }
+    function plateAt(q) { for (var i = 0; i < ps.outposts.length; i++) { var op = ps.outposts[i]; if (!op || !op.pad || !op.pad.parent || !(op.radius > 0)) continue; var rad = op.pad.position.length(), al = q.dot(op.dir); if (al > rad + 0.12 * H || al < rad - 0.03 * L) continue; if (q.lengthSq() - al * al <= op.radius * op.radius) return true; } return false; }
+    function allSolids(pt) {
+        var hit = null, i, sto = w.stores || [];
+        for (i = 0; i < sto.length && !hit; i++) if (sto[i].interior && sto[i].interior.walls) hit = segBoxPt(pt, sto[i].interior.matrix, [].concat(sto[i].interior.walls, sto[i].interior.aisles || []));
+        if (!hit && w.burgerHouse && w.burgerHouse.walls) hit = segBoxPt(pt, w.burgerHouse.matrix, w.burgerHouse.walls);
+        if (!hit && w.cvs && w.cvs.walls) hit = segBoxPt(pt, w.cvs.matrix, w.cvs.walls);
+        if (!hit && v && v.solid) hit = segBoxPt(pt, v.solid.m, v.walls);
+        return hit;
+    }
+    function footprint(S, pt) {      // head inside the union XZ box of the structure's wall boxes (shrunk 0.3 H) and under the highest wall top: the walled interior
+        var boxes = S.boxes; if (!boxes.length) return false; inv.copy(S.M).invert(); q4.copy(pt).applyMatrix4(inv);
+        var x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, i, b, m = 0.3 * H / Math.max(1e-6, (function () { var e = S.M.elements; return Math.hypot(e[0], e[1], e[2]); })());
+        for (i = 0; i < boxes.length; i++) { b = boxes[i]; if (!b.min || !b.max || b.max.y - b.min.y < 1.5) continue; x0 = Math.min(x0, b.min.x); x1 = Math.max(x1, b.max.x); z0 = Math.min(z0, b.min.z); z1 = Math.max(z1, b.max.z); }
+        return q4.x > x0 + m && q4.x < x1 - m && q4.z > z0 + m && q4.z < z1 - m;
+    }
+    var pInv = new THREE.Matrix4(), pV = new THREE.Vector3();
+    function plainNear(pl, wp) {      // is the world point within 0.35 H of a VERTEX of this non-dithered mesh? (box prefilter in mesh space, vertex scan only when the point is inside the padded box)
+        var m = pl.m, g = m.geometry, bb = g.boundingBox, e, sc, pad, pa, i, dx, dy, dz, lim;
+        m.updateWorldMatrix(true, false); e = m.matrixWorld.elements; sc = Math.max(Math.hypot(e[0], e[1], e[2]), 1e-9); pad = 0.35 * H / sc;
+        pInv.copy(m.matrixWorld).invert(); pV.copy(wp).applyMatrix4(pInv);
+        if (pV.x < bb.min.x - pad || pV.x > bb.max.x + pad || pV.y < bb.min.y - pad || pV.y > bb.max.y + pad || pV.z < bb.min.z - pad || pV.z > bb.max.z + pad) return false;
+        pa = g.attributes.position; lim = pad * pad;
+        for (i = 0; i < pa.count; i++) { dx = pa.getX(i) - pV.x; dy = pa.getY(i) - pV.y; dz = pa.getZ(i) - pV.z; if (dx * dx + dy * dy + dz * dz < lim) return true; }
+        return false;
+    }
+    function check(S, pose) {
+        var cam = T.engine.camera, head = foot.CAMDBG.head; if (!head) return;
+        if (allSolids(head)) { out.headInSolid++; return; }      // the walker itself stands inside a solid (teleported pose; objPush only resolves moving feet): not a camera case
+        qi.copy(node.mesh.quaternion).invert(); cl.copy(cam.position).sub(node.anchor.position).applyQuaternion(qi);
+        var f = out.viol, nb = out.bad.length < 12, why = null, gh = (cl.length() - ps.groundTruth(cl.x, cl.y, cl.z)) / H, mh = (cl.length() - ps.meshFloorLocal(cl.x, cl.y, cl.z)) / H, k, r;
+        out.frames++; if (Math.min(gh, mh) < out.minH) out.minH = Math.min(gh, mh);
+        if (Math.min(gh, mh) < 0.39) { f.ground++; why = why || 'ground ' + Math.min(gh, mh).toFixed(2); }
+        var sh = allSolids(cl); if (sh) { f.solid++; why = why || 'solid ' + sh; }
+        if (plateAt(cl)) { f.plate++; why = why || 'plate'; }
+        for (k = 0; k < rocks.length; k++) { r = rocks[k]; if (cl.distanceTo(r[0]) < r[1] * 0.92 && head.distanceTo(r[0]) > r[1]) { f.rock++; why = why || 'rock r=' + (r[1] / H).toFixed(1) + 'H'; break; } }
+        for (k = 0; k < plain.length; k++) { if (plainNear(plain[k], cam.position)) { f.undither++; why = why || 'undithered ' + plain[k].n; break; } }
+        if (pose.settled && footprint(S, head) && foot.CAMDBG.ceilH < 90) {
+            var boomH = cl.distanceTo(head) / H; out.perKind[S.name].indoor++;
+            if (foot.CAMDBG.boom > foot.CAM.INDOOR_BOOM + 0.02) { f.boom++; why = why || 'boom ' + foot.CAMDBG.boom.toFixed(2); }
+            if (boomH < out.minBoomIn) out.minBoomIn = boomH; if (boomH > out.maxBoomIn) out.maxBoomIn = boomH;
+            var lensH = (cl.length() - hum.hr) / H; if (lensH > foot.CAMDBG.ceilH - 0.2) { f.roof++; why = why || 'roof lens ' + lensH.toFixed(2) + ' ceil ' + foot.CAMDBG.ceilH; }
+        }
+        if (why && nb) out.bad.push({ s: S.name, why: why, pose: pose.id, pitch: pose.pitch });
+    }
+    refreshRocks();
+    var pitches = [-0.25, 0.3, 0.9], ids = 0, SK = foot.CAM;
+    out.constOk = SK.ROOF_ON + SK.INDOOR_EASE <= 0.4 + 1e-9 && SK.INDOOR_BOOM <= 2.6;
+    for (var si = 0; si < C.S.length; si++) {
+        var S = C.S[si], r0 = S.rects[0], cx = (r0.x0 + r0.x1) / 2, cz = (r0.z0 + r0.z1) / 2; out.perKind[S.name] = { poses: 0, indoor: 0 };
+        P.set(cx, r0.top, cz).applyMatrix4(S.M); var cd = P.clone().normalize(); up.copy(cd); tx.crossVectors(up, new THREE.Vector3(0.3, 1, 0.2)).normalize(); tz.crossVectors(up, tx).normalize();
+        for (var st = 0; st < 9; st++) {
+            var rad = 6 * L * (1 - st / 8), th = st * 0.95;
+            dir.copy(cd).multiplyScalar(ps.radius).addScaledVector(tx, Math.cos(th) * rad).addScaledVector(tz, Math.sin(th) * rad).normalize();
+            var gr = ps.groundTruth(dir.x, dir.y, dir.z); P.copy(dir).multiplyScalar(gr);
+            ship._g.objBegin(); for (var rp = 0; rp < 3; rp++) ship._g.objPush(P, H); var gr2 = ps.groundTruth(P.x / P.length(), P.y / P.length(), P.z / P.length()); if (P.length() < gr2) P.multiplyScalar(gr2 / P.length());
+            for (var yi = 0; yi < 8; yi++) for (var pi = 0; pi < 3; pi++) {
+                hum.pos.copy(P); hum.hr = hum.gr = hum.vh = P.length(); hum.air = false; hum.vv = 0; up.copy(P).normalize();
+                tx.crossVectors(up, new THREE.Vector3(0, 1, 0.01)).normalize(); hum.hf.copy(tx).applyAxisAngle(up, yi * Math.PI / 4); hum.face.copy(hum.hf); hum.pitch = pitches[pi];
+                var pose = { id: S.name + ':' + st + '/' + yi + '/' + pi, pitch: pitches[pi], settled: false };
+                for (var fr = 0; fr < 12; fr++) { T.step(1, 0.05); pose.settled = fr >= 9; if (fr >= 2) check(S, pose); }
+                out.poses++; out.perKind[S.name].poses++; ids++;
+            }
+        }
+    }
+    // rocks: the 6 largest rocks within 60 L of the pad; the walker stands (r + 1 H) from each centre, facing away on 8 yaws x 2 pitches, so the boom runs back through the rock
+    var rkS = rocks.filter(function (r) { return r[1] > 0.4 * H && r[1] < 6 * H; }).sort(function (x, y) { return y[1] - x[1]; }).slice(0, 6); out.rockPoses = 0; out.perKind.rocks = { poses: 0, indoor: 0 };
+    rkS.forEach(function (rk) {
+        up.copy(rk[0]).normalize(); tx.crossVectors(up, new THREE.Vector3(0.3, 1, 0.2)).normalize();
+        for (var yy = 0; yy < 8; yy++) for (var pq = 0; pq < 2; pq++) {
+            tz.copy(tx).applyAxisAngle(up, yy * Math.PI / 4);      // direction from the rock centre to the walker
+            dir.copy(rk[0]).addScaledVector(tz, rk[1] + 1.0 * H).normalize(); P.copy(dir).multiplyScalar(ps.groundTruth(dir.x, dir.y, dir.z));
+            hum.pos.copy(P); hum.hr = hum.gr = hum.vh = P.length(); hum.air = false; hum.vv = 0; up.copy(P).normalize();
+            tz.addScaledVector(up, -tz.dot(up)).normalize(); hum.hf.copy(tz); hum.face.copy(tz); hum.pitch = pq ? 0.5 : -0.1;      // facing along tz = away from the rock
+            var rp = { id: 'rock' + out.rockPoses + '/' + yy + '/' + pq, pitch: hum.pitch, settled: false };
+            for (var fr2 = 0; fr2 < 8; fr2++) { T.step(1, 0.05); if (fr2 >= 3) check({ name: 'rocks', boxes: [], M: new THREE.Matrix4() }, rp); }
+            out.rockPoses++; out.perKind.rocks.poses++; out.poses++;
+        }
+        up.copy(rk[0]).normalize();
+    });
+    // doorway ramp: the indoor blend (CAMDBG.ik) never falls while walking in through the first structure's door
+    var S0 = C.S[0], sto = w.stores && w.stores[0], mono = 0, last = -1;
+    if (sto && sto.interior) {
+        var I = sto.interior, hd = I.size.d / 2;
+        function gAt(x, z) { P.set(x, 0, z).applyMatrix4(I.matrix); P.normalize().multiplyScalar(ps.groundTruth(P.x / P.length(), P.y / P.length(), P.z / P.length())); return P; }
+        var s0 = gAt(0, hd + 8).clone(), s1 = gAt(0, 0).clone(); up.copy(s0).normalize(); hum.pos.copy(s0); hum.hr = hum.gr = hum.vh = s0.length(); hum.air = false; hum.vv = 0; hum.pitch = 0.3;
+        tx.copy(s1).sub(s0); tx.addScaledVector(up, -tx.dot(up)).normalize(); hum.hf.copy(tx); hum.face.copy(tx); T.step(30, 0.05);
+        for (var wf = 0; wf < 200; wf++) { T.kd('KeyW'); T.step(1, 0.016); var ik = foot.CAMDBG.ik || 0; if (ik < last - 1e-6) mono++; last = ik; }
+        T.ku('KeyW'); T.step(5); out.rampEnd = +(last || 0).toFixed(2);
+    }
+    out.viol.mono = mono; out.ms = foot.CAMDBG.msN ? +(foot.CAMDBG.ms / foot.CAMDBG.msN).toFixed(4) : 0;
+    var vt = 0; for (var kk in out.viol) vt += out.viol[kk]; out.violTotal = vt;
+    out.pass = vt === 0 && out.constOk && out.poses >= 200 * Math.min(1, C.S.length) && out.rockPoses > 0 && out.minH >= 0.39 && out.rampEnd > 0.9;
+    return out;
+}
+tests.gW4 = gW4;
+
+// ── B-A14 / B-A15 (2026-12-08): the ground guarantee for every structure. Shared setup: land on the first lush/rocky planet with a village and list the structures that planet really has
+//   (P02 gating: 7/11 + hut village always on the starter, Burger House / CVS only when the planet spec lists them; absent kinds are skipped and reported in `checked`). Sim-only, no pixels. ──
+async function landStructs(T, need) {      // need = 'burger' (W4c-T): only accept a planet whose world has that structure (searches 12 planets, not 4)
+    var ship = T.ship, THREE = T.THREE, tries = [], nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); });
+    nodes.sort(function (a, b) { return (a.id.indexOf('metagor') >= 0 ? -1 : 0) - (b.id.indexOf('metagor') >= 0 ? -1 : 0); });
+    for (var ni = 0; ni < nodes.length && ni < (need ? 12 : 4); ni++) {
+        var node = nodes[ni]; await T.pause(); T.fly(); T.near(node);
+        var d = T.landDir(node); if (!d) { tries.push(node.id + ': no land dir'); continue; }
+        T.hoverAt(node, d, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+        for (var i = 0; i < 700 && ship.gmode !== 'landed'; i++) T.step(1);
+        T.step(180); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+        if (ship.gmode !== 'foot') { tries.push(node.id + ': not on foot'); continue; }
+        T.step(120); if (!ship.village.make()) { tries.push(node.id + ': no village'); T.fly(); continue; }
+        T.step(300);
+        var w = ship._g.world(), v = ship.village.v, S = [];
+        if (need === 'burger' && !(w.burgerHouse && w.burgerHouse.floors)) { tries.push(node.id + ': no burger'); T.fly(); continue; }
+        function add(name, M, rects, boxes, grp) { if (M && rects && rects.length) S.push({ name: name, M: M, rects: rects, boxes: boxes || [], grp: grp }); }
+        (w.stores || []).forEach(function (st, k) { var I = st.interior; if (I && I.floors && I.floors.length) add('7/11#' + k, I.matrix, I.floors, [].concat(I.walls || [], I.aisles || [])); });
+        if (w.burgerHouse && w.burgerHouse.floors) add('burger', w.burgerHouse.matrix, w.burgerHouse.floors, w.burgerHouse.walls);
+        if (w.cvs && w.cvs.floors) add('cvs', w.cvs.matrix, w.cvs.floors, w.cvs.walls);
+        if (v && v.solid && v.solid.floors) for (var hi = 0; hi + 1 < v.solid.floors.length && hi < 4; hi += 2) add('hut' + (hi / 2), v.solid.m, [v.solid.floors[hi], v.solid.floors[hi + 1]], (v.walls || []).filter(function (b) { return b.name && b.name.indexOf('hut' + (hi / 2) + '-') === 0; }));
+        return { node: node, w: w, v: v, S: S, tries: tries };
+    }
+    return { err: 'no village planet', tries: tries };
+}
+function inBox(boxes, x, z, y0, m) {      // local point (x,z) over a solid box that stands on the floor (top above y0 + 0.05, bottom under y0 + 1.5), margin m
+    for (var i = 0; i < boxes.length; i++) { var b = boxes[i]; if (!b.min || !b.max) continue; if (x >= b.min.x - m && x <= b.max.x + m && z >= b.min.z - m && z <= b.max.z + m && b.max.y > y0 + 0.05 && b.min.y < y0 + 1.5) return true; }
+    return false;
+}
+// independent drawn floor (planet-local radius) of structure S along unit dir: highest rect plane containing the point; 0 when none. Recomputed from the matrix, not from ship.js.
+function drawnFloorOf(THREE, S, dir, tmp) {
+    var e = S.M.elements, best = 0; tmp.n.set(e[4], e[5], e[6]).normalize(); tmp.inv.copy(S.M).invert();
+    var nd = tmp.n.dot(dir); if (nd < 0.5) return 0;
+    for (var r = 0; r < S.rects.length; r++) {
+        var q = S.rects[r]; tmp.p.set(0, q.top, 0).applyMatrix4(S.M); var rr = tmp.n.dot(tmp.p) / nd;
+        tmp.l.copy(dir).multiplyScalar(rr).applyMatrix4(tmp.inv);
+        if (tmp.l.x >= q.x0 - 1e-4 && tmp.l.x <= q.x1 + 1e-4 && tmp.l.z >= q.z0 - 1e-4 && tmp.l.z <= q.z1 + 1e-4 && rr > best) best = rr;
+    }
+    return best;
+}
+function slabPlaneR(THREE, S, q, dir, tmp) {      // radius where the extended plane of rect q meets the ray dir (outside the rect too)
+    var e = S.M.elements; tmp.n.set(e[4], e[5], e[6]).normalize(); tmp.p.set(0, q.top, 0).applyMatrix4(S.M); return tmp.n.dot(tmp.p) / tmp.n.dot(dir);
+}
+function mkTmp(THREE) { return { n: new THREE.Vector3(), p: new THREE.Vector3(), l: new THREE.Vector3(), inv: new THREE.Matrix4() }; }
+
+// ── g27 (B-A14): slabs flush with the ground. Per structure (7/11, Burger House, CVS, huts): 24 raycasts of the VISIBLE mesh down onto the floor rects (apron, parking, doorway, inside) vs ps.groundTruth (|d| <= 0.02 H);
+//   the terrain around the lip ring (0.05 / 0.5 / 1 H outside every rect edge, outside the other rects) is <= slab top + 0.02 H and >= slab top - 0.3 H (no gap, nothing poking through; terrain = ps.meshFloorLocal, the drawn mesh height);
+//   a walker crossing the lip from the 4 sides (0.1 H steps, 2 H outside to 2 H inside) never stands lower than the drawn floor - 0.02 H nor higher than + 0.02 H and never falls (air). ──
+async function g27(T, o) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, C = await landStructs(T);
+    if (C.err) return { pass: false, error: C.err, tries: C.tries };
+    var w = C.w, grp = w.group, meshes = [], rc = new THREE.Raycaster(), tmp = mkTmp(THREE), out = { planet: C.node.id.split('.').pop(), checked: C.S.map(function (s) { return s.name; }), kinds: { '7/11': 0, burger: 0, cvs: 0, hut: 0 }, perStruct: [], mesh: [], lip: [], walk: [] }, bad = [];
+    grp.updateMatrixWorld(true);
+    [grp, C.v && C.v.group].forEach(function (g) { if (g) g.traverse(function (m) { if (m.isMesh && !m.isSkinnedMesh && m.geometry && m.geometry.attributes.position && m.geometry.attributes.color && meshes.indexOf(m) < 0) meshes.push(m); }); });
+    var dir = new THREE.Vector3(), org = new THREE.Vector3(), dw = new THREE.Vector3(), hp = new THREE.Vector3();
+    C.S.forEach(function (S) {
+        var e = S.M.elements, ps0 = { worstMesh: 0, worstLip: 0, worstWalk: 0, nMesh: 0, nLip: 0, nWalk: 0, lipGapMax: 0, lipPokeMax: 0 }, k = S.name.charAt(0) === 'h' ? 'hut' : S.name.replace(/#.*/, ''); out.kinds[k]++;
+        // 1. 24 mesh raycasts, spread over the rects (round robin over 3x2 grids; points under a solid box are skipped)
+        var pts = [], gridX = [0.15, 0.5, 0.85, 0.3, 0.7, 0.4, 0.6, 0.1], gridZ = [0.2, 0.8, 0.5, 0.35, 0.65, 0.1, 0.9];
+        for (var gi = 0; gi < 56; gi++) S.rects.forEach(function (q, qi) { if (pts.length >= 24) return; var fx = gridX[gi % 8], fz = gridZ[(gi / 8) | 0]; var x = q.x0 + (q.x1 - q.x0) * fx, z = q.z0 + (q.z1 - q.z0) * fz; if (!inBox(S.boxes, x, z, q.top, 0.4)) pts.push([x, z, q.top, qi]); });
+        for (var pi = 0; pi < pts.length; pi++) {
+            var p = pts[pi]; org.set(p[0], p[2] + 1.0, p[1]).applyMatrix4(S.M).applyMatrix4(grp.matrixWorld); dw.set(e[4], e[5], e[6]).normalize().transformDirection(grp.matrixWorld).negate(); rc.set(org, dw); rc.far = 1e6;
+            var hits = rc.intersectObjects(meshes, false).filter(function (h) {      // a backface (normal pointing along the ray) is invisible from above: skip it
+                if (!h.face) return true; var na = h.object.geometry.attributes.normal, nn = na ? new THREE.Vector3(na.getX(h.face.a), na.getY(h.face.a), na.getZ(h.face.a)) : h.face.normal.clone();      // the shading normal (the soups wind some tops downward and draw them double sided)
+                 if (h.instanceId !== undefined && h.object.isInstancedMesh) { h.object.getMatrixAt(h.instanceId, tmp.inv); nn.transformDirection(tmp.inv); } nn.transformDirection(h.object.matrixWorld); return nn.dot(dw) < 0.2;
+            }); if (!hits.length) { bad.push(S.name + ' no hit @' + p[0].toFixed(1) + ',' + p[1].toFixed(1)); continue; }
+            hp.copy(hits[0].point); grp.worldToLocal(hp); var l = hp.length(), gt = ps.groundTruth(hp.x / l, hp.y / l, hp.z / l), er = (l - gt) / H; ps0.nMesh++;
+            if (Math.abs(er) > ps0.worstMesh) ps0.worstMesh = Math.abs(er); if (Math.abs(er) > 0.02) bad.push(S.name + ' mesh@' + p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' rect' + p[3] + ' ' + er.toFixed(3) + ' H hit=' + (hits[0].object.name || hits[0].object.type) + '/' + (hits[0].object.parent && hits[0].object.parent.name) + ' d=' + (hits[0].distance / H).toFixed(2) + 'H n=' + hits.slice(0, 3).map(function (q) { return (q.object.name || q.object.type) + ':' + (q.distance / H).toFixed(3); }).join(','));
+        }
+        // 2. lip ring: terrain just outside every rect edge that is outside all other rects
+        var mPerH = (function () { var a = new THREE.Vector3(0, 0, 0).applyMatrix4(S.M), b = new THREE.Vector3(0, 0, 1).applyMatrix4(S.M); return a.distanceTo(b); })();      // planet-local length of one structure-local metre
+        S.rects.forEach(function (q, qi) {
+            [0.05, 0.5, 1.0].forEach(function (offH) {
+                var m = offH * H / mPerH;
+                for (var side = 0; side < 4; side++) for (var t = 0; t <= 4; t++) {
+                    var f = t / 4, x, z;
+                    if (side === 0) { x = q.x0 - m; z = q.z0 + (q.z1 - q.z0) * f; } else if (side === 1) { x = q.x1 + m; z = q.z0 + (q.z1 - q.z0) * f; } else if (side === 2) { z = q.z0 - m; x = q.x0 + (q.x1 - q.x0) * f; } else { z = q.z1 + m; x = q.x0 + (q.x1 - q.x0) * f; }
+                    var inOther = S.rects.some(function (r2) { return x >= r2.x0 - 1e-3 && x <= r2.x1 + 1e-3 && z >= r2.z0 - 1e-3 && z <= r2.z1 + 1e-3; }); if (inOther) continue;
+                    dir.set(x, q.top, z).applyMatrix4(S.M); var l2 = dir.length(); dir.multiplyScalar(1 / l2);
+                    var terr = ps.meshFloorLocal(dir.x, dir.y, dir.z), slab = slabPlaneR(THREE, S, q, dir, tmp), gap = (slab - terr) / H; ps0.nLip++;
+                    if (gap > ps0.lipGapMax) ps0.lipGapMax = gap; if (-gap > ps0.lipPokeMax) ps0.lipPokeMax = -gap;
+                    if (gap < -0.02 || gap > 0.3) bad.push(S.name + ' lip rect' + qi + ' side' + side + ' off' + offH + 'H gap ' + gap.toFixed(3) + ' H (terrain ' + (gap < 0 ? 'above' : 'below') + ' slab)');
+                }
+            });
+        });
+        // 3. walk across the lip from the 4 sides of the outermost rect: 0.1 H steps from 2 H outside to 2 H inside
+        var q0 = S.rects.reduce(function (a, r) { return (r.x1 - r.x0) * (r.z1 - r.z0) > (a.x1 - a.x0) * (a.z1 - a.z0) ? r : a; }), cx = (q0.x0 + q0.x1) / 2, cz = (q0.z0 + q0.z1) / 2;
+        for (var side2 = 0; side2 < 4; side2++) for (var u = -2; u <= 2; u += 0.1) {
+            var mm = H / mPerH, x2, z2;
+            if (side2 === 0) { x2 = q0.x0 + u * mm; z2 = cz; } else if (side2 === 1) { x2 = q0.x1 - u * mm; z2 = cz; } else if (side2 === 2) { z2 = q0.z0 + u * mm; x2 = cx; } else { z2 = q0.z1 - u * mm; x2 = cx; }
+            dir.set(x2, q0.top, z2).applyMatrix4(S.M); var l3 = dir.length(); dir.multiplyScalar(1 / l3);
+            if (S.boxes.length && inBox(S.boxes, x2, z2, q0.top, 0.4)) continue;      // the walker is blocked by a wall there; inside is g28
+            var df = drawnFloorOf(THREE, S, dir, tmp), tr = ps.meshFloorLocal(dir.x, dir.y, dir.z), want = Math.max(df, tr);
+            hum.pos.copy(dir).multiplyScalar(want + 0.06 * H); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = true; hum.vv = 0; T.step(14);
+            dir.copy(hum.pos).normalize(); var df2 = drawnFloorOf(THREE, S, dir, tmp), tr2 = ps.meshFloorLocal(dir.x, dir.y, dir.z), w2 = Math.max(df2, tr2), er2 = (hum.hr - w2) / H; ps0.nWalk++;
+            if (Math.abs(er2) > ps0.worstWalk) ps0.worstWalk = Math.abs(er2);
+            if (Math.abs(er2) > 0.02 || hum.air) bad.push(S.name + ' walk side' + side2 + ' u' + u.toFixed(1) + ' ' + er2.toFixed(3) + ' H' + (hum.air ? ' AIR' : ''));
+        }
+        out.perStruct.push({ name: S.name, rects: S.rects.length, mesh: ps0.nMesh, worstMeshH: +ps0.worstMesh.toFixed(4), lip: ps0.nLip, lipSlabAboveTerrainMaxH: +ps0.lipGapMax.toFixed(3), lipTerrainAboveSlabMaxH: +ps0.lipPokeMax.toFixed(3), walk: ps0.nWalk, worstWalkH: +ps0.worstWalk.toFixed(4) });
+    });
+    out.bad = bad.slice(0, 40); out.nBad = bad.length;
+    out.pass = bad.length === 0 && out.kinds['7/11'] >= 1 && C.S.every(function (S, i) { return out.perStruct[i].mesh >= 12; });
+    T.fly();
+    return out;
+}
+tests.g27 = g27;
+
+// ── g28 (B-A15): the inside is real ground. For the 7/11, Burger House, CVS and a hut: walk a 0.5 H grid over the inside floor rect (teleport 0.3 H up so the capsule solver runs, 6 frames): feet within 0.01 H of the drawn floor,
+//   never falls through (feet < floor - 0.01 H) and never ends on top of a shelf / counter / table (feet > floor + 0.01 H). Then cross each doorway line (x across the door, z from 1 H outside to 1 H inside, 0.1 H steps):
+//   the floor under the feet never changes by more than 0.05 H between neighbouring samples. ──
+async function g28(T, o) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, C = await landStructs(T);
+    if (C.err) return { pass: false, error: C.err, tries: C.tries };
+    var tmp = mkTmp(THREE), dir = new THREE.Vector3(), bad = [], out = { planet: C.node.id.split('.').pop(), checked: C.S.map(function (s) { return s.name; }), perStruct: [] }, a0 = new THREE.Vector3(), b0 = new THREE.Vector3();
+    var seenHut = false;
+    C.S.forEach(function (S) {
+        if (S.name.indexOf('hut') === 0) { if (seenHut) return; seenHut = true; }
+        var q = S.rects[0], mPerH = (function () { a0.set(0, 0, 0).applyMatrix4(S.M); b0.set(0, 0, 1).applyMatrix4(S.M); return a0.distanceTo(b0); })(), mm = H / mPerH, step = 0.5 * mm, n = 0, worst = 0, onTop = 0, fell = 0, shelfPts = 0, steps = 0, worstStep = 0;
+        for (var x = q.x0 + step * 0.5; x <= q.x1 - step * 0.4; x += step) for (var z = q.z0 + step * 0.5; z <= q.z1 - step * 0.4; z += step) {
+            var blocked = inBox(S.boxes, x, z, q.top, 0.0); if (blocked) shelfPts++;
+            dir.set(x, q.top, z).applyMatrix4(S.M); var l = dir.length(); dir.multiplyScalar(1 / l);
+            var fl = drawnFloorOf(THREE, S, dir, tmp); if (!(fl > 0)) continue;
+            hum.pos.copy(dir).multiplyScalar(fl + 0.06 * H); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = true; hum.vv = 0; T.step(14);
+            dir.copy(hum.pos).normalize(); var fl2 = drawnFloorOf(THREE, S, dir, tmp), er = (hum.hr - fl2) / H; n++;
+            if (Math.abs(er) > worst) worst = Math.abs(er);
+            if (er > 0.01) { onTop++; if (bad.length < 30) bad.push(S.name + ' ABOVE floor @' + x.toFixed(1) + ',' + z.toFixed(1) + ' +' + er.toFixed(3) + ' H' + (blocked ? ' (inside a solid)' : '')); }
+            else if (er < -0.01 || !(fl2 > 0)) { fell++; if (bad.length < 30) bad.push(S.name + ' BELOW floor @' + x.toFixed(1) + ',' + z.toFixed(1) + ' ' + er.toFixed(3) + ' H'); }
+            else if (hum.air) { fell++; if (bad.length < 30) bad.push(S.name + ' AIR @' + x.toFixed(1) + ',' + z.toFixed(1)); }
+        }
+        // doorway line: front (+z) wall centre; the door is where the registered floor continues out (apron / doorstep): walk x = 0 (hut: doorstep centre) from 1 H outside to 1 H inside
+        var dx0 = (S.rects.length > 1 && S.name.indexOf('hut') === 0) ? (S.rects[1].x0 + S.rects[1].x1) / 2 : 0, dz0 = S.name.indexOf('hut') === 0 ? (S.rects[1].z0 + S.rects[1].z1) / 2 : q.z1, axis = 'z', prev = null, up = 1;
+        if (S.name.indexOf('hut') === 0) { var r1 = S.rects[1], r0 = S.rects[0]; axis = (r1.x1 > r0.x1 + 0.01 || r1.x0 < r0.x0 - 0.01) ? 'x' : 'z'; up = axis === 'x' ? (r1.x1 > r0.x1 + 0.01 ? 1 : -1) : (r1.z1 > r0.z1 + 0.01 ? 1 : -1); dx0 = axis === 'x' ? (up > 0 ? r0.x1 : r0.x0) : (r1.x0 + r1.x1) / 2; dz0 = axis === 'z' ? (up > 0 ? r0.z1 : r0.z0) : (r1.z0 + r1.z1) / 2; }
+        for (var u = 1; u >= -1; u -= 0.1) {      // u = H outside (+) to inside (-)
+            var xx = axis === 'x' ? dx0 + up * u * mm : dx0, zz = axis === 'z' ? dz0 + up * u * mm : dz0;
+            dir.set(xx, q.top, zz).applyMatrix4(S.M); var l5 = dir.length(); dir.multiplyScalar(1 / l5);
+            var fr = Math.max(drawnFloorOf(THREE, S, dir, tmp), ps.meshFloorLocal(dir.x, dir.y, dir.z)); steps++;
+            hum.pos.copy(dir).multiplyScalar(fr + 0.06 * H); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = true; hum.vv = 0; T.step(14);
+            var fy = hum.hr; if (prev !== null) { var dd = Math.abs(fy - prev) / H; if (dd > worstStep) worstStep = dd; if (dd > 0.05) bad.push(S.name + ' door step ' + dd.toFixed(3) + ' H at u=' + u.toFixed(1)); } prev = fy;
+        }
+        out.perStruct.push({ name: S.name, grid: n, worstH: +worst.toFixed(4), above: onTop, below: fell, pointsInsideSolids: shelfPts, doorSamples: steps, worstDoorStepH: +worstStep.toFixed(4) });
+    });
+    out.bad = bad.slice(0, 40); out.nBad = bad.length;
+    out.pass = bad.length === 0 && out.perStruct.length >= 2 && out.perStruct.every(function (s) { return s.grid >= 20; });
+    T.fly();
+    return out;
+}
+tests.g28 = g28;
+
+// ── g29 (W7-T4, 2026-12-27): the RENDERED floor under the feet. At 12 points inside the 7/11, Burger House (if the planet has one), CVS and a hut: put the walker 0.3 H over the drawn floor, let the capsule solver settle it (14 frames),
+//   then raycast the rendered meshes (world group + village group, visible faces only) straight down from 1 H above the FEET and compare the hit radius to hum.hr: max |feet - rendered floor| in H, FAIL above 0.02 H. g27 samples the
+//   mesh against groundTruth from 1 H above the slab; this one measures what the walker stands on against what the eye sees. Also: 16 rays around the edge of the 7/11 apron (floors[2]): rendered apron top - terrain mesh height just outside
+//   = the lip a player sees ("platform off the ground"), reported (max / min / mean in H); informational, not part of pass. ──
+// W4c-T: structures with a KNOWN, owner-assigned B3 floor defect (see TWINK-LOG W4c-T OPEN): their offsets are reported in out.openB3 and do not fail g29. Delete the entry when the owner fixes it.
+var B3_OPEN = {};      // W4d-W: cvs / station deck / station store fixed (bench solids, flat deck slab + painted lines, store group on the deck)
+async function g29(T, o) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, C = await landStructs(T);
+    if (C.err) return { pass: false, error: C.err, tries: C.tries };
+    var w, grp, meshes = [], rc = new THREE.Raycaster(), tmp = mkTmp(THREE), dir = new THREE.Vector3(), org = new THREE.Vector3(), dw = new THREE.Vector3(), hp = new THREE.Vector3(), bad = [];
+    function prep(Cc) {      // W4c-T: one probe pass per landing (starter planet, then a planet that has a Burger House)
+        w = Cc.w; grp = w.group; meshes = []; grp.updateMatrixWorld(true);
+        [grp, Cc.v && Cc.v.group].forEach(function (g) { if (g) { g.updateMatrixWorld(true); g.traverse(function (m) { if (m.isMesh && !m.isSkinnedMesh && m.geometry && m.geometry.attributes.position && m.geometry.attributes.color && meshes.indexOf(m) < 0) meshes.push(m); }); } });
+    }
+    function downHit(o3, d3) {      // first visible-from-above face along d3 (backfaces, normal.dot(ray) >= 0.2, skipped like g27); null when none
+        rc.set(o3, d3); rc.far = 1e6; var hits = rc.intersectObjects(meshes, false);
+        for (var i = 0; i < hits.length; i++) {
+            var h = hits[i], keep = true;
+            if (h.face) { var na = h.object.geometry.attributes.normal, nn = na ? new THREE.Vector3(na.getX(h.face.a), na.getY(h.face.a), na.getZ(h.face.a)) : h.face.normal.clone(); if (h.instanceId !== undefined && h.object.isInstancedMesh) { h.object.getMatrixAt(h.instanceId, tmp.inv); nn.transformDirection(tmp.inv); } nn.transformDirection(h.object.matrixWorld); keep = nn.dot(d3) < 0.2; }
+            if (keep) return h;
+        }
+        return null;
+    }
+    var out = { planet: C.node.id.split('.').pop(), checked: [], perStruct: [], floorWorstH: 0, lip: null, openB3: [] }, openB3 = out.openB3, seenHut = false;
+    function probeC(C) { prep(C); seenHut = false; C.S.forEach(function (S) {
+        if (S.name.indexOf('hut') === 0) { if (seenHut) return; seenHut = true; }
+        var q = S.rects[0], mPerH = (function () { var a = new THREE.Vector3(0, 0, 0).applyMatrix4(S.M), b = new THREE.Vector3(0, 0, 1).applyMatrix4(S.M); return a.distanceTo(b); })(), mm = H / mPerH;
+        var pts = [], gx = [0.2, 0.8, 0.5, 0.35, 0.65, 0.1, 0.9, 0.5, 0.25, 0.75, 0.4, 0.6], gz = [0.3, 0.7, 0.5, 0.15, 0.85, 0.5, 0.4, 0.9, 0.6, 0.2, 0.75, 0.1];
+        for (var ge = 0; ge < 12; ge++) { gx.push(0.08 + 0.84 * ((ge * 0.618 + 0.13) % 1)); gz.push(0.08 + 0.84 * ((ge * 0.7549 + 0.41) % 1)); }      // W4c-T: 24 points (burger / cvs lose half to counters + shelves; the rule is >= 9 measured)
+        for (var gi = 0; gi < 24; gi++) { var x = q.x0 + (q.x1 - q.x0) * gx[gi], z = q.z0 + (q.z1 - q.z0) * gz[gi]; pts.push([x, z]); }
+        var worst = 0, n = 0, skipped = 0, worstAt = '', hitNames = {};
+        pts.forEach(function (p) {
+            if (inBox(S.boxes, p[0], p[1], q.top, 0.4)) { skipped++; return; }      // under a shelf / counter / wall: not a floor point
+            dir.set(p[0], q.top, p[1]).applyMatrix4(S.M); var l = dir.length(); dir.multiplyScalar(1 / l); var fl = drawnFloorOf(THREE, S, dir, tmp); if (!(fl > 0)) { skipped++; return; }
+            hum.pos.copy(dir).multiplyScalar(fl + 0.3 * H); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = true; hum.vv = 0; T.step(14);
+            dir.copy(hum.pos).normalize(); var feet = hum.hr;
+            org.copy(dir).multiplyScalar(feet + H).applyMatrix4(grp.matrixWorld); dw.copy(dir).negate().transformDirection(grp.matrixWorld);
+            var hit = downHit(org, dw); if (!hit) { bad.push(S.name + ' no rendered floor under feet @' + p[0].toFixed(1) + ',' + p[1].toFixed(1)); return; }
+            hp.copy(hit.point); grp.worldToLocal(hp); var er = (feet - hp.length()) / H; n++; var nm = (hit.object.name || hit.object.type) + '/' + ((hit.object.parent && hit.object.parent.name) || ''); hitNames[nm] = (hitNames[nm] || 0) + 1;
+            if (Math.abs(er) > worst) { worst = Math.abs(er); worstAt = p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm; }
+            if (Math.abs(er) > 0.02) (B3_OPEN[S.name.replace(/#\d+$/, '')] ? openB3 : bad).push(S.name + ' feet-vs-rendered @' + p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm);
+        });
+        out.checked.push(S.name); if (worst > out.floorWorstH) out.floorWorstH = worst;
+        out.perStruct.push({ name: S.name, points: n, skippedUnderSolids: skipped, worstH: +worst.toFixed(4), worstAt: worstAt, hit: hitNames });
+        if (S.name.indexOf('7/11') === 0 && S.rects.length >= 3 && !out.lip) {      // W3-L: 16 rays around the apron (floors[2]) edge + 8 around each parking slab (floors[3..5]); apron and slabs share the ONE lip rule
+            function edgeLip(rc2, ri, nRay) {
+                var per = 2 * ((rc2.x1 - rc2.x0) + (rc2.z1 - rc2.z0)), same = [], step = [], rows = [], wx = rc2.x1 - rc2.x0, wz = rc2.z1 - rc2.z0;
+                for (var k = 0; k < nRay; k++) {
+                    var s0 = (k + 0.5) / nRay * per, ex, ez, nx = 0, nz = 0;      // walk the perimeter: z0 edge, x1 edge, z1 edge, x0 edge
+                    if (s0 < wx) { ex = rc2.x0 + s0; ez = rc2.z0; nz = -1; } else if (s0 < wx + wz) { ex = rc2.x1; ez = rc2.z0 + (s0 - wx); nx = 1; } else if (s0 < 2 * wx + wz) { ex = rc2.x1 - (s0 - wx - wz); ez = rc2.z1; nz = 1; } else { ex = rc2.x0; ez = rc2.z1 - (s0 - 2 * wx - wz); nx = -1; }
+                    var inX = ex - nx * 0.15 * mm, inZ = ez - nz * 0.15 * mm, outX = ex + nx * 0.15 * mm, outZ = ez + nz * 0.15 * mm;      // 0.15 H inside the edge (drawn top) and 0.15 H outside (terrain)
+                    if (S.rects.some(function (r2, r2i) { return r2i !== ri && outX >= r2.x0 && outX <= r2.x1 && outZ >= r2.z0 && outZ <= r2.z1; })) continue;      // that side meets the building / another slab
+                    dir.set(inX, rc2.top, inZ).applyMatrix4(S.M); var l1 = dir.length(); dir.multiplyScalar(1 / l1);
+                    org.copy(dir).multiplyScalar(l1 + H).applyMatrix4(grp.matrixWorld); dw.copy(dir).negate().transformDirection(grp.matrixWorld);
+                    var ah = downHit(org, dw); if (!ah) continue; hp.copy(ah.point); grp.worldToLocal(hp); var topIn = hp.length();
+                    var terrIn = ps.meshFloorLocal(dir.x, dir.y, dir.z);      // SAME point: drawn top - terrain mesh at that very spot (the skin / slab offset itself)
+                    dir.set(outX, rc2.top, outZ).applyMatrix4(S.M); var l2 = dir.length(); dir.multiplyScalar(1 / l2); var terrOut = ps.meshFloorLocal(dir.x, dir.y, dir.z);      // 0.3 H away (informational: includes the pad-plane slope)
+                    same.push((topIn - terrIn) / H); step.push((topIn - terrOut) / H); rows.push([+ex.toFixed(1), +ez.toFixed(1), +((topIn - terrIn) / H).toFixed(3), +((topIn - terrOut) / H).toFixed(3)]);
+                }
+                if (!same.length) return { rays: 0, note: 'no free edge sampled' };
+                var mx = Math.max.apply(0, same), mn = Math.min.apply(0, same);
+                return { rays: same.length, maxH: +mx.toFixed(3), minH: +mn.toFixed(3), meanH: +(same.reduce(function (a, b) { return a + b; }, 0) / same.length).toFixed(3), stepMaxH: +Math.max.apply(0, step).toFixed(3), rows: rows };
+            }
+            out.lip = edgeLip(S.rects[2], 2, 16); out.parkLip = [];
+            for (var pk = 3; pk < S.rects.length && pk < 6; pk++) out.parkLip.push(edgeLip(S.rects[pk], pk, 8));
+            if (out.lip.rays && out.lip.maxH > 0.02) bad.push('apron lip ' + out.lip.maxH + ' H (same-point drawn top - terrain, limit 0.02)');
+            out.parkLip.forEach(function (pl, pi) { if (pl.rays && pl.maxH > 0.02) bad.push('parking slab ' + pi + ' lip ' + pl.maxH + ' H (same-point drawn top - terrain, limit 0.02)'); });
+        }
+    }); }
+    probeC(C);
+    if (!C.S.some(function (S) { return S.name === 'burger'; })) {      // Burger House is on other planets only: land on the first one that has it
+        T.fly(); var C2 = await landStructs(T, 'burger');
+        if (C2.err) bad.push('burger: ' + C2.err + ' ' + JSON.stringify(C2.tries)); else { out.burgerPlanet = C2.node.id.split('.').pop(); probeC(C2); }
+    }
+    T.fly();
+    await g29Hub(T, out, bad);
+    await g29Station(T, out, bad);
+    out.bad = bad.slice(0, 40); out.nBad = bad.length; out.nOpenB3 = openB3.length; out.floorWorstH = +out.floorWorstH.toFixed(4);
+    out.pass = bad.length === 0 && out.perStruct.length >= 2 && out.perStruct.every(function (s) { return s.points >= 6; }) && out.perStruct.some(function (s) { return s.name === 'burger'; }) && out.perStruct.some(function (s) { return s.name.indexOf('hub') === 0; }) && out.perStruct.some(function (s) { return s.name === 'station deck'; }) && out.perStruct.some(function (s) { return s.name === 'station store'; });
+    T.fly();
+    return out;
+}
+tests.g29 = g29;
+// W4c-T (B3): the same feet-vs-rendered-mesh rule for the hub dungeon rooms, the station deck and the station store.
+// Hub: units are hub-local METRES (H = 1.75 m); feet = HB.p.y after the foot solver (floorAt); the ray starts 1 m above the feet inside the room.
+async function g29Hub(T, out, bad) {
+    var ship = T.ship, THREE = T.THREE, i, ni, HB = null, tries = [], nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); });
+    for (ni = 0; ni < nodes.length && ni < 10 && !HB; ni++) {
+        var node = nodes[ni]; await T.pause(); T.fly(); T.near(node);
+        var d = T.landDir(node); if (!d) { tries.push(node.id + ': no land dir'); continue; }
+        T.hoverAt(node, d, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+        for (i = 0; i < 700 && ship.gmode !== 'landed'; i++) T.step(1);
+        T.step(180); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+        if (ship.gmode !== 'foot') { tries.push(node.id + ': not on foot'); continue; }
+        var sp = ship.dbg.planetSpec(); if (!(sp && sp.spec && JSON.stringify(sp.spec).indexOf('hub') >= 0)) { tries.push(node.id + ': no hub'); T.fly(); continue; }
+        T.step(120);
+        for (i = 0; i < 60 && !(ship.hub.raw && ship.hub.raw.in); i++) { try { ship.hub.enter(); } catch (e) { /* retry */ } T.step(5); await T.pause(); }
+        if (ship.hub.raw && ship.hub.raw.in) HB = ship.hub.raw; else { tries.push(node.id + ': hub not entered'); T.fly(); }
+    }
+    if (!HB) { bad.push('hub: not entered ' + JSON.stringify(tries)); return; }
+    var I = HB.hub.interior, grp = HB.hub.group, HM = 1.75, rc = new THREE.Raycaster(), meshes = [], org = new THREE.Vector3(), dw = new THREE.Vector3(), hp = new THREE.Vector3(), rooms = I.rooms;
+    grp.updateWorldMatrix(true, true); grp.traverse(function (m) { if (m.isMesh && !m.isSkinnedMesh && m.geometry && m.geometry.attributes.position) meshes.push(m); });
+    var per = {}, tot = 0;
+    rooms.forEach(function (rm, ri) {
+        if (ri >= 8) return; var bx = rm.box, worst = 0, n = 0, worstAt = '', hits = {}, gi, gj;
+        for (gi = 0; gi < 3; gi++) for (gj = 0; gj < 3; gj++) {
+            var x = bx.min[0] + (bx.max[0] - bx.min[0]) * (0.2 + 0.3 * gi), z = bx.min[2] + (bx.max[2] - bx.min[2]) * (0.2 + 0.3 * gj), fy = I.floorAt([x, bx.min[1] + 0.1, z]);
+            if (fy == null) continue;
+            HB.p.set(x, fy, z); HB.air = false; HB.vy = 0; T.step(14); var feet = HB.p.y;
+            org.set(HB.p.x, feet + 1, HB.p.z).applyMatrix4(grp.matrixWorld); dw.set(0, -1, 0).transformDirection(grp.matrixWorld);
+            rc.set(org, dw); rc.far = 1e6; var hh = rc.intersectObjects(meshes, false), hit = null, k;
+            for (k = 0; k < hh.length && !hit; k++) hit = hh[k].object.name === 'hub-ceiling' ? null : hh[k];      // hub stone is DoubleSide and its floor winding faces down: no facing filter, the first drawn surface under the head is the floor (ceiling skipped)
+            if (!hit) { bad.push('hub ' + rm.id + ' no rendered floor under feet @' + x.toFixed(1) + ',' + z.toFixed(1)); continue; }
+            hp.copy(hit.point); grp.worldToLocal(hp); var er = (feet - hp.y) / HM; n++; var nm = hit.object.name || hit.object.type; hits[nm] = (hits[nm] || 0) + 1;
+            if (Math.abs(er) > worst) { worst = Math.abs(er); worstAt = x.toFixed(1) + ',' + z.toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm; }
+            if (Math.abs(er) > 0.02) bad.push('hub ' + rm.id + ' feet-vs-rendered @' + x.toFixed(1) + ',' + z.toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + nm);
+        }
+        out.perStruct.push({ name: 'hub room ' + rm.id + ' (' + rm.kind + ')', points: n, skippedUnderSolids: 0, worstH: +worst.toFixed(4), worstAt: worstAt, hit: hits }); tot += n;
+    });
+    out.hubPoints = tot; out.hubWorstH = +Math.max.apply(0, out.perStruct.filter(function (s) { return s.name.indexOf('hub') === 0; }).map(function (s) { return s.worstH; })).toFixed(4);
+    out.perStruct.push({ name: 'hub', points: tot, worstH: out.hubWorstH }); try { ship.hub.exit && ship.hub.exit(); } catch (e) { /* leave */ }
+    T.fly();
+}
+// Station: dock (gotoStation + Z), then deck points (open hangar) and the station store floor rects. The deck is flat: sk.hp.y = 0 station-local (sfootStep clamps p.y <= 0 to 0), checked once against hum.w.
+function bnd0(S, k) { return S.deck.bounds[k].toArray().map(function (x) { return +x.toFixed(3); }); }
+async function g29Station(T, out, bad) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), i, S = ship.station;
+    if (!S || !S.group) { bad.push('station: none'); return; }
+    T.fly(); ship.dbg.gotoStation(); T.step(12); T.kd('KeyZ'); T.ku('KeyZ');
+    for (i = 0; i < 1500 && ship.gmode !== 'sfoot'; i++) T.step(1);
+    if (ship.gmode !== 'sfoot') { bad.push('station: did not dock (gmode ' + ship.gmode + ')'); T.fly(); return; }
+    T.step(120);
+    var grp = S.group, meshes = [], rc = new THREE.Raycaster(), org = new THREE.Vector3(), dw = new THREE.Vector3(), hp = new THREE.Vector3(), hum = ship._g.hum;
+    grp.updateMatrixWorld(true); grp.traverse(function (m) { if (m.isMesh && !m.isSkinnedMesh && m.visible && m.geometry && m.geometry.attributes.position && !(m.material && m.material.transparent && m.material.opacity < 0.5)) meshes.push(m); });
+    var Hs = hum.obj.group.scale.x / L, fl = S.toLocal(hum.w, new THREE.Vector3()), gs = grp.matrixWorld.getMaxScaleOnAxis();
+    out.stBounds = [bnd0(S, 'min'), bnd0(S, 'max')]; out.stationFeetY = +fl.y.toFixed(4); out.stationH = +Hs.toFixed(3);
+    if (Math.abs(fl.y) > 0.02 * Hs) bad.push('station: docked feet at y ' + fl.y.toFixed(3) + ' (station-local), flat deck expects 0');
+    function down(x, z) {
+        org.set(x, Hs, z).applyMatrix4(grp.matrixWorld); dw.set(0, -1, 0).transformDirection(grp.matrixWorld);
+        rc.set(org, dw); rc.far = 1e9; var hh = rc.intersectObjects(meshes, false), k;
+        for (k = 0; k < hh.length; k++) { var h = hh[k], keep = true; if (h.face) { var nn = h.face.normal.clone().transformDirection(h.object.matrixWorld); keep = nn.dot(dw) < 0.2; } if (keep) { hp.copy(h.point); grp.worldToLocal(hp); return { y: hp.y, nm: h.object.name || h.object.type }; } }
+        return null;
+    }
+    function blocked(x, z) { var wl = S.deck.walls || [], j; for (j = 0; j < wl.length; j++) { var b = wl[j]; if (x >= b.min.x - 0.3 * Hs && x <= b.max.x + 0.3 * Hs && z >= b.min.z - 0.3 * Hs && z <= b.max.z + 0.3 * Hs && b.max.y > 0.05 * Hs && b.min.y < 1.5 * Hs) return true; } return false; }
+    function probe(label, pts) {
+        var worst = 0, n = 0, sk = 0, at = '', hits = {};
+        pts.forEach(function (p) {
+            if (blocked(p[0], p[1])) { sk++; return; }
+            var h = down(p[0], p[1]); if (!h) { bad.push(label + ' no rendered floor @' + p[0].toFixed(1) + ',' + p[1].toFixed(1)); return; }
+            var er = (0 - h.y) / Hs; n++; (out.stPts = out.stPts || []).push([label, +p[0].toFixed(2), +p[1].toFixed(1), +er.toFixed(3), h.nm]); hits[h.nm] = (hits[h.nm] || 0) + 1;
+            if (Math.abs(er) > worst) { worst = Math.abs(er); at = p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + h.nm; }
+            if (Math.abs(er) > 0.02) (B3_OPEN[label] ? out.openB3 : bad).push(label + ' feet-vs-rendered @' + p[0].toFixed(1) + ',' + p[1].toFixed(1) + ' ' + er.toFixed(3) + ' H hit=' + h.nm);
+        });
+        out.perStruct.push({ name: label, points: n, skippedUnderSolids: sk, worstH: +worst.toFixed(4), worstAt: at, hit: hits });
+    }
+    var bnd = S.deck.bounds, deck = [], gx = [0.15, 0.5, 0.85, 0.3, 0.7], gz = [0.2, 0.45, 0.7, 0.9, 0.55, 0.1, 0.35, 0.8], gi;
+    for (gi = 0; gi < 16; gi++) deck.push([bnd.min.x + (bnd.max.x - bnd.min.x) * gx[gi % 5], bnd.min.z + (bnd.max.z - bnd.min.z) * gz[gi % 8]]);
+    probe('station deck', deck);
+    var st = S.interior.stores[0], sI = st && st.interior, spts = [];
+    if (sI && sI.floors && sI.floors.length) {      // store-local floor rects -> station-local through the store group matrix (the one the deck colliders use)
+        var M = null; grp.traverse(function (m) { if (!M && m.name && m.type === 'Group' && m.parent === grp && m.rotation.y && m.scale.x !== 1) M = m.matrix; });
+        var mat = (sI.matrix && sI.matrix.elements) ? sI.matrix : M;
+        var q = sI.floors[0], v = new THREE.Vector3(), fx = [0.2, 0.5, 0.8, 0.35, 0.65, 0.5, 0.15, 0.85, 0.5, 0.3], fz = [0.3, 0.5, 0.7, 0.8, 0.2, 0.9, 0.6, 0.4, 0.1, 0.55];
+        for (gi = 0; gi < 10; gi++) { v.set(q.x0 + (q.x1 - q.x0) * fx[gi], q.top, q.z0 + (q.z1 - q.z0) * fz[gi]); if (mat) v.applyMatrix4(mat.isMatrix4 ? mat : new THREE.Matrix4().fromArray(mat.elements)); spts.push([v.x, v.z]); }
+        out.stationStoreRect = [+q.x0.toFixed(2), +q.x1.toFixed(2), +q.z0.toFixed(2), +q.z1.toFixed(2), +q.top.toFixed(3)];
+    }
+    if (spts.length) probe('station store', spts); else bad.push('station store: no floor rects on stores[0].interior');
+    ship.dbg.gotoShip(); T.step(20); T.kd('KeyZ'); T.ku('KeyZ'); for (i = 0; i < 700 && ship.gmode !== 'fly'; i++) T.step(1);      // launch and park in empty space: a later test in the same page (g10 near()) must not start docked beside the station
+    T.fly(); T.clearSpace();
+}
+
+
+// ── g30 (W7-T6, 2026-12-27): props vs structures. The prop generators need WebGL (InstancedMesh shaders), so this runs in the browser: for up to `o.seeds` (default 20) reachable rocky/lush planets (one planet = one seed: the rock lattice
+//   is hashed from nodeSeed), land, build the village, and read the streamed rock instances (ps.rockLocal: planet-local centre + size) around the pad, the village centre and the 7/11. Violation = a rock CENTRE
+//   (a) inside any structure footprint (7/11 floor rects incl. apron, Burger House, CVS, hut floors, each + 1 H), (b) inside a pad flat disc (ps.padsInfo flatL), (c) within 1 H (+ half the ribbon width) of a village path
+//   (plaza ring r = 7 and the ribbon from the ring to every door). Reported per planet; the A2 rule is "zero", today's seedRocks only rejects nearPad(3 L), so the expected result is non-zero: pass = the probe ran, not that it is clean. ──
+async function g30(T, o) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, rows = [], tries = [];
+    var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); });
+    nodes.sort(function (a, b) { return (a.id.indexOf('metagor') >= 0 ? -1 : 0) - (b.id.indexOf('metagor') >= 0 ? -1 : 0); });
+    var want = (o && o.seeds) || 20, p = new THREE.Vector3(), q = new THREE.Vector3(), inv = new THREE.Matrix4(), tot = { rocks: 0, inFootprint: 0, underPad: 0, onPath: 0 };
+    for (var ni = 0; ni < nodes.length && rows.length < want; ni++) {
+        var node = nodes[ni]; try {
+            await T.pause(); T.fly(); T.near(node);
+            var d = T.landDir(node); if (!d) { tries.push(node.id + ': no land dir'); continue; }
+            T.hoverAt(node, d, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+            for (var i = 0; i < 700 && ship.gmode !== 'landed'; i++) T.step(1);
+            T.step(180); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+            if (ship.gmode !== 'foot') { tries.push(node.id + ': not on foot'); continue; }
+        } catch (e) { tries.push(node.id + ': ' + String(e.message).slice(0, 60)); try { T.fly(); } catch (e2) { /* next */ } continue; }
+        T.step(120); var hasV = false; try { hasV = !!ship.village.make(); } catch (e3) { /* no village here */ } T.step(240);
+        var w = ship._g.world(), v = ship.village.v, fps = [], seen = {}, vis = [], R = ps.radius;
+        function addFp(name, M, rects) { if (M && rects && rects.length) { var e = M.elements; a0.set(0, 0, 0).applyMatrix4(M); b0.set(0, 0, 1).applyMatrix4(M); fps.push({ name: name, M: M, mPerH: a0.distanceTo(b0), rects: rects }); } }
+        var a0 = new THREE.Vector3(), b0 = new THREE.Vector3();
+        (w.stores || []).forEach(function (st, k) { var I = st.interior; if (I && I.floors && I.floors.length) addFp('7/11#' + k, I.matrix, I.floors); });
+        if (w.burgerHouse && w.burgerHouse.floors) addFp('burger', w.burgerHouse.matrix, w.burgerHouse.floors);
+        if (w.cvs && w.cvs.floors) addFp('cvs', w.cvs.matrix, w.cvs.floors);
+        if (v && v.solid && v.solid.floors) for (var hi = 0; hi < v.solid.floors.length; hi++) addFp('hut' + hi, v.solid.m, [v.solid.floors[hi]]);
+        // stand at three places so the streamed rock window (130 L around the walker) covers the pad, the village and the stores
+        var spots = [hum.pos.clone()];
+        if (hasV && v) { var vc = new THREE.Vector3(); v.toParent(new THREE.Vector3(0, 0, 0), vc); spots.push(vc); }
+        (w.stores || []).forEach(function (st) { if (st.interior) spots.push(new THREE.Vector3(0, 0, 0).applyMatrix4(st.interior.matrix)); });
+        if (w.cvs) spots.push(w.cvs.pos.clone()); if (w.burgerHouse) spots.push(w.burgerHouse.pos.clone());
+        var rk = new THREE.Vector3(), pads = ps.padsInfo(), row = { planet: node.id.split('.').pop(), structures: fps.map(function (f) { return f.name; }), village: hasV, rocks: 0, inFootprint: 0, underPad: 0, onPath: 0, nearestFootprintH: 1e9, examples: [] };
+        spots.forEach(function (sp0) {
+            var dd = sp0.clone().normalize(); hum.pos.copy(dd).multiplyScalar(Math.max(ps.groundTruth(dd.x, dd.y, dd.z), 1e-6) + 0.1 * H); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = true; hum.vv = 0; T.step(40);
+            for (var ri = 0; ri < ps.rockCount(); ri++) {
+                var rr = ps.rockLocal(ri, rk); if (rr < 0) continue; var key = Math.round(rk.x / L) + ',' + Math.round(rk.y / L) + ',' + Math.round(rk.z / L); if (seen[key]) continue; seen[key] = 1; row.rocks++;
+                var why = '';
+                for (var fi = 0; fi < fps.length && !why; fi++) {
+                    var F = fps[fi], m = H / F.mPerH; inv.copy(F.M).invert(); q.copy(rk).applyMatrix4(inv);
+                    for (var qi = 0; qi < F.rects.length; qi++) {
+                        var rc = F.rects[qi], dxr = Math.max(rc.x0 - q.x, 0, q.x - rc.x1), dzr = Math.max(rc.z0 - q.z, 0, q.z - rc.z1), dH = Math.hypot(dxr, dzr) / m; if (dH < row.nearestFootprintH) row.nearestFootprintH = dH;      // sensitivity check: how close does any rock get (H)
+                        if (!why && q.x >= rc.x0 - m && q.x <= rc.x1 + m && q.z >= rc.z0 - m && q.z <= rc.z1 + m) { why = 'footprint ' + F.name; row.inFootprint++; }
+                    }
+                }
+                if (!why) for (var pi = 0; pi < pads.length; pi++) { var pa = pads[pi], ang = Math.acos(Math.max(-1, Math.min(1, rk.clone().normalize().dot(pa.d)))); if (ang * R <= pa.flatL * L) { why = 'pad disc'; row.underPad++; break; } }
+                if (!why && hasV && v) {
+                    v.toLocal(rk, q); var mmv = (function () { var x0 = new THREE.Vector3(), x1 = new THREE.Vector3(0, 0, 1); v.toParent(new THREE.Vector3(0, 0, 0), x0); v.toParent(x1, x1); return H / x0.distanceTo(x1); })(), rr2 = Math.hypot(q.x, q.z), near = Math.abs(rr2 - 7) <= mmv + 1.0;
+                    if (!near) for (var hj = 0; hj < v.huts.length && !near; hj++) {
+                        var fr = v.huts[hj].door.front, fl = Math.hypot(fr[0], fr[1]) || 1, ax = fr[0] / fl * 7, az = fr[1] / fl * 7, bx = fr[0] - ax, bz = fr[1] - az, len2 = bx * bx + bz * bz || 1, tt = Math.max(0, Math.min(1, ((q.x - ax) * bx + (q.z - az) * bz) / len2));
+                        near = Math.hypot(q.x - (ax + bx * tt), q.z - (az + bz * tt)) <= mmv + 0.95;
+                    }
+                    if (near) { why = 'village path'; row.onPath++; }
+                }
+                if (why && row.examples.length < 3) row.examples.push(why + ' @' + (rk.length() / L).toFixed(0) + ' L r=' + (rr / L).toFixed(1) + ' L');
+            }
+        });
+        tot.rocks += row.rocks; tot.inFootprint += row.inFootprint; tot.underPad += row.underPad; tot.onPath += row.onPath; row.nearestFootprintH = +row.nearestFootprintH.toFixed(2); row.violations = row.inFootprint + row.underPad + row.onPath; rows.push(row);
+        T.fly();
+    }
+    var res = { planets: rows.length, perSeed: rows, total: tot, violations: tot.inFootprint + tot.underPad + tot.onPath, seedsWithViolations: rows.filter(function (r) { return r.violations > 0; }).length, tries: tries };
+    res.note = 'A2 target is 0 violations per seed; pass here only means the probe ran (>= 1 planet with structures and rocks sampled)';
+    res.pass = rows.length >= 1 && rows.some(function (r) { return r.rocks > 0 && r.structures.length > 0; });
+    return res;
+}
+tests.g30 = g30;
+
+// ── g31 (W3-L, W2-P OPEN 2): ground contrast at noon. Landed on the starter planet, sun pinned high (sunElev 0.9), 8 headings from the pad: rendered pixels of the near ground (<= 30 L) are split into PLAIN (within 0.6 H of the standing
+//   height) and HILL (> 4 H above it) by the terrain height under each pixel (ray march against ps.meshFloorLocal). Lab distance between the two mean colours / Lab distance of the planet's two materials (a vs a 0.9-mixed to b)
+//   must be >= 0.6 (GATE since 2026-12-30: pass = met; a skipped probe still passes). Needs real pixels (`--render`); a black readback (headless without --render) skips with pass = true. Reports the numbers before / after any fog or ramp change. ──
+async function g31(T, o) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, cam = T.engine.camera, C = await landStructs(T);
+    if (C.err) return { pass: false, error: C.err, tries: C.tries };
+    var gen = await import('./ship-planet-gen.js'), el = T.engine.renderer.domElement, cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+    var node = ps.active, q = new THREE.Quaternion(), org = new THREE.Vector3(), d = new THREE.Vector3(), p = new THREE.Vector3(), v = new THREE.Vector3(), plain = [], hill = [], black = 0, seen = 0;
+    ps.sunElev = 0.9; T.step(60);
+    var up = hum.pos.clone().normalize(), base = new THREE.Vector3().crossVectors(up, new THREE.Vector3(0, 1, 0.01)).normalize();
+    for (var hd = 0; hd < 8; hd++) {
+        hum.hf.copy(base).applyAxisAngle(up, hd * Math.PI / 4); hum.face.copy(hum.hf); hum.pitch = 0.1; T.step(30);
+        T.step(1); cv.width = el.width; cv.height = el.height; cx.drawImage(el, 0, 0);      // same task as the render: the drawing buffer is still valid
+        cam.updateMatrixWorld(true); cam.updateProjectionMatrix(); q.copy(node.mesh.quaternion).invert(); org.copy(cam.position).sub(node.anchor.position).applyQuaternion(q);
+        for (var iy = -0.95; iy <= 0.45; iy += 0.05) for (var ix = -0.9; ix <= 0.9; ix += 0.06) {
+            v.set(ix, iy, 0.5).unproject(cam).sub(cam.position).normalize(); d.copy(v).applyQuaternion(q);
+            for (var t = 0.5 * L; t < 30 * L; t += 0.25 * L) {
+                p.copy(org).addScaledVector(d, t); var r = p.length(), g = ps.meshFloorLocal(p.x / r, p.y / r, p.z / r);
+                if (r > g) continue;
+                var hh = (g - hum.hr) / H, px = Math.round((ix + 1) / 2 * (el.width - 1)), py = Math.round((1 - iy) / 2 * (el.height - 1)), c = cx.getImageData(px, py, 1, 1).data; seen++;
+                if (c[0] + c[1] + c[2] === 0) { black++; break; }
+                if (Math.abs(hh) < 0.6) plain.push(c); else if (hh > 4) hill.push(c);
+                break;
+            }
+        }
+    }
+    var res = { planet: C.node.id.split('.').pop(), samples: seen, plain: plain.length, hill: hill.length };
+    if (!seen || black > seen * 0.9) { res.pass = true; res.skipped = 'black readback (run with --render)'; T.fly(); return res; }
+    function mean(a) { var s = [0, 0, 0]; a.forEach(function (c) { s[0] += c[0]; s[1] += c[1]; s[2] += c[2]; }); return s.map(function (x) { return x / a.length; }); }
+    function hex2(a) { return (Math.round(a[0]) << 16) | (Math.round(a[1]) << 8) | Math.round(a[2]); }
+    if (plain.length < 20 || hill.length < 20) { res.pass = true; res.skipped = 'no hill (> 4 H) within 30 L in 8 headings'; T.fly(); return res; }
+    var m = ps.materials(), mixed = (function () { var a = m.a, b = m.b, k = 0.9, r = ((a >> 16) & 255) * (1 - k) + ((b >> 16) & 255) * k, gg = ((a >> 8) & 255) * (1 - k) + ((b >> 8) & 255) * k, bb = (a & 255) * (1 - k) + (b & 255) * k; return hex2([r, gg, bb]); })();
+    res.renderedDE = +gen.labDist(hex2(mean(plain)), hex2(mean(hill))).toFixed(2); res.materialDE = +gen.labDist(m.a, mixed).toFixed(2); res.ratio = +(res.renderedDE / res.materialDE).toFixed(3);
+    res.plainRGB = mean(plain).map(Math.round); res.hillRGB = mean(hill).map(Math.round);
+    res.target = 0.6; res.met = res.ratio >= 0.6; res.pass = res.met;      // gate (D1b 2026-12-30): PATCH_FRAG pushes hills (relief over the pad datum) into material b; 0.44 before, 0.70 after
+    ps.sunElev = null; T.fly();
+    return res;
+}
+tests.g31 = g31;
+
+// ── gF4 (B-A19 / D07 feel gates). 60 fps frames (dt 1/60). On foot beside the ship on the village planet:
+//   walk: W down -> |v| > 0 within 2 frames; W up from full speed -> |v| < 0.05 H/s within 6 frames; jump: Space -> airborne within 1 frame.
+//   jetpack: Space held 0.5 s -> climbing >= 1 H/s by frame 12, then released -> vv <= 0 within 10 frames; peak climb + horizontal speed logged (H/s);
+//   roof edge: 2 s standing half over the 7/11 roof edge -> vertical range <= 0.05 H, then 2 s of burn from there: no downward reversal > 0.05 H, capsule centre never inside a wall box.
+//   camera: FOV read from the camera every frame through walk -> jet -> landing -> indoor teleport: always inside js/ship-fov.js fovRange, the blend monotone, 90 % settled <= 0.4 s (reported). ──
+async function gF4(T, o) {
+    var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), hum = ship._g.hum, cam = T.engine.camera, dt = 1 / 60, res = { pass: true, fail: [] }, i, f;
+    var C = await landStructs(T);
+    if (C.err) return { pass: false, error: C.err, tries: C.tries };
+    var fovMod = await import('./ship-fov.js'), base = 42, lo = Math.min(base, fovMod.FOV_FOOT) - 0.02, hi = Math.max(fovMod.FOV_FLY_CAP, fovMod.FOV_FOOT + fovMod.FOV_INDOOR_ADD) + 0.02, fovBad = 0, fovMin = 1e9, fovMax = -1e9;
+    function bad(why) { res.pass = false; if (res.fail.length < 12) res.fail.push(why); }
+    function fr(n) { for (var k = 0; k < n; k++) { T.step(1, dt); var fv = cam.fov; if (fv < fovMin) fovMin = fv; if (fv > fovMax) fovMax = fv; if (!(fv >= lo && fv <= hi)) fovBad++; } }
+    var pv = new THREE.Vector3(), pp = new THREE.Vector3();
+    function speed() { var s = pv.copy(hum.pos).sub(pp).length() / dt / H; pp.copy(hum.pos); return s; }
+    function hspeed() { pv.copy(hum.pos).sub(pp); pp.copy(hum.pos); var up = pp.clone().normalize(), vu = pv.dot(up); pv.addScaledVector(up, -vu); return pv.length() / dt / H; }
+    T.clearKeys(); fr(90); pp.copy(hum.pos);
+    // walk start / stop
+    T.kd('KeyW'); var wf = -1; for (f = 1; f <= 8; f++) { fr(1); if (speed() > 0.01 && wf < 0) wf = f; }
+    for (i = 0; i < 40; i++) { fr(1); speed(); }
+    var vFull = pv.length() / dt / H; T.ku('KeyW'); var sf = -1; for (f = 1; f <= 30; f++) { fr(1); if (speed() < 0.05 && sf < 0) { sf = f; break; } }
+    res.walk = { startFrames: wf, vFull_Hs: +vFull.toFixed(2), stopFrames: sf }; if (!(wf > 0 && wf <= 2)) bad('walk start ' + wf); if (!(sf > 0 && sf <= 6)) bad('walk stop ' + sf);
+    fr(20);
+    // jump
+    T.kd('Space'); fr(1); var jf = hum.air ? 1 : 0; res.jump = { airAfter1: !!jf }; if (!jf) bad('jump not airborne after 1 frame'); T.ku('Space'); for (i = 0; i < 200 && hum.air; i++) fr(1); fr(20);
+    // jetpack: hold 0.5 s
+    T.kd('KeyW'); T.kd('Space'); pp.copy(hum.pos); var climb12 = 0, peakUp = 0, peakH = 0, alt0 = hum.hr;
+    for (f = 1; f <= 30; f++) { fr(1); var vh = hspeed(); if (f === 12) climb12 = hum.vv / H; if (hum.vv / H > peakUp) peakUp = hum.vv / H; if (f > 18 && vh > peakH) peakH = vh; }
+    T.ku('Space'); var relF = -1, vvAtRel = hum.vv / H; for (f = 1; f <= 30; f++) { fr(1); hspeed(); if (hum.vv <= 0 && relF < 0) relF = f; }
+    res.jet = { climbAtFrame12_Hs: +climb12.toFixed(2), peakClimb_Hs: +peakUp.toFixed(2), peakHoriz_Hs: +peakH.toFixed(2), vvAtRelease_Hs: +vvAtRel.toFixed(2), releaseToNoUpFrames: relF, gainAfter0p5s_H: +((hum.hr - alt0) / H).toFixed(2) };
+    if (!(climb12 >= 1)) bad('jet climb at frame 12 = ' + climb12.toFixed(2)); if (!(relF > 0 && relF <= 10)) bad('jet release -> no upward v after ' + relF + ' frames');
+    T.ku('KeyW'); for (i = 0; i < 900 && hum.air; i++) fr(1); T.clearKeys(); fr(30);
+    // Shift in air = 2x fall: free fall vs dive from the same height
+    T.kd('Space'); fr(40); T.ku('Space'); fr(8); var vvF = hum.vv; T.kd('ShiftLeft'); fr(10); var vvS = hum.vv; T.ku('ShiftLeft');
+    res.dive = { vvBefore_Hs: +(vvF / H).toFixed(2), vvAfter10_Hs: +(vvS / H).toFixed(2) }; if (!(vvS < vvF - 0.5 * H)) bad('shift did not dive');
+    for (i = 0; i < 900 && hum.air; i++) fr(1); T.clearKeys(); fr(30);
+    // roof edge: the 7/11 roof = the tallest wide box of the first store
+    var S = null; C.S.forEach(function (s) { if (!S && s.name.indexOf('7/11') === 0) S = s; });
+    if (!S) res.roof = { skipped: 'no 7/11 on ' + C.node.id };
+    else {
+        var roofB = null, inv = new THREE.Matrix4().copy(S.M).invert(), a0 = new THREE.Vector3(), b0 = new THREE.Vector3();
+        a0.set(0, 0, 0).applyMatrix4(S.M); b0.set(0, 0, 1).applyMatrix4(S.M); var mm = H / a0.distanceTo(b0);
+        S.boxes.forEach(function (b) { if (b.min && b.max && b.max.x - b.min.x > 3 * mm && b.max.z - b.min.z > 3 * mm && (!roofB || b.max.y > roofB.max.y)) roofB = b; });
+        if (!roofB) res.roof = { skipped: 'no roof box in walls/aisles' };
+        else {
+            var edge = new THREE.Vector3((roofB.min.x + roofB.max.x) / 2, roofB.max.y + 0.06 * mm, roofB.max.z - 0.15 * mm), wp = new THREE.Vector3();
+            wp.copy(edge).applyMatrix4(S.M); var rl = wp.length(); wp.multiplyScalar(1 / rl);
+            hum.pos.copy(wp).multiplyScalar(rl); hum.hr = hum.gr = hum.vh = rl; hum.air = true; hum.vv = 0; fr(30);
+            var hMin = 1e9, hMax = -1e9, boxHits = 0, ctr = new THREE.Vector3(), up2 = new THREE.Vector3();
+            function inWalls() { up2.copy(hum.pos).normalize(); ctr.copy(hum.pos).addScaledVector(up2, 0.5 * H).applyMatrix4(inv); for (var bi = 0; bi < S.boxes.length; bi++) { var b = S.boxes[bi]; if (b.min && b.max && ctr.x > b.min.x + 0.02 * mm && ctr.x < b.max.x - 0.02 * mm && ctr.y > b.min.y + 0.02 * mm && ctr.y < b.max.y - 0.02 * mm && ctr.z > b.min.z + 0.02 * mm && ctr.z < b.max.z - 0.02 * mm) return true; } return false; }
+            var trace = []; for (f = 0; f < 120; f++) { fr(1); if (hum.hr < hMin) hMin = hum.hr; if (hum.hr > hMax) hMax = hum.hr; if (inWalls()) boxHits++; if (f < 70) trace.push(+((hum.hr - rl) / H).toFixed(3) + (hum.air ? 'a' : 'g') + (hum.vv / H).toFixed(2)); }
+            var restRange = (hMax - hMin) / H, rest = !hum.air;
+            // burn from the edge: hr must rise without a downward reversal > 0.05 H
+            T.kd('Space'); var prevHr = hum.hr, peak = hum.hr, worstDrop = 0; fr(1);
+            for (f = 0; f < 120; f++) { fr(1); if (hum.hr > peak) peak = hum.hr; worstDrop = Math.max(worstDrop, (peak - hum.hr) / H); if (inWalls()) boxHits++; }
+            T.ku('Space'); for (i = 0; i < 900 && hum.air; i++) { fr(1); if (inWalls()) boxHits++; } T.clearKeys();
+            res.roof = { roofTop_m: +roofB.max.y.toFixed(2), restRange_H: +restRange.toFixed(4), restedOnRoof: rest, trace: trace, burnWorstDrop_H: +worstDrop.toFixed(4), boxHits: boxHits };
+            if (restRange > 0.05) bad('roof edge rest oscillation ' + restRange.toFixed(3)); if (worstDrop > 0.05) bad('roof edge burn reversal ' + worstDrop.toFixed(3)); if (boxHits) bad('capsule centre inside a wall box x' + boxHits);
+        }
+    }
+    // camera blend: walk -> jet -> land, then teleport inside the 7/11 and back out
+    var series = [];
+    function blend(label, act) { act(); var s0 = cam.fov, a = [s0], k; for (k = 0; k < 150; k++) { T.step(1, dt); a.push(cam.fov); if (!(cam.fov >= lo && cam.fov <= hi)) fovBad++; } return { label: label, a: a }; }
+    function analyse(b) {      // blend time = onset (first frame the lens moved 0.05 deg; the ROOF_ON / ROOF_OFF debounce is not blend) to 90 % of the change
+        var a = b.a, d = a[a.length - 1] - a[0], up = d >= 0, mono = true, k, t0 = -1, t90 = -1;
+        for (k = 1; k < a.length; k++) { if (up ? a[k] < a[k - 1] - 0.01 : a[k] > a[k - 1] + 0.01) mono = false; if (t0 < 0 && Math.abs(a[k] - a[0]) >= 0.05) t0 = k; if (t90 < 0 && Math.abs(a[k] - a[0]) >= 0.9 * Math.abs(d)) t90 = k; }
+        return { label: b.label, delta: +d.toFixed(2), monotone: mono, onset_s: t0 < 0 ? -1 : +(t0 * dt).toFixed(3), t90_s: Math.abs(d) < 0.3 ? 0 : +((t90 - t0) * dt).toFixed(3) };
+    }
+    T.clearKeys(); fr(60);
+    var cb = [];
+    cb.push(blend('walk', function () { T.kd('KeyW'); }));
+    cb.push(blend('jet', function () { T.kd('Space'); }));
+    T.clearKeys(); for (i = 0; i < 900 && hum.air; i++) fr(1); fr(60);
+    if (S) {
+        var inP = new THREE.Vector3(), q0 = S.rects[0], mmx = (q0.x0 + q0.x1) / 2, mmz = (q0.z0 + q0.z1) / 2;
+        inP.set(mmx, q0.top + 0.06 * mm, mmz).applyMatrix4(S.M); var rr = inP.length(); inP.multiplyScalar(1 / rr);
+        cb.push(blend('indoor-in', function () { hum.pos.copy(inP).multiplyScalar(rr); hum.hr = hum.gr = hum.vh = rr; hum.air = true; hum.vv = 0; }));
+        var outP = new THREE.Vector3(mmx, q0.top + 0.06 * mm, q0.z1 + 6 * mm).applyMatrix4(S.M); var ro = outP.length(); outP.multiplyScalar(1 / ro);
+        fr(90); cb.push(blend('indoor-out', function () { hum.pos.copy(outP).multiplyScalar(ro); hum.hr = hum.gr = hum.vh = ro; hum.air = true; hum.vv = 0; }));
+    }
+    res.camera = cb.map(analyse); res.fov = { min: +fovMin.toFixed(2), max: +fovMax.toFixed(2), outsideTable: fovBad };
+    res.camera.forEach(function (c) { if (!c.monotone) bad('fov not monotone: ' + c.label); if (c.t90_s > 0.4) bad('fov blend ' + c.label + ' t90 ' + c.t90_s + ' s'); });
+    if (fovBad) bad('FOV outside [' + lo.toFixed(2) + ', ' + hi.toFixed(2) + '] x' + fovBad);
+    T.clearKeys(); T.fly();
+    return res;
+}
+tests.gF4 = gF4;
+
+// ── gF5 (W4f-L): white diagonal streaks. Fly in fast (rim / speed streaks on), land, step 60 frames: the streak pool (the ShaderMaterial whose fragment is 'vE * vE * uAlpha') must draw
+//    nothing (0 segments with alpha > 0.05); then on foot in a forced storm 120 frames: still 0 (rain is its own LineSegments and is not counted). ──
+async function gF5(T, o) {
+    var ship = T.ship, out = { tries: [] }, scene = T.engine.scene;
+    function streakSegs() {
+        var n = 0;
+        scene.traverse(function (m) {
+            var mt = m.material; if (!mt || !mt.fragmentShader || mt.fragmentShader.indexOf('vE * vE * uAlpha') < 0) return;
+            var vis = true, p = m; while (p) { if (p.visible === false) { vis = false; break; } p = p.parent; }
+            if (vis && mt.uniforms.uAlpha.value > 0.05) n += 60;      // NSTREAK quads share one uAlpha: all draw or none
+        });
+        return n;
+    }
+    var nodes = T.planets().filter(function (n) { return n.mesh.material.uniforms.uBiome.value < 0.5 && T.reachable(n); });
+    for (var ni = 0; ni < nodes.length && ni < 4 && ship.gmode !== 'foot'; ni++) {
+        var node = nodes[ni]; await T.pause(); T.fly(); T.near(node);
+        var d = T.landDir(node); if (!d) { out.tries.push(node.id + ': no land dir'); continue; }
+        T.hoverAt(node, d, 400); T.step(10);
+        ship.lf.entryT = 2; ship.lf.cap = true; T.step(6);
+        out.flightSegs = 0; for (var f = 0; f < 30; f++) { T.step(1); out.flightSegs = Math.max(out.flightSegs, streakSegs()); }
+        T.hoverAt(node, d, 2); T.step(40); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+        for (var i = 0; i < 700 && ship.gmode !== 'landed'; i++) T.step(1);
+        T.step(60); out.landed60 = streakSegs();
+        T.step(120); T.kd('KeyZ'); T.ku('KeyZ'); T.step(8);
+        if (ship.gmode !== 'foot') out.tries.push(node.id + ': not on foot');
+    }
+    if (ship.gmode !== 'foot') { out.pass = false; out.error = 'never reached foot: ' + out.tries.join('; '); return out; }
+    ship.ps.setWeather('storm'); var worst = 0; for (var k = 0; k < 120; k++) { T.step(1); worst = Math.max(worst, streakSegs()); }
+    out.stormFoot = worst; ship.ps.setWeather(null);
+    out.pass = out.landed60 === 0 && out.stormFoot === 0;
+    return out;
+}
+tests.gF5 = gF5;

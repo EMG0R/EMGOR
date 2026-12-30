@@ -6,9 +6,12 @@ import { statsAt } from './pokemans-gen.js';
 
 export const WILD = {
   hpBase: 60, hpPerStat: 6,            // wild max HP = 60 + 6 x species hp stat at its level (L3 ~ 150; a starter blaster shot is ~12)
-  alertH: 8,                            // H: inside this a wild stops and watches (no flee, no attack)
+  holdH: 14,                            // H: an unhurt wild inside this stands still facing the player (ship.js wildTick), so a walking player can close to blaster / ball range
+  alertH: 8,                           // H: inside this a wild stops and watches (no flee, no attack)
   fleeBelow: 0.10,                      // HP fraction under which a wild runs
   calmAfter: 25,                        // s without being hit and it stands down
+  ballGrace: 6,                          // s after a GOR BALL was thrown / lined up (B held on it) in which a wild does not flee: a player mid-throw is not robbed
+  assistFloor: 0.05,                     // a partner never takes a wild below this HP fraction
   fleeSecs: 8, chaseSecs: 6,            // mode lifetimes handed to the planet AI
   meleeH: 2.2, rangedH: 14,             // H from the body edge (melee) / from the body centre (ranged hold distance)
   atkCd: { melee: 1.6, ranged: 2.4 },   // s between attacks
@@ -18,7 +21,7 @@ export const WILD = {
 export const AGGRO = { idle: 0, chase: 1, flee: 2 };
 
 export function wildMaxHp(mon) { const hp = statsAt(mon.sp, mon.ind, mon.level).hp; return Math.round(WILD.hpBase + WILD.hpPerStat * hp); }
-export const newWild = (mon) => { const max = wildMaxHp(mon); return { hp: max, max, aggro: false, flee: false, fleeT: 0, since: 99, cd: 1.0, hits: 0 }; };
+export const newWild = (mon) => { const max = wildMaxHp(mon); return { hp: max, max, aggro: false, flee: false, fleeT: 0, since: 99, cd: 1.0, hits: 0, ball: 99 }; };
 export const hpFrac = (w) => (w.max > 0 ? Math.max(0, Math.min(1, w.hp / w.max)) : 0);
 
 // species style: floaters / skitterers spit from range, the rest lunge. beh = planet behaviour name ('grazer'|'skitterer'|'floater'|'strider'), kind 0..3 (walker, jelly, ox, strider)
@@ -32,11 +35,11 @@ export function wildHit(w, dmg, partner) {
   d = Math.min(d, Math.max(0, w.hp - 1));      // the blaster never kills: a wild bottoms out at 1 HP (catchable, flees under 10 %)
   w.hp -= d; w.since = 0; w.hits++;
   if (!partner || d > 0) { if (!w.flee) w.aggro = true; }
-  if (hpFrac(w) < WILD.fleeBelow) { w.flee = true; w.aggro = false; w.fleeT = WILD.fleeSecs; }
+  if (hpFrac(w) < WILD.fleeBelow && !(w.ball < WILD.ballGrace)) { w.flee = true; w.aggro = false; w.fleeT = WILD.fleeSecs; }
   return d;
 }
 // a partner never finishes the job: it cannot take a wild below 5 % HP (the player's catch)
-export function partnerClamp(w, dmg) { const floor = Math.ceil(w.max * 0.05); return Math.max(0, Math.min(dmg, w.hp - floor)); }
+export function partnerClamp(w, dmg) { const floor = Math.ceil(w.max * WILD.assistFloor); return Math.max(0, Math.min(dmg, w.hp - floor)); }
 
 // damage a wild deals to the player (player HP ~100+): scales with the wild's level
 export function wildPlayerDamage(level, tier, style) {
@@ -46,7 +49,8 @@ export function wildPlayerDamage(level, tier, style) {
 
 // per-frame state step. distH = player distance in H from the body centre. Returns { mode: 0|1|2, attack: ''|'melee'|'ranged' }.
 export function wildStep(w, dt, distH, style, edgeH) {
-  w.since += dt; w.cd -= dt;
+  w.since += dt; w.cd -= dt; w.ball += dt;
+  if (w.flee && w.ball < WILD.ballGrace) { w.flee = false; w.fleeT = 0; }      // a throw is being lined up / just landed: it stands its ground (a BREAK OUT is handled by the caller setting aggro)
   const out = { mode: AGGRO.idle, attack: '' };
   if (w.flee) {      // low HP (< 10 %) or lost interest: run; stands down after calmAfter s unhit (still low, still catchable)
     if (w.fleeT > 0) w.fleeT -= dt;
@@ -60,6 +64,8 @@ export function wildStep(w, dt, distH, style, edgeH) {
   if (distH <= reach && w.cd <= 0) { out.attack = style; w.cd = WILD.atkCd[style] || 2; }
   return out;
 }
+// a GOR BALL was thrown at / is being aimed at this wild: no flee for ballGrace s
+export function wildBall(w) { if (w) w.ball = 0; }
 export const wildStopH = (style, edgeH) => (style === 'ranged' ? WILD.rangedH * 0.7 : (edgeH || 0) + WILD.meleeH * 0.7);
 
 // ── catch ──

@@ -14,6 +14,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PARTS, mulberry as pmul } from './ship-parts.js';
 import { normRig } from './ship-styles.js';
 import { VILLAGER_GEO, VILLAGER_TRI_BUDGET } from './ship-geo-cache.js';
+import { NEAR_FADE, nearBasic, nearBlend } from './ship-look.js';
 
 const VERT = /* glsl */`
 varying vec3 vC; varying vec3 vV; varying vec3 vN;
@@ -35,7 +36,7 @@ void main(){
 }`;
 // soft 3-band toon ramp (shadow / mid / light, blurred band edges), smooth normals, accent-coloured rim, no specular
 const FRAG = /* glsl */`
-uniform vec3 uRim; uniform vec3 uShade; uniform vec3 uLight;
+uniform vec3 uRim; uniform vec3 uShade; uniform vec3 uLight; uniform float uLMax; uniform float uNear;
 varying vec3 vC; varying vec3 vV; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_fragment>
@@ -51,11 +52,14 @@ void main(){
   gl_FragColor = vec4(vC * ramp + rim * uRim * 0.5, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  if (uLMax < 1.0) { float l = 0.5 * (max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)) + min(gl_FragColor.r, min(gl_FragColor.g, gl_FragColor.b))); if (l > uLMax) gl_FragColor.rgb *= uLMax / l; }      // pets: the finished colour (after the light + rim terms) never reads lighter than HSL L = uLMax (noon light made the partner near-white pink)
+  if (uNear > 0.0) { float na = smoothstep(0.5 * uNear, uNear, length(vV)); if (na < 0.01) discard; gl_FragColor.a = na; }      // near-fade (pets): dissolves inside the lens radius like the world
 }`;
 
-function mkToon(THREE) {
-  return new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, vertexColors: true, uniforms: {
+function mkToon(THREE, pet) {
+  const m = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, vertexColors: true, uniforms: { uLMax: { value: pet ? 0.62 : 1 }, uNear: pet ? NEAR_FADE : { value: 0 },
     uRim: { value: new THREE.Color(0xB89CFF) }, uShade: { value: new THREE.Color(0.50, 0.44, 0.70) }, uLight: { value: new THREE.Color(1.1, 1.08, 1.12) } } });
+  return pet ? nearBlend(m) : m;
 }
 
 // bone name -> world-space joint position at bind pose, parent. Round rig: head joint sits at the head centre (so headScale is exact about it), hands / feet / face / wings / orbs have their own bones
@@ -704,6 +708,17 @@ export function createHuman(THREE, opts = {}) {
 
 // ── companion critter: 3 silhouettes, ~0.4 human height (feet at y=0, forward -Z), <= 600 tris, no skeleton ──
 import { PLANS as PK_PLANS, bodyShape } from './pokemans-gen.js';
+// W4e-S: weld coincident vertices (same position + colour) into one indexed mesh (own helper: the node test shim of BufferGeometryUtils has no mergeVertices)
+function weldGeo(THREE, g) {
+  const pos = g.attributes.position, col = g.attributes.color, idx = g.index, n = idx ? idx.count : pos.count, map = new Map(), out = [], cols = [], ind = new Uint32Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = idx ? idx.getX(i) : i, k = Math.round(pos.getX(v) * 1e5) + ',' + Math.round(pos.getY(v) * 1e5) + ',' + Math.round(pos.getZ(v) * 1e5) + (col ? ',' + Math.round(col.getX(v) * 255) + Math.round(col.getY(v) * 255) + Math.round(col.getZ(v) * 255) : '');
+    let j = map.get(k); if (j === undefined) { j = out.length / 3; map.set(k, j); out.push(pos.getX(v), pos.getY(v), pos.getZ(v)); if (col) cols.push(col.getX(v), col.getY(v), col.getZ(v)); }
+    ind[i] = j;
+  }
+  const w = new THREE.BufferGeometry(); w.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); if (col) w.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  w.setIndex(new THREE.BufferAttribute(ind, 1)); g.dispose(); return w;
+}
 export function createPet(THREE, o = {}) {
   const seed = o.seed != null ? (o.seed | 0) : 1, rng = pmul(seed * 131 + 7), PLANS = ['walker', 'jelly', 'strider'];
   let plan = o.plan; if (typeof plan === 'number') plan = PLANS[((plan % 3) + 3) % 3];
@@ -716,16 +731,20 @@ export function createPet(THREE, o = {}) {
     const at = (i) => (i === 5 ? (o.accent != null ? o.accent : o.ramp[4]) : o.ramp[Math.max(0, Math.min(4, i))]);
     body.set(at(shape.pal[0])); belly.set(at(shape.pal[1])); dark.set(o.ramp[1]); glowC.set(at(shape.pal[2]));
   }
-  const litMat = mkToon(THREE), emiMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  // W4-C: the ramp's top stops (hi / sky) are near-white once the noon light + fog land on them: the partner read as a pale grey lump. Keep the hue, cap the lightness and floor the saturation (grafts / glow stay on the accent).
+  // W4c-H: the cap runs on EVERY path (with a ramp, without one: the interior dash partner has no rec / ramp and its seed colour was uncapped)
+  { const fit = (c, lMax, sMin) => { const h = { h: 0, s: 0, l: 0 }; c.getHSL(h); c.setHSL(h.h, Math.max(h.s, sMin), Math.min(h.l, lMax)); };
+    fit(body, 0.46, 0.38); fit(belly, 0.58, 0.3); }
+  const litMat = mkToon(THREE, true), emiMat = nearBasic(new THREE.MeshBasicMaterial({ vertexColors: true }));
   const geoms = [], root = new THREE.Group(), bodyG = new THREE.Group();
   root.add(bodyG);
-  const paint = (g, c) => {
-    g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('normal'); g.deleteAttribute('uv');
-    const n = g.attributes.position.count, a = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { const sh = 0.92 + 0.08 * Math.sin(i * 1.7); a[i * 3] = c.r * sh; a[i * 3 + 1] = c.g * sh; a[i * 3 + 2] = c.b * sh; }
-    g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g;
+  const paint = (g, c) => {      // W4e-S: WELDED + indexed (was toNonIndexed per-primitive normals): the shimmer is a function of position so coincident seam vertices stay equal and weld; then smooth vertex normals over the welded mesh = a plush blob at every distance
+    g.deleteAttribute('uv'); g.deleteAttribute('normal');
+    const n = g.attributes.position.count, a = new Float32Array(n * 3), P = g.attributes.position;
+    for (let i = 0; i < n; i++) { const sh = 0.92 + 0.08 * Math.sin(P.getX(i) * 37 + P.getY(i) * 53 + P.getZ(i) * 29); a[i * 3] = c.r * sh; a[i * 3 + 1] = c.g * sh; a[i * 3 + 2] = c.b * sh; }
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g = weldGeo(THREE, g); g.computeVertexNormals(); return g;
   };
-  const sph = (r, w, h, sx, sy, sz, x, y, z, c) => { const g = new THREE.SphereGeometry(r, w, h); g.scale(sx, sy, sz); g.translate(x, y, z); return paint(g, c); };
+  const sph = (r, w, h, sx, sy, sz, x, y, z, c) => { const g = new THREE.SphereGeometry(r, Math.max(w, 12), Math.max(h, 8)); g.scale(sx, sy, sz); g.translate(x, y, z); return paint(g, c); };
   const cyl = (r0, r1, h, seg, x, y, z, c) => { const g = new THREE.CylinderGeometry(r0, r1, h, seg, 1); g.translate(x, y, z); return paint(g, c); };
   const mesh = (list, mat, parent) => { const g = mergeGeometries(list); geoms.push(g); const m = new THREE.Mesh(g, mat); m.frustumCulled = false; parent.add(m); return m; };
   const legs = [], hang = [], wings = [], wave = [];   // pivots animated in update
@@ -801,10 +820,15 @@ export function createPet(THREE, o = {}) {
     emi.push(sph(0.5, 5, 4, 0.055, 0.055, 0.03, 0, 0.38, -0.19, new THREE.Color(1, 1, 1)), sph(0.5, 4, 3, 0.05, 0.03, 0.05, 0, 0.3, 0.19, glowC));
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => legs.push(pivot(sx * 0.08, 0.26, sz * 0.09, paint(new THREE.CylinderGeometry(0.012, 0.007, 0.26, 3).translate(0, -0.13, 0), dark))));
   }
+  // C2: one small rounded prop per graft (rec.grafts = count, the graft part names are the last rec.grafts entries of rec.sig), in the accent colour; positions spread round the body so two grafts never overlap
+  if (shape && o.rec && o.rec.grafts > 0 && Array.isArray(o.rec.sig)) {
+    const gp = o.rec.sig.slice(o.rec.sig.length - o.rec.grafts), GS = { fin: [0.045, 0.025, 0.06], spike: [0.025, 0.05, 0.025], shell: [0.07, 0.04, 0.06], glow: [0.04, 0.04, 0.04], lungs: [0.04, 0.05, 0.04] };
+    gp.forEach((part, i) => { const sz = GS[part] || GS.glow, a = 0.9 + i * 2.2, ky = 0.2 + 0.07 * (i % 3); emi.push(sph(0.5, 6, 4, sz[0] * 2, sz[1] * 2, sz[2] * 2, Math.sin(a) * 0.12, ky + (part === 'spike' ? 0.1 : 0), Math.cos(a) * 0.1, glowC)); });
+  }
   mesh(lit, litMat, bodyG); const emiMesh = mesh(emi, emiMat, bodyG);
-  let tris = 0; geoms.forEach(g => { tris += g.attributes.position.count / 3; });
+  let tris = 0; geoms.forEach(g => { tris += (g.index ? g.index.count : g.attributes.position.count) / 3; });
   const size = o.size > 0 ? Math.max(0.3, Math.min(10, +o.size)) : 1; if (size !== 1) root.scale.setScalar(size);      // o.size = height in H (nominal kit height ~0.4 H, so size 1 = a 0.4 H critter; ship.js passes sp.h / 0.4)
-  root.userData.tris = tris; root.userData.plan = shape ? plan : plan; root.userData.height = 0.4 * size;
+  root.userData.smooth = true; root.userData.tris = tris; root.userData.plan = shape ? plan : plan; root.userData.height = 0.4 * size;
   let t = rng() * 20, mood = 0.5, spd = 0, hop = 0, yawT = 0, followed = false;
   const lerp = (a, b, k) => a + (b - a) * k;
   function setMood(m) { mood = Math.max(0, Math.min(1, +m || 0)); emiMat.color.setScalar(0.35 + 1.25 * mood); }
@@ -823,12 +847,12 @@ export function createPet(THREE, o = {}) {
     root.rotation.y += (yawT - root.rotation.y) * Math.min(1, dt * 8);
   }
   function update(dt) { if (followed) { followed = false; return; } spd = lerp(spd, 0, Math.min(1, dt * 6)); anim(dt); }
-  // follow(target Vector3 | Object3D in the pet's parent space, dt, {dist, rate}): lerp toward a spot `dist` short of the target, face it, bounce while moving. Also animates (update() then skips that frame).
+  // follow(target Vector3 | Object3D in the pet's parent space, dt, {dist, rate}): lerp toward a spot `dist` short of the target (f.catchUp: extra rate per H of lag beyond dist + 1, so a first-order chaser does not trail a running player), face it, bounce while moving. Also animates (update() then skips that frame).
   function follow(target, dt, f = {}) {
     const tp = target && target.isObject3D ? target.position : target; if (!tp) return;
     const dist = f.dist != null ? f.dist : 0.28, rate = f.rate != null ? f.rate : 3.5;
     const dx = tp.x - root.position.x, dz = tp.z - root.position.z, d = Math.hypot(dx, dz) || 1e-6;
-    const k = 1 - Math.exp(-rate * Math.min(dt, 0.1)), want = Math.max(0, d - dist), mx = dx / d * want * k, mz = dz / d * want * k;
+    const rt = rate + (f.catchUp || 0) * Math.max(0, d - dist - 1), k = 1 - Math.exp(-rt * Math.min(dt, 0.1)), want = Math.max(0, d - dist), mx = dx / d * want * k, mz = dz / d * want * k;
     root.position.x += mx; root.position.z += mz; root.position.y = lerp(root.position.y, tp.y, k);
     spd = lerp(spd, Math.hypot(mx, mz) / Math.max(dt, 1e-4), Math.min(1, dt * 10));
     if (d > 0.02) yawT = Math.atan2(-dx, -dz);

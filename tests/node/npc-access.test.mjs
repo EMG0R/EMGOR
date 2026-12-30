@@ -54,3 +54,18 @@ test('deckNpcReport: shell walls ignored, solid boxes and out-of-bounds flagged'
   assert.deepEqual(rep.unreachable, [1]); assert.deepEqual(rep.outside, [4]); assert.ok(!rep.pass);
   assert.ok(deckNpcReport([{ x: 0, z: 0 }], walls, bounds, 0.2, 0.5).pass);
 });
+
+// B-A24: the 11-27 hut is 4.5 x 4 H inside (7.875 x 7.0 m interior, 0.9 m walls): an NPC on the doorstep is fine, one inside a wall slab is not, and the 3 H + 60 deg prompt cone holds at 2 H
+test('B-A24 hut walls: doorstep outside passes, inside a wall slab fails, indoor NPCs are skipped', () => {
+  const hx = 7.875 / 2 + 0.9, hz = 7.0 / 2 + 0.9;      // outer half-extents of one hut (wall thickness 0.9 m)
+  const walls = [{ min: { x: -hx, y: 0, z: -hz }, max: { x: -hx + 0.9, y: 5.95, z: hz } }, { min: { x: hx - 0.9, y: 0, z: -hz }, max: { x: hx, y: 5.95, z: hz } },
+    { min: { x: -hx, y: 0, z: -hz }, max: { x: hx, y: 5.95, z: -hz + 0.9 } }, { min: { x: -hx, y: 0, z: hz - 0.9 }, max: { x: hx, y: 5.95, z: hz } }].map((b) => ({ min: b.min, max: b.max }));
+  const cx = 30, shifted = walls.map((b) => ({ min: { x: b.min.x + cx, y: b.min.y, z: b.min.z }, max: { x: b.max.x + cx, y: b.max.y, z: b.max.z } }));
+  const door = placementReport([{ x: cx, z: hz + 1.5, y: 0 }], shifted, [0, 0]);
+  assert.equal(door.inside.length, 0);
+  const wall = placementReport([{ x: cx + hx - 0.4, z: 0, y: 0 }], shifted, [0, 0]);
+  assert.deepEqual(wall.inside, [0]);
+  const indoors = placementReport([{ x: cx, z: 0, y: 0, inside: true }, { x: 0, z: 5, y: 0 }], shifted, [0, 0]);
+  assert.equal(indoors.outside, 1); assert.deepEqual(indoors.inside, []);
+  assert.ok(inCone(0, 0, 0, 1, 0, 3.5, 3 * 1.75, 60, 1.75) && inCone(0, 0, 0, 1, 0, 5.2, 3 * 1.75, 60, 1.75) && !inCone(0, 0, 0, 1, 0, 5.4, 3 * 1.75, 60, 1.75 / 1));
+});

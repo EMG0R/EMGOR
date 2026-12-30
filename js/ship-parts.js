@@ -39,6 +39,7 @@
    seededPalette(rng, kind) -> palette ; mulberry(seed) -> rng ; demo(engine, opts) -> handle (dev preview grid)
 */
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { NEAR_FADE, nearBlend } from './ship-look.js';
 
 export function mulberry(a) {
   return function () {
@@ -112,7 +113,7 @@ function mkB(T, p, r) {
   b.add = (geo, col, o = {}) => {
     const g = geo.index ? geo.toNonIndexed() : geo;
     if (o.m) g.applyMatrix4(o.m);
-    g.deleteAttribute('uv'); g.deleteAttribute('normal'); g.computeVertexNormals();
+    g.deleteAttribute('uv'); g.deleteAttribute('normal');   // flat (derivative) shading stays for parts: no normal attribute
     const P = g.attributes.position, n = P.count, C = new Float32Array(n * 3), F = new Float32Array(n * 4), PV = new Float32Array(n * 3), LM = new Float32Array(n * 2);
     const base = col.isColor ? col : tmp.set(col), bc = base.clone(), jit = o.jit === undefined ? 0.14 : o.jit;
     for (let i = 0; i + 2 < n; i += 3) {
@@ -748,11 +749,11 @@ uniform float uTime; uniform float uPh; uniform float uWave; uniform float uTn;
 uniform vec3 uAmp; uniform float uSp; uniform float uK; uniform float uBreath; uniform float uHsp; uniform float uPulse;
 uniform vec4 uSwA[8]; uniform vec4 uSwT[8]; uniform vec3 uSwP[8]; uniform float uGl; uniform float uGait;
 attribute vec4 aFx; attribute vec3 aPiv; attribute vec2 aLm;
-varying vec3 vC; varying vec3 vV; varying float vGl;
+varying vec3 vC; varying vec3 vV; varying float vGl; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_vertex>
 void main(){
-  vC = color;
+  vC = color; vN = vec3(0.0);
   vec3 p = position;
   float md = aFx.z;
   if (md < 0.5 || abs(md - 5.0) < 0.5) {
@@ -822,24 +823,24 @@ void main(){
 }`;
 const VERT_STATIC = /* glsl */`
 uniform float uTime; uniform float uPh;
-varying vec3 vC; varying vec3 vV; varying float vGl;
+varying vec3 vC; varying vec3 vV; varying float vGl; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_vertex>
 void main(){
-  vC = color; vGl = 0.0;
+  vC = color; vGl = 0.0; vN = normalMatrix * normal;   // W4c-H: hull / golum blobs ship welded normals (smooth); no normal attribute = (0,0,0) = flat fallback in the fragment
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   vV = mv.xyz;
   gl_Position = projectionMatrix * mv;
   #include <logdepthbuf_vertex>
 }`;
 const FRAG_LIT = /* glsl */`
-uniform float uTime; uniform float uPh; uniform float uHit; uniform vec3 uRim; uniform float uGl; uniform vec3 uGlC; uniform float uTn; uniform float uSt;
-varying vec3 vC; varying vec3 vV; varying float vGl;
+uniform float uTime; uniform float uPh; uniform float uHit; uniform vec3 uRim; uniform float uGl; uniform vec3 uGlC; uniform float uTn; uniform float uSt; uniform float uNear;
+varying vec3 vC; varying vec3 vV; varying float vGl; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_fragment>
 void main(){
   #include <logdepthbuf_fragment>
-  vec3 n = normalize(cross(dFdx(vV), dFdy(vV)));
+  vec3 n = dot(vN, vN) > 0.01 ? normalize(vN) : normalize(cross(dFdx(vV), dFdy(vV)));   // W4c-H: smooth where the geometry carries normals, flat (hard edges) where it does not
   vec3 L = normalize(mat3(viewMatrix) * normalize(vec3(-0.62, 0.52, 0.4)));
   float d = max(0.0, dot(n, L)) * 0.7 + 0.3;
   float rim = pow(1.0 - max(0.0, dot(n, normalize(-vV))), 3.0);
@@ -854,13 +855,15 @@ void main(){
   col = mix(col, vC * (0.85 + 0.3 * sin(uTime * 5.0 + uPh) + uTn * 0.9 + uSt * (0.5 + 0.5 * sin(uTime * 2.4)) * 1.1) * fl, em);
   col += uHit * vec3(1.0, 0.65, 0.5);
   col += vGl * uGlC * (0.65 + 0.35 * sin(uTime * 26.0));
-  gl_FragColor = vec4(col, 1.0);
+  float na = uNear > 0.0 ? smoothstep(0.5 * uNear, uNear, length(vV)) : 1.0;
+  if (na < 0.01) discard;      // D1b: camera near-fade = true alpha (the material is transparent only while NEAR_FADE > 0)
+  gl_FragColor = vec4(col, na);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 const FRAG_EMI = /* glsl */`
 uniform float uTime; uniform float uPh;
-varying vec3 vC; varying vec3 vV; varying float vGl;
+varying vec3 vC; varying vec3 vV; varying float vGl; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_fragment>
 void main(){
@@ -870,7 +873,7 @@ void main(){
 }`;
 const FRAG_GLASS = /* glsl */`
 uniform float uTime; uniform float uPh; uniform float uHit;
-varying vec3 vC; varying vec3 vV; varying float vGl;
+varying vec3 vC; varying vec3 vV; varying float vGl; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_fragment>
 void main(){
@@ -886,7 +889,7 @@ const _mats = new Map();
 // rim light colours (premultiplied): creatures warm orange, hulls cool violet
 export const RIM_WARM = [0.315, 0.105, 0.0525], RIM_COOL = [0.14, 0.084, 0.238];
 function uniformSet(T, flex, rim) {
-  const u = { uTime: { value: 0 }, uPh: { value: 0 }, uHit: { value: 0 }, uRim: { value: new T.Vector3(rim[0], rim[1], rim[2]) }, uGl: { value: 0 }, uTn: { value: 0 }, uSt: { value: 0 }, uGlC: { value: new T.Vector3(1.15, 0.4, 0.12) } };
+  const u = { uNear: NEAR_FADE, uTime: { value: 0 }, uPh: { value: 0 }, uHit: { value: 0 }, uRim: { value: new T.Vector3(rim[0], rim[1], rim[2]) }, uGl: { value: 0 }, uTn: { value: 0 }, uSt: { value: 0 }, uGlC: { value: new T.Vector3(1.15, 0.4, 0.12) } };
   if (flex) {
     u.uGait = { value: 0 }; u.uWave = { value: 1 }; u.uAmp = { value: new T.Vector3() }; u.uSp = { value: 1 }; u.uK = { value: 0 }; u.uBreath = { value: 0 }; u.uHsp = { value: 1 }; u.uPulse = { value: 0 };
     u.uSwA = { value: [] }; u.uSwT = { value: [] }; u.uSwP = { value: [] };
@@ -897,6 +900,7 @@ function uniformSet(T, flex, rim) {
 // ShaderMaterial.clone() copies uniform arrays shallowly; this deep-copies the Vector arrays so per-creature limb state never leaks. Same shader text = same GL program.
 export function cloneMaterial(T, mat) {
   const m = mat.clone();
+  if (m.uniforms.uNear) { m.uniforms.uNear = NEAR_FADE; if (mat.userData && mat.userData.nearBlend) nearBlend(m); }      // clone() copies the number, not the shared object
   for (const k in m.uniforms) { const v = m.uniforms[k].value; if (Array.isArray(v)) m.uniforms[k].value = v.map(q => (q && q.clone) ? q.clone() : q); }
   return m;
 }
@@ -906,7 +910,7 @@ export function makeMaterials(T, opts) {
   if (_mats.has(key)) return _mats.get(key);
   const rim = flex ? RIM_WARM : RIM_COOL;
   const mk = (frag, extra) => new T.ShaderMaterial(Object.assign({ vertexShader: flex ? VERT_FLEX : VERT_STATIC, fragmentShader: frag, vertexColors: true, side: T.DoubleSide, uniforms: uniformSet(T, flex, rim) }, extra || {}));
-  const lit = mk(FRAG_LIT), emissive = mk(FRAG_EMI);
+  const lit = nearBlend(mk(FRAG_LIT)), emissive = mk(FRAG_EMI);
   const out = { lit, emissive, flex, glass: flex ? mk(FRAG_GLASS, { transparent: true, depthWrite: false }) : null, cloneMaterial: m => cloneMaterial(T, m || lit),
     tick(t, ph) { for (const m of [lit, emissive]) { m.uniforms.uTime.value = t; if (ph !== undefined) m.uniforms.uPh.value = ph; } } };
   _mats.set(key, out);

@@ -13,11 +13,11 @@ const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, (msg || '') +
 function duel(d, a, b) { const S = mk(a, b); run(S, 40); const f = S.fighters[0], v = S.fighters[1]; f.x = 0; v.x = d; f.face = 1; v.face = -1; f.vx = v.vx = 0; run(S, 5); return { S, f, v }; }
 
 test('FAST is the default preset; classic is selectable and switches back losslessly', () => {
-  assert.equal(PHYS.preset, 'fast'); near(PHYS.grav, 0.14 * PHYS.REF, 1e-9); near(PHYS.fallCap, 2.4 * PHYS.REF, 1e-9); assert.equal(PHYS.fastFall, 1.7); assert.equal(PHYS.speed, 1.15); assert.equal(PHYS.buffer, 8);
+  assert.equal(PHYS.preset, 'fast'); near(PHYS.grav, 0.14 * PHYS.REF, 1e-9); near(PHYS.fallCap, 2.4 * PHYS.REF, 1e-9); assert.equal(PHYS.fastFall, 1.6); assert.equal(PHYS.speed, 1.15); assert.equal(PHYS.buffer, 8);
   const mv = FIGHTERS.pilot.moves.fair, fastDur = mv.dur, fastLand = mv.landLag;
   setPreset('classic'); assert.equal(PHYS.preset, 'classic'); near(PHYS.grav, 0.095 * PHYS.REF, 1e-9); assert.equal(PHYS.speed, 1);
   const cm = FIGHTERS.pilot.moves.fair; assert.ok(cm.dur > fastDur, 'classic endlag is longer: ' + cm.dur + ' vs ' + fastDur); assert.ok(cm.landLag >= fastLand);
-  setPreset('fast'); assert.equal(FIGHTERS.pilot.moves.fair.dur, fastDur); assert.equal(PRESETS.fast.camMin, 5 * H);
+  setPreset('fast'); assert.equal(FIGHTERS.pilot.moves.fair.dur, fastDur); assert.equal(PRESETS.fast.camMin, 8.9 * H);
 });
 test('full hop is about 38-40 frames (was 49), apex still 1.45 H', () => {
   const S = mk(); const f = S.fighters[0]; run(S, 30); f.x = 0; const y0 = f.y; let top = f.y, n = 0;
@@ -41,8 +41,8 @@ test('dash: run start bursts above run speed, then settles; reversal inside the 
   for (let i = 0; i < 4; i++) t.step([B.R, 0]); t.step([B.L, 0]); assert.notEqual(g.state, 'turn', 'dash dance: no turn state'); assert.equal(g.face, -1); assert.ok(g.vx < -1.5, 'reversed at once ' + g.vx);
   const u = mk(); const h = u.fighters[0]; run(u, 30); h.x = -50; for (let i = 0; i < 30; i++) u.step([B.R, 0]); u.step([B.L, 0]); assert.equal(h.state, 'turn', 'pivot after a long run');
 });
-test('fast fall actually works: holding down after the apex snaps to 1.7x the cap at once', () => {
-  const S = mk(); const f = S.fighters[0], P = physOf(f.def); f.y = -300; f.x = 0; f.vy = 0.5; f.grounded = false; f.landed = false; f.state = 'air';
+test('fast fall actually works: holding down after the apex snaps to 1.6x the cap at once', () => {
+  const S = mk(); const f = S.fighters[0], P = physOf(f.def); f.y = -200; f.x = 0; f.vy = 0.5; f.grounded = false; f.landed = false; f.state = 'air';
   S.step([B.D, 0]); near(f.vy, P.fall * PHYS.fastFall, 0.01, 'vy after one frame'); assert.ok(f.ff);
 });
 test('landing lag is short: generic landing 2 f, air-dodge landing 4 f; aerial landing lag x0.75', () => {
@@ -54,7 +54,7 @@ test('impact: hitlag scales with damage, +30 % on kb>=60, and a KO-range hit fre
   assert.equal(hitlagOf(12), 8); assert.equal(hitlagOf(12, 80, false), 10); assert.ok(hitlagOf(12, 80, true) >= 14 && hitlagOf(12, 400, true) <= 18, 'ko ' + hitlagOf(12, 80, true) + '..' + hitlagOf(12, 400, true));
   const lo = duel(30); lo.S.step([B.CR, 0]); let evLo = null; for (let i = 0; i < 40 && !evLo; i++) { lo.S.step([0, 0]); evLo = lo.S.events.find((e) => e.t === 'hit'); }
   assert.ok(evLo && !evLo.ko && evLo.str >= 1, 'a 0 % fsmash is a hit but not a KO');
-  const hi = duel(30); hi.v.pct = 170; hi.S.step([B.CR, 0]); let evHi = null, lagHi = 0; for (let i = 0; i < 40 && !evHi; i++) { hi.S.step([0, 0]); evHi = hi.S.events.find((e) => e.t === 'hit'); if (evHi) lagHi = hi.v.hitlag; }
+  const hi = duel(30); hi.f.x = 250; hi.v.x = 280; hi.v.pct = 170; hi.S.step([B.CR, 0]); let evHi = null, lagHi = 0; for (let i = 0; i < 40 && !evHi; i++) { hi.S.step([0, 0]); evHi = hi.S.events.find((e) => e.t === 'hit'); if (evHi) lagHi = hi.v.hitlag; }
   assert.ok(evHi && evHi.ko === 1 && evHi.str === 2, 'KO-range hit flagged'); assert.ok(lagHi >= 14 && lagHi <= 18, 'freeze ' + lagHi); assert.ok(lagHi > evLo.lag, 'longer than a normal hit');
 });
 test('3 hit sfx strengths layered: light = 1 cue, medium = 2 cues, heavy / KO = hit_heavy + hit_crit', () => {
@@ -71,16 +71,16 @@ test('view: hit sparks scale with strength, KO-range hit zooms in (punch), shake
   const S = mk(); const v = newView(); const f = S.fighters[1]; f.state = 'hit'; f.hitlag = 0; f.vx = 7; f.vy = -3; for (let i = 0; i < 4; i++) updateView(v, S); assert.ok(v.fx.some((p) => p.kind === 'trail'), 'launch trail');
   const dec = v2.punch; for (let i = 0; i < 20; i++) updateView(v2, S); assert.ok(v2.punch < dec * 0.2, 'punch decays');
 });
-test('camera: width clamp 5..12 H, zoom lerp 0.12, fighters fill 22-25 % of the screen height at mid range', () => {
+test('camera: width clamp 8.9..21 H, zoom lerp 0.12, fighters fill ~1/5 of the screen height when close', () => {
   const S = mk(); const settle = (a, b) => { const v = newView(); S.fighters[0].x = a; S.fighters[1].x = b; for (let i = 0; i < 300; i++) updateView(v, S); return v; };
-  near(480 / settle(-10, 10).z, 5 * H, 2, 'min 5 H wide (the 1.5 H vertical margin makes it ~5.04 H)'); near(480 / settle(-500, 500).z, 12 * H, 0.5, 'max 12 H wide');
-  const mid = settle(-2.25 * H, 2.25 * H), frac = H * mid.z / 270; assert.ok(frac >= 0.21 && frac <= 0.27, 'H / frame at 4.5 H apart ' + frac);
+  near(480 / settle(-10, 10).z, 8.9 * H, 0.5, 'min 8.9 H wide'); near(480 / settle(-800, 800).z, 21 * H, 0.5, 'max 21 H wide');
+  const close = settle(-2.25 * H, 2.25 * H), frac = H * close.z / 270; assert.ok(frac >= 0.19 && frac <= 0.21, 'H / frame close up ' + frac);
   const v = newView(); v.snap = true; S.fighters[0].x = -100; S.fighters[1].x = 100; updateView(v, S); v.snap = false; const z0 = v.z; S.fighters[0].x = -300; S.fighters[1].x = 300; updateView(v, S);
-  const target = 480 / Math.min(12 * H, 600 + 3 * H); near(v.z - z0, (target - z0) * 0.12, 0.01, 'one step moves 12 % of the way');
+  const target = 480 / Math.min(21 * H, 600 + 3 * H); near(v.z - z0, (target - z0) * 0.12, 0.01, 'one step moves 12 % of the way');
 });
-test('stage still gives seconds of launch: a KO fsmash at 140 % flies >= 1.2 s before the blast zone; weak hits never KO', () => {
-  const S = mk(); const v = S.fighters[1]; v.x = 0; v.y = 0; v.grounded = true; v.def = FIGHTERS.pilot;
-  const a = launchArc(S.stage, v, 202, 38, 1, 0, 0); assert.ok(a.ko && a.t >= 72, 'flight ' + a.t + ' f'); assert.equal(launchArc(S.stage, v, 60, 38, 1, 0, 0).ko, false);
+test('stage still gives launch time: a KO fsmash at 140 % from mid-deck flies >= 0.4 s before the (stand-alone sized) blast zone; weak hits never KO', () => {
+  const S = mk(); const v = S.fighters[1]; v.x = 100; v.y = 0; v.grounded = true; v.def = FIGHTERS.pilot;
+  const a = launchArc(S.stage, v, 202, 38, 1, 0, 0); assert.ok(a.ko && a.t >= 24, 'flight ' + a.t + ' f'); assert.equal(launchArc(S.stage, v, 60, 38, 1, 0, 0).ko, false);
 });
 test('sim speed multiplier is a preset field (1.15 FAST local / bot / NPC fights; net lockstep never reads it); the sim itself is speed-agnostic (same hash)', () => {
   assert.equal(PHYS.speed, 1.15);

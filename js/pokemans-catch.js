@@ -15,6 +15,7 @@ export function catchChance(tier, hpFrac, bonus) {
   return Math.max(0.1, Math.min(1, Math.max(t * (1 - h) * 0.9 + 0.1, FLOOR[t - 1]) + (bonus || 0)));
 }
 export const FLOOR = [0.35, 0.45, 0.55];      // full-hp floor per ball tier (grazers always roll at hp 1); lower hp still raises it
+export const AIM_CONE_NEAR = 20 * Math.PI / 180, AIM_NEAR_H = 3;      // inside AIM_NEAR_H a wild locks in a 20 deg cone (B-A07: close up the camera cannot pitch far enough)
 export const AIM_CONE = 12 * Math.PI / 180, AIM_REACH = 40, HINT_RANGE = 45;      // lock = nearest wild in a 12 deg cone within 40 H; the B hint range is 45 H
 export const CALM_SECS = 2, BODY_K = 0.5, GRAZER_K = 1.5;      // body hit radius = BODY_K x render size (x GRAZER_K for grazers)
 export const CATCHABLE = { grazer: 1, jelly: 1, predator: 1 };

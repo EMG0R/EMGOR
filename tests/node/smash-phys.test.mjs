@@ -50,7 +50,7 @@ test('double jump apex 1.3 H above the jump point', () => {
   near(y0 - top, 1.3 * H, 0.06 * 1.3 * H, 'double jump');
 });
 test('fall speed capped at 1.7 u/f (x weight), fast fall 1.6x that', () => {
-  const S = mk(); const f = S.fighters[0], P = physOf(f.def);
+  const S = mk(); S.stage.blast = { l: -1e5, r: 1e5, t: -1e5, b: 1e5 }; const f = S.fighters[0], P = physOf(f.def);
   f.y = -450; f.x = 0; f.vy = 0; f.grounded = false; f.landed = false; f.state = 'air'; let mx = 0;
   for (let i = 0; i < 100; i++) { S.step([0, 0]); mx = Math.max(mx, f.vy); }
   near(mx, P.fall, 0.01); near(P.fall, 1.7 * PHYS.REF, 0.1);
@@ -59,7 +59,7 @@ test('fall speed capped at 1.7 u/f (x weight), fast fall 1.6x that', () => {
   near(mx, P.fall * 1.6, 0.01, 'fast fall');
 });
 test('air accel 0.04 u/f^2 and air speed cap 0.95 u/f', () => {
-  const S = mk(); const f = S.fighters[0]; f.y = -450; f.x = 0; f.vx = 0; f.vy = 0; f.grounded = false; f.landed = false; f.state = 'air';
+  const S = mk(); S.stage.blast = { l: -1e5, r: 1e5, t: -1e5, b: 1e5 }; const f = S.fighters[0]; f.y = -450; f.x = 0; f.vx = 0; f.vy = 0; f.grounded = false; f.landed = false; f.state = 'air';
   S.step([B.R, 0]); near(f.vx, PHYS.airAccel, 0.004, 'one frame of drift');
   for (let i = 0; i < 40; i++) S.step([B.R, 0]); near(f.vx, PHYS.airSpeed, 0.004, 'cap');
 });

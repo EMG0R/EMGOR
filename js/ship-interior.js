@@ -1,36 +1,34 @@
-// ship-interior.js — the inside of your ship (docs/ship-mode.md rev 25 C/D/E): a freighter-scale base.
+// ship-interior.js — the inside of your ship: ONE closed rounded cabin (A7, 2026-12-27).
 //
-//   createInterior(engine, L, opts) -> interior         (opts.scale = extra size multiplier, opts.pocket = Vector3)
-//   Model units: 1 unit = 1 L (the group is scaled by U = L * opts.scale). Hall: x +-10, y 0..8, z -30 (aft, hatch) .. +30 (cockpit).
-//   Frame: +Z = forward (cockpit window), +Y up, floor y = 0 (cockpit platform y = 0.8 via a ramp at z 21..23.5).
+//   createInterior(engine, L, opts) -> interior         (opts.scale = extra size multiplier, opts.pocket = Vector3, opts.color = profile colour hex)
+//   Model units: 1 unit = 1 L (the group is scaled by U = L * opts.scale). 1 player height H = 0.09 / opts.scale model units (ship.js interiorStep: H = 0.09 * L / unit).
+//   Cabin: 7.2 H wide, 7.2 H deep, 2.6 H ceiling, corner radius 0.3 H; floor y = 0.8 (= ship.js ikFloor for z >= 23.5), front wall z = 29.6 (= ship.js z clamp).
+//   Frame: +Z = forward (the window), +Y up. Pens along the LEFT wall, kitchen + crafting table along the RIGHT wall, dash + window at the FRONT, hatch at the BACK.
+//   Two materials (wall = profile colour darkened, floor = lighter) + one accent (dash, window rim, hatch rim, pen rails, burners, table inlay, lamp).
 //   The group lives in a pocket at (0, 60000, 0) (floating origin does the rest: only transforms are used); interior.pocket = group.position.
 //
 //   interior.group / setVisible(b)           in engine.scene, hidden until shown
 //   interior.pocket                          Vector3 (live, = group.position)
-//   interior.unit                            world units per model unit (U)
-//   interior.rooms                           [{name,min,max}]  local L units: aft (hatch/table/kitchen), cargo, quarters (pens + bunk bays), cockpit
+//   interior.unit                            world units per model unit (U);  interior.H = model units per player height
+//   interior.rooms                           [{name,min,max}]  local model units: the cabin
+//   interior.room                            {min,max,ceilY}  local model units: the inside of the shell (camera / jump clamps for ship.js)
 //   interior.deck.floorAt(worldPos,out?)     -> { point(world), normal(world), height(world), inside }
-//   interior.deck.walls                      [{name,min,max}] AABBs, LOCAL L units (same as station.deck.walls); cargo crates move with setStacks
-//   interior.hatch / spawn / table / kitchen / cockpit     { pos(world), radius(world) }; spawn also { dir(world, looks down the hall), localPos }
-//   interior.pens[4] {pos,radius,pet,setPet(item),clear()}    item = { seed, name, tier? }  (generateEnemy tier 1 model, scaled)
-//   interior.companion {setPet(item{seed,name,plan?}),clear()}            the active POKEDEX POKEMANS: walks the hall beside the player
-//   interior.cockpit {pos(world),radius}                                  the pilot seat: F there returns to flying (ship.js)
-//   interior.trophies {pos,radius,setDiscoveries([{kind,name,by}])}      OBSERVATION room (left wall alcove, wide window): <=24 framed plaques, one atlas texture
+//   interior.deck.walls                      [{name,min,max}] AABBs, LOCAL model units (outer shell + dash, pens, kitchen, table)
+//   interior.hatch / spawn / table / kitchen / cockpit     { pos(world), radius(world) }; spawn also { dir(world, looks into the cabin), localPos }; cockpit also { localPos }
+//   interior.pens[4] {pos,radius,pet,setPet(item),clear()}    item = { seed, name, plan? } (createPet, scaled to ~0.5 H)
+//   interior.companion {setPet(item{seed,name,plan?}),clear()}            the active POKEDEX POKEMANS: stands on the dash, turns to face you
+//   interior.cockpit {pos(world),radius}                                  the dash: F there returns to flying (ship.js)
 //   interior.kitchen.setMenu(items)          <=6 item boxes on the counter, item.color or hashed colour
-//   pens[i].setPet(item): item = {seed,name,plan?} -> createPet (walker|jelly|strider); idles in the pen, hops to the player within 2 L
-//   interior.cargo.setStacks(stacks)         stacks = [{id|name,count,color?}] -> up to 24 instanced crates sized by count
-//   interior.windows                         [{pos,w,h}] world; the cockpit opening is a real hole, the live star sky shows through
+//   interior.cargo.setStacks(stacks)         no-op (cargo crates were cut; kept so ship.js r25Refresh does not throw)
+//   interior.windows                         [{pos,w,h}] world; the window is a real hole, the live sky shows through a faint tinted pane
 //   interior.update(t, dt, playerWorldPos)   lights, pets, companion
-//   interior.toLocal(v,out?) / toWorld(v,out?)   local = L units
+//   interior.toLocal(v,out?) / toWorld(v,out?)   local = model units
 //   interior.stats {tris, draws}   interior.dispose()
 import { createPet } from './ship-human.js';
 
-const HW = 10, HL = 30, HH = 8, PLAT = 0.8, RAMP0 = 21, RAMP1 = 23.5;
-const C = { hull: 0x4a4366, hull2: 0x38324f, hull3: 0x262138, panel: 0x5b5380, violet: 0x8A3CFF, cyan: 0x5CE8FF, mag: 0xFF5CE1, amber: 0xFFC46B, white: 0xF4F8FF, floor: 0x625b80, wall: 0x6a6190, dark: 0x1a1626, wood: 0x8a5a2b, wood2: 0xb98a4f, steel: 0x9a96b0 };
-const PET_S = 2.2, N_PEN = 4, N_CRATE = 24, N_PLAQUE = 24, N_MENU = 6;
-const BZ = 26.0;                                   // cockpit side console centre z
-const OPZ0 = -26, OPZ1 = -16, OZ0 = -27, OZ1 = -15, OX = -22;   // observation alcove: opening in the left wall, room z range, back-wall x
-const KIND_COL = { planet: 0x5CE8FF, moon: 0x9ad8ff, creature: 0xFF5CE1, fauna: 0xFF5CE1, flora: 0x7CFF8A, plant: 0x7CFF8A, mineral: 0xFFC46B, resource: 0xFFC46B, ship: 0x8A3CFF, station: 0xF4F8FF, anomaly: 0xFF6B6B, star: 0xFFE98A };
+const FL = 0.8, FZ = 29.6;                          // floor y and front wall z in model units: ship.js interiorStep ikFloor (z >= 23.5 -> 0.8) and its z clamp (29.6)
+const N_PEN = 4, N_MENU = 6;
+const KIND = { amber: 0xFFC46B, cyan: 0x5CE8FF };
 
 const VERT = /* glsl */`
 varying vec3 vC; varying vec3 vV;
@@ -127,29 +125,56 @@ function makeSoup(T) {
     cbox(w, h, d, cx, cy, cz, hex, br = 1, rx = 0, ry = 0, rz = 0) { e.set(rx, ry, rz); q.setFromEuler(e); s.set(w, h, d); p.set(cx, cy, cz); m.compose(p, q, s); soup.geo(unit, hex, m, br); },
     bx(x0, x1, y0, y1, z0, z1, hex, br = 1) { soup.cbox(x1 - x0, y1 - y0, z1 - z0, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, hex, br); },
     shape(geometry, hex, mat, br = 1) { const g = geometry.index ? geometry.toNonIndexed() : geometry; soup.geo(g.attributes.position.array, hex, mat, br); g.dispose(); },
+    // rounded box: half sizes hx hy hz, corner radius r (< every half size), outward winding. o.fine: 5 segments per axis (round corners, 300 tris) else 3 (108 tris).
+    // o.hex2: floor colour, blended in by the downward-facing part of the surface. o.skip(axis, sign, i, j): leave one grid cell out (the window cell of the shell).
+    rbox(cx, cy, cz, hx, hy, hz, r, hex, br = 1, o = {}) {
+      const Hh = [hx, hy, hz], vals = Hh.map((h) => { const i = h - r; return o.fine ? [-h, -(i + r * 0.5), -i, i, i + r * 0.5, h] : [-h, -i, i, h]; });
+      const ca = new T.Color(hex), cb = o.hex2 != null ? new T.Color(o.hex2) : null, cc = new T.Color(), cen = [cx, cy, cz];
+      const vert = (a, sg, iu, iv) => {
+        const b = (a + 1) % 3, d3 = (a + 2) % 3, w = [0, 0, 0], d = [0, 0, 0], pp = [0, 0, 0];
+        w[a] = sg * Hh[a]; w[b] = vals[b][iu]; w[d3] = vals[d3][iv];
+        for (let k = 0; k < 3; k++) { const i = Hh[k] - r; pp[k] = Math.max(-i, Math.min(i, w[k])); d[k] = w[k] - pp[k]; }
+        const len = Math.hypot(d[0], d[1], d[2]) || 1, out = [0, 0, 0];
+        for (let k = 0; k < 3; k++) out[k] = cen[k] + pp[k] + d[k] / len * r;
+        let t = 0; if (cb) { const ny = d[1] / len; t = Math.max(0, Math.min(1, (-ny - 0.2) / 0.6)); t = t * t * (3 - 2 * t); }
+        cc.copy(ca); if (cb) cc.lerp(cb, t);
+        return [out[0], out[1], out[2], cc.r * br, cc.g * br, cc.b * br];
+      };
+      const push = (A, B, C2) => { for (const q2 of [A, B, C2]) { pos.push(q2[0], q2[1], q2[2]); col.push(q2[3], q2[4], q2[5]); } };
+      for (let a = 0; a < 3; a++) for (const sg of [1, -1]) {
+        const b = (a + 1) % 3, d3 = (a + 2) % 3, nu = vals[b].length - 1, nv = vals[d3].length - 1;
+        for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+          if (o.skip && o.skip(a, sg, i, j)) continue;
+          const p00 = vert(a, sg, i, j), p10 = vert(a, sg, i + 1, j), p11 = vert(a, sg, i + 1, j + 1), p01 = vert(a, sg, i, j + 1);
+          if (sg > 0) { push(p00, p10, p11); push(p00, p11, p01); } else { push(p00, p11, p10); push(p00, p01, p11); }
+        }
+      }
+    },
     geometry() { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new T.Float32BufferAttribute(col, 3)); g.computeBoundingSphere(); return g; },
     tris() { return pos.length / 9; },
   };
   return soup;
 }
 
-function heightAt(x, z) {
-  if (z <= RAMP0) return 0;
-  if (z >= RAMP1) return PLAT;
-  return (z - RAMP0) / (RAMP1 - RAMP0) * PLAT;
-}
-
 export function createInterior(engine, L, opts) {
   opts = opts || {};
   const T = engine.THREE, scene = engine.scene;
   L = L > 0 ? L : 0.03;
-  const U = L * (opts.scale > 0 ? opts.scale : 1);
+  const SC = opts.scale > 0 ? opts.scale : 1, U = L * SC, HM = 0.09 / SC, h = (n) => n * HM;      // h(n): n player heights in model units
   const group = new T.Group(); group.name = 'ship-interior'; group.visible = false; group.scale.setScalar(U);
   const pocket = opts.pocket ? opts.pocket.clone() : new T.Vector3(0, 60000, 0);
   group.position.copy(pocket);
   scene.add(group);
 
+  // palette: wall = the profile colour darkened, floor = the same hue lighter, ONE accent
+  const base = new T.Color(opts.color != null ? opts.color : 0x8A6CFF), hsl = {}; base.getHSL(hsl);
+  const C = {
+    wall: new T.Color().setHSL(hsl.h, 0.42, 0.22).getHex(), floor: new T.Color().setHSL(hsl.h, 0.34, 0.42).getHex(),
+    dark: new T.Color().setHSL(hsl.h, 0.40, 0.11).getHex(), accent: KIND.amber, glass: 0x7ff0ff,
+  };
+
   const uTime = { value: 0 }, uPx = { value: 6.5 }, uH = { value: 900 };
+  const matShell = new T.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG_LIT, vertexColors: true, side: T.BackSide, uniforms: {} });      // seen from inside only: a camera behind a wall looks through it
   const matLit = new T.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG_LIT, vertexColors: true, side: T.DoubleSide, uniforms: {} });
   const matEmi = new T.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG_EMI, vertexColors: true, side: T.DoubleSide, uniforms: { uTime } });
   const matCrate = new T.ShaderMaterial({ vertexShader: VERT_INST, fragmentShader: FRAG_LIT, side: T.DoubleSide, uniforms: {} });
@@ -157,194 +182,103 @@ export function createInterior(engine, L, opts) {
   const matGlass = new T.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.17, depthWrite: false, side: T.DoubleSide });
   const quadGeo = new T.PlaneGeometry(1, 1);
 
-  // ── trophy plaque atlas: 8x3 cells, one texture, one draw ──
-  const CW = 128, CH = 112, pc = document.createElement('canvas'); pc.width = CW * 8; pc.height = CH * 3;
-  const ptex = new T.CanvasTexture(pc); ptex.colorSpace = T.SRGBColorSpace; ptex.anisotropy = 4;
-  const matPlaque = new T.MeshBasicMaterial({ map: ptex, toneMapped: false, side: T.DoubleSide });
-  const kindHex = (k) => { k = String(k || '').toLowerCase(); if (KIND_COL[k] != null) return KIND_COL[k]; return new T.Color().setHSL((hashStr(k) % 360) / 360, 0.65, 0.58).getHex(); };
-  function drawPlaques(list) {
-    const x = pc.getContext('2d'); x.clearRect(0, 0, pc.width, pc.height);
-    for (let i = 0; i < N_PLAQUE; i++) {
-      const cx = (i % 8) * CW, cy = Math.floor(i / 8) * CH, d = list[i];
-      x.fillStyle = d ? '#140d24' : '#0d0916'; x.fillRect(cx, cy, CW, CH);
-      x.strokeStyle = d ? '#8a3cff' : '#2a2142'; x.lineWidth = 3; x.strokeRect(cx + 2, cy + 2, CW - 4, CH - 4);
-      if (!d) continue;
-      const col = '#' + new T.Color(kindHex(d.kind)).getHexString(), r = mul(hashStr(String(d.kind) + String(d.name)));
-      x.fillStyle = col; x.globalAlpha = 0.16; x.fillRect(cx + 8, cy + 8, CW - 16, 64); x.globalAlpha = 1;
-      for (let py = 0; py < 5; py++) for (let px = 0; px < 3; px++) if (r() < 0.55 || (px === 2 && py === 2)) { x.fillStyle = col; x.fillRect(cx + 34 + px * 12, cy + 12 + py * 11, 11, 10); x.fillRect(cx + 34 + (4 - px) * 12, cy + 12 + py * 11, 11, 10); }
-      x.textAlign = 'center'; x.fillStyle = '#f4f8ff'; x.font = '700 15px monospace'; x.fillText(String(d.name || '?').slice(0, 13), cx + CW / 2, cy + 90);
-      x.fillStyle = col; x.font = '600 11px monospace'; x.fillText((String(d.kind || '') + (d.by ? ' / ' + d.by : '')).slice(0, 20), cx + CW / 2, cy + 105);
-    }
-    ptex.needsUpdate = true;
-  }
-  drawPlaques([]);
-
-  // ── layout data ──
-  const rooms = [
-    { name: 'aft', min: new T.Vector3(-HW, 0, -HL), max: new T.Vector3(HW, HH, -12) },
-    { name: 'cargo', min: new T.Vector3(-HW, 0, -12), max: new T.Vector3(HW, HH, 7.5) },
-    { name: 'quarters', min: new T.Vector3(-HW, 0, 7.5), max: new T.Vector3(HW, HH, RAMP0) },
-    { name: 'cockpit', min: new T.Vector3(-HW, 0, RAMP0), max: new T.Vector3(HW, HH, HL) },
-  ];
+  // ── layout (model units) ──
+  const hx = h(3.6), hz = h(3.6), ch = h(2.6), rr = h(0.3);
+  const y0 = FL, y1 = FL + ch, cy = FL + ch / 2, z0 = FZ - 2 * hz, zc = FZ - hz;
+  const rooms = [{ name: 'cabin', min: new T.Vector3(-hx, y0, z0), max: new T.Vector3(hx, y1, FZ) }];
+  const room = { min: rooms[0].min, max: rooms[0].max, ceilY: y1 };
   const walls = [];
-  const W = (name, x0, x1, y0, y1, z0, z1) => { const w = { name, min: new T.Vector3(x0, y0, z0), max: new T.Vector3(x1, y1, z1) }; walls.push(w); return w; };
+  const W = (name, x0, x1, ya, yb, za, zb) => { const w = { name, min: new T.Vector3(x0, ya, za), max: new T.Vector3(x1, yb, zb) }; walls.push(w); return w; };
   const spots = [];      // {obj, local:Vector3, r}
   const spot = (x, y, z, r, extra) => { const o = Object.assign({ pos: new T.Vector3(), radius: 0 }, extra || {}); spots.push({ obj: o, local: new T.Vector3(x, y, z), r }); return o; };
-
-  const B = makeSoup(T), E = makeSoup(T), G = makeSoup(T), rng = mul(2501);
+  const S = makeSoup(T), B = makeSoup(T), E = makeSoup(T), G = makeSoup(T);
   const lights = [];
   const lt = (x, y, z, size, hex, mode, phase, speed) => lights.push({ x, y, z, size, c: new T.Color(hex), mode: mode || 0, ph: phase || 0, sp: speed || 1 });
+  const place = (px, py, pz, rx, ry) => new T.Matrix4().makeTranslation(px, py, pz).multiply(new T.Matrix4().makeRotationY(ry || 0)).multiply(new T.Matrix4().makeRotationX(rx || 0));
+  function rrPath(p, x0, ya, x1, yb, r) {      // rounded rectangle, CCW
+    p.moveTo(x0 + r, ya); p.lineTo(x1 - r, ya); p.absarc(x1 - r, ya + r, r, -Math.PI / 2, 0, false); p.lineTo(x1, yb - r); p.absarc(x1 - r, yb - r, r, 0, Math.PI / 2, false);
+    p.lineTo(x0 + r, yb); p.absarc(x0 + r, yb - r, r, Math.PI / 2, Math.PI, false); p.lineTo(x0, ya + r); p.absarc(x0 + r, ya + r, r, Math.PI, Math.PI * 1.5, false);
+  }
+  const rrShape = (x0, ya, x1, yb, r) => { const s = new T.Shape(); rrPath(s, x0, ya, x1, yb, r); return s; };
+  const rrGeo = (x0, ya, x1, yb, r) => new T.ShapeGeometry(rrShape(x0, ya, x1, yb, r), 3);
+  function archGeo(w, top, rad, t) {      // door arch standing on y = 0: t = 0 -> filled panel, t > 0 -> a U-shaped rim band of width t around it
+    const s = new T.Shape();
+    if (t <= 0) { s.moveTo(-w, 0); s.lineTo(w, 0); s.lineTo(w, top - rad); s.absarc(w - rad, top - rad, rad, 0, Math.PI / 2, false); s.lineTo(-w + rad, top); s.absarc(-w + rad, top - rad, rad, Math.PI / 2, Math.PI, false); s.lineTo(-w, 0); return new T.ShapeGeometry(s, 3); }
+    const W1 = w + t, T1 = top + t, R1 = rad + t;
+    s.moveTo(-W1, 0); s.lineTo(-W1, T1 - R1); s.absarc(-W1 + R1, T1 - R1, R1, Math.PI, Math.PI / 2, true); s.lineTo(W1 - R1, T1); s.absarc(W1 - R1, T1 - R1, R1, Math.PI / 2, 0, true); s.lineTo(W1, 0);
+    s.lineTo(w, 0); s.lineTo(w, top - rad); s.absarc(w - rad, top - rad, rad, 0, Math.PI / 2, false); s.lineTo(-w + rad, top); s.absarc(-w + rad, top - rad, rad, Math.PI / 2, Math.PI, false); s.lineTo(-w, 0);
+    return new T.ShapeGeometry(s, 3);
+  }
 
-  // shell
-  B.bx(-HW, HW, -0.6, 0, -HL, HL, C.floor, 0.85);
-  B.bx(-HW - 0.5, -HW, -0.6, HH + 0.5, -HL - 0.5, OPZ0, C.wall); B.bx(-HW - 0.5, -HW, -0.6, HH + 0.5, OPZ1, HL + 0.5, C.wall); B.bx(-HW - 0.5, -HW, 6, HH + 0.5, OPZ0, OPZ1, C.wall);
-  B.bx(HW, HW + 0.5, -0.6, HH + 0.5, -HL - 0.5, HL + 0.5, C.wall);
-  B.bx(-HW, HW, HH, HH + 0.5, -HL, HL, C.hull2);
-  W('wallL', -HW - 0.5, -HW, -1, HH + 1, -HL - 0.5, OPZ0); W('wallL2', -HW - 0.5, -HW, -1, HH + 1, OPZ1, HL + 0.5); W('wallR', HW, HW + 0.5, -1, HH + 1, -HL - 0.5, HL + 0.5);
-  W('aftWall', -HW, HW, -1, HH + 1, -HL - 0.5, -HL); W('frontWall', -HW, HW, -1, HH + 1, HL, HL + 0.5);
-  // aft wall + hatch
-  B.bx(-HW, HW, 0, HH, -HL - 0.5, -HL, C.wall, 0.9);
-  B.bx(-2.6, 2.6, 0, 4.6, -HL + 0.0, -HL + 0.35, C.hull3); B.bx(-2.2, 2.2, 0, 4.2, -HL + 0.35, -HL + 0.45, C.dark);
-  E.bx(-2.6, -2.35, 0, 4.8, -HL + 0.35, -HL + 0.5, C.violet); E.bx(2.35, 2.6, 0, 4.8, -HL + 0.35, -HL + 0.5, C.violet); E.bx(-2.6, 2.6, 4.55, 4.8, -HL + 0.35, -HL + 0.5, C.violet);
-  for (let i = 0; i < 5; i++) E.bx(-1.8 + i * 0.9, -1.5 + i * 0.9, 0.4, 0.6, -HL + 0.46, -HL + 0.5, C.amber, 0.8);
-  E.shape(new T.TorusGeometry(2.0, 0.07, 4, 24), C.cyan, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(0, 0.02, -HL + 2.4)));
-  lt(0, 5.2, -HL + 0.8, 1.2, C.cyan, 4, 0, 0.4);
-  // floor seams, guide strips, skirting, ribs, light strips
-  for (let z = -HL + 1; z < HL - 1; z += 4) {
-    E.bx(-0.5, 0.5, 0.0, 0.03, z, z + 1.5, C.cyan, 0.45);
-    E.bx(-HW + 0.6, -HW + 0.7, 0.0, 0.03, z, z + 2.2, C.violet, 0.6); E.bx(HW - 0.7, HW - 0.6, 0.0, 0.03, z, z + 2.2, C.violet, 0.6);
-    E.bx(-0.7, 0.7, HH - 0.05, HH, z, z + 2.6, C.white, 0.9);
-    E.bx(-6.2, -5.0, HH - 0.05, HH, z + 0.5, z + 1.9, C.cyan, 0.55); E.bx(5.0, 6.2, HH - 0.05, HH, z + 0.5, z + 1.9, C.cyan, 0.55);
+  // ── shell: floor + 4 walls + ceiling as one rounded box, the front centre cell is the window ──
+  S.rbox(0, cy, zc, hx, ch / 2, hz, rr, C.wall, 1, { fine: true, hex2: C.floor, skip: (a, sg, i, j) => a === 2 && sg === 1 && i === 2 && j === 2 });
+  const ix = hx - rr, iy = ch / 2 - rr, WX = h(2.4), WY0 = FL + h(1.05), WY1 = FL + h(2.05), WR = h(0.28);
+  {
+    const sp = new T.Shape(); sp.moveTo(-ix, -iy); sp.lineTo(ix, -iy); sp.lineTo(ix, iy); sp.lineTo(-ix, iy); sp.lineTo(-ix, -iy);
+    const hole = new T.Path(); rrPath(hole, -WX, WY0 - cy, WX, WY1 - cy, WR); sp.holes.push(hole);
+    S.shape(new T.ShapeGeometry(sp, 3), C.wall, place(0, cy, FZ, 0, 0));
+    const rim = new T.Shape(); rrPath(rim, -WX - h(0.12), WY0 - h(0.12) - cy, WX + h(0.12), WY1 + h(0.12) - cy, WR + h(0.12));
+    const hole2 = new T.Path(); rrPath(hole2, -WX, WY0 - cy, WX, WY1 - cy, WR); rim.holes.push(hole2);
+    E.shape(new T.ShapeGeometry(rim, 3), C.accent, place(0, cy, FZ - h(0.012), 0, 0));
+    G.shape(rrGeo(-WX, WY0 - cy, WX, WY1 - cy, WR), C.glass, place(0, cy, FZ - h(0.004), 0, 0));
   }
-  for (let z = -HL + 2; z <= HL - 2; z += 5) {
-    for (const sd of [-1, 1]) { if (sd < 0 && ((z > OPZ0 - 0.4 && z < OPZ1 + 0.4) || Math.abs(z - BZ) < 3.7)) continue; B.bx(sd > 0 ? HW - 0.6 : -HW, sd > 0 ? HW : -HW + 0.6, 0, HH, z - 0.25, z + 0.25, C.hull3); E.bx(sd > 0 ? HW - 0.62 : -HW + 0.58, sd > 0 ? HW - 0.58 : -HW + 0.62, 1.2, 6.8, z - 0.05, z + 0.05, C.violet, 0.6); }
-  }
-  for (const sd of [-1, 1]) {
-    for (const [za, zb] of (sd < 0 ? [[-HL, OPZ0], [OPZ1, HL]] : [[-HL, HL]])) {
-      B.bx(sd > 0 ? HW - 0.3 : -HW, sd > 0 ? HW : -HW + 0.3, 0, 0.9, za, zb, C.hull3); E.bx(sd > 0 ? HW - 0.32 : -HW + 0.3, sd > 0 ? HW - 0.3 : -HW + 0.32, 0.88, 0.95, za, zb, C.cyan, 0.5);
-    }
-    // pipes along the ceiling
-    for (const [py, pr, col] of [[7.2, 0.22, C.hull3], [6.5, 0.15, C.panel]]) {
-      B.shape(new T.CylinderGeometry(pr, pr, 2 * HL, 8, 1), col, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(sd * (HW - 0.9), py, 0)));
-    }
-    for (let z = -HL + 3; z < HL; z += 6) { B.cbox(0.55, 1.2, 0.35, sd * (HW - 0.9), 6.85, z, C.hull3); E.bx(sd * (HW - 0.9) - 0.03, sd * (HW - 0.9) + 0.03, 7.0, 7.4, z - 0.19, z + 0.19, C.amber, 0.7); }
-  }
-  // bulkheads with doorways at z = -12 and 7.5
-  for (const bz of [-12, 7.5]) {
-    B.bx(-HW, -3.5, 0, HH, bz - 0.25, bz + 0.25, C.wall); B.bx(3.5, HW, 0, HH, bz - 0.25, bz + 0.25, C.wall); B.bx(-3.5, 3.5, 5.2, HH, bz - 0.25, bz + 0.25, C.wall);
-    E.bx(-3.55, -3.35, 0, 5.3, bz - 0.28, bz + 0.28, C.violet); E.bx(3.35, 3.55, 0, 5.3, bz - 0.28, bz + 0.28, C.violet); E.bx(-3.55, 3.55, 5.2, 5.4, bz - 0.28, bz + 0.28, C.violet);
-    W('bulkheadL' + bz, -HW, -3.5, -1, HH + 1, bz - 0.25, bz + 0.25); W('bulkheadR' + bz, 3.5, HW, -1, HH + 1, bz - 0.25, bz + 0.25);
-    lt(0, 5.0, bz, 0.8, C.violet, 4, 0.3, 0.3);
-  }
-  // OBSERVATION room: alcove off the left wall (z -26..-16 opening), wide window in the back wall, trophy plaques on the north wall
-  B.bx(OX, -HW, -0.6, 0, OZ0, OZ1, C.floor, 0.85); B.bx(OX - 0.5, -HW, 6, 6.5, OZ0 - 0.5, OZ1 + 0.5, C.hull2);
-  B.bx(OX - 0.5, -HW, -0.6, 6.5, OZ0 - 0.5, OZ0, C.wall); B.bx(OX - 0.5, -HW, -0.6, 6.5, OZ1, OZ1 + 0.5, C.wall);
-  B.bx(OX - 0.5, OX, -0.6, 1.0, OZ0, OZ1, C.hull3); B.bx(OX - 0.5, OX, 5.0, 6.5, OZ0, OZ1, C.hull3);
-  B.bx(OX - 0.5, OX, -0.6, 6.5, OZ0, OPZ0, C.hull3); B.bx(OX - 0.5, OX, -0.6, 6.5, OPZ1, OZ1, C.hull3);
-  E.bx(OX, OX + 0.1, 0.95, 1.05, OPZ0, OPZ1, C.violet); E.bx(OX, OX + 0.1, 4.95, 5.05, OPZ0, OPZ1, C.violet);
-  E.bx(OX, OX + 0.1, 1.0, 5.0, OPZ0, OPZ0 + 0.1, C.violet); E.bx(OX, OX + 0.1, 1.0, 5.0, OPZ1 - 0.1, OPZ1, C.violet);
-  G.bx(OX - 0.1, OX - 0.05, 1.0, 5.0, OPZ0, OPZ1, 0x7ff0ff);
-  B.bx(OX + 0.2, OX + 0.5, 0, 1.15, OPZ0 + 0.3, OPZ1 - 0.3, C.hull); E.bx(OX + 0.2, OX + 0.5, 1.15, 1.2, OPZ0 + 0.3, OPZ1 - 0.3, C.cyan, 0.6);
-  B.bx(-19.5, -13, 0, 0.6, OZ1 - 1.1, OZ1, C.hull3); B.bx(-19.5, -13, 0.6, 0.7, OZ1 - 1.1, OZ1, C.violet, 0.7);
-  E.bx(OX + 0.5, -HW, 0.0, 0.03, -21.2, -20.8, C.cyan, 0.45);
-  W('obsBackWall', OX - 0.5, OX + 0.5, -1, HH + 1, OZ0, OZ1); W('obsNorth', OX - 0.5, -HW, -1, HH + 1, OZ0 - 0.5, OZ0); W('obsSouth', OX - 0.5, -HW, -1, HH + 1, OZ1, OZ1 + 0.5);
-  W('obsBench', -19.5, -13, 0, 0.7, OZ1 - 1.1, OZ1); W('obsRail', OX + 0.2, OX + 0.5, 0, 1.2, OPZ0 + 0.3, OPZ1 - 0.3);
-  rooms.push({ name: 'observation', min: new T.Vector3(OX, 0, OZ0), max: new T.Vector3(-HW, 6, OZ1) });
-  const PLQ_COLS = 8, PLQ_X0 = -16 - 3.5 * 1.2, PLQ_Z = OZ0 + 0.1, plqPos = [];
-  for (let r = 0; r < 3; r++) for (let c = 0; c < PLQ_COLS; c++) {
-    const x = PLQ_X0 + c * 1.2, y = 3.95 - r * 1.05; plqPos.push([x, y]);
-    B.bx(x - 0.56, x + 0.56, y - 0.5, y + 0.5, OZ0, OZ0 + 0.06, C.hull3);
-  }
-  for (let r = 0; r < 3; r++) E.bx(PLQ_X0 - 0.6, PLQ_X0 + 7 * 1.2 + 0.6, 3.95 - r * 1.05 - 0.54, 3.95 - r * 1.05 - 0.51, OZ0, OZ0 + 0.08, C.violet, 0.6);
-  lt(-16, 5.4, OZ0 + 0.8, 0.9, C.amber, 0, 0, 0); lt(-14, 5.6, -21, 1.0, C.cyan, 4, 0.2, 0.3); lt(OX + 1, 3.0, -21, 0.7, C.violet, 4, 0.6, 0.3);
-  // cockpit: ramp, platform, front wall with the star window, consoles, seats
-  B.bx(-HW, HW, 0, PLAT, RAMP1, HL, C.floor, 0.95);
-  const ang = Math.atan2(PLAT, RAMP1 - RAMP0), rl = Math.hypot(RAMP1 - RAMP0, PLAT);
-  B.cbox(2 * HW, 0.12, rl, 0, PLAT / 2, (RAMP0 + RAMP1) / 2, C.floor, 1, -ang, 0, 0);
-  E.bx(-HW, HW, PLAT, PLAT + 0.04, RAMP1 - 0.05, RAMP1 + 0.1, C.amber, 0.8);
-  for (let i = 0; i < 6; i++) E.cbox(1.2, 0.03, 0.15, -3 + i * 1.2, PLAT * (0.3 + 0.1 * i) + 0.06, RAMP0 + 0.4 + i * 0.35, C.amber, 0.6, -ang, 0, 0);
-  const WX = 7, WY0 = 1.9, WY1 = 7.0, FZ = HL;
-  B.bx(-HW, HW, 0, WY0, FZ - 0.3, FZ + 0.5, C.hull3); B.bx(-HW, HW, WY1, HH + 0.5, FZ - 0.3, FZ + 0.5, C.hull3);
-  B.bx(-HW, -WX, 0, HH + 0.5, FZ - 0.3, FZ + 0.5, C.hull3); B.bx(WX, HW, 0, HH + 0.5, FZ - 0.3, FZ + 0.5, C.hull3);
-  E.bx(-WX, WX, WY0 - 0.12, WY0, FZ - 0.35, FZ - 0.2, C.violet); E.bx(-WX, WX, WY1, WY1 + 0.12, FZ - 0.35, FZ - 0.2, C.violet);
-  E.bx(-WX - 0.12, -WX, WY0, WY1, FZ - 0.35, FZ - 0.2, C.violet); E.bx(WX, WX + 0.12, WY0, WY1, FZ - 0.35, FZ - 0.2, C.violet);
-  E.bx(-0.05, 0.05, WY0, WY1, FZ - 0.3, FZ - 0.22, C.cyan, 0.4);
-  const win = spot(0, (WY0 + WY1) / 2, FZ - 0.3, 0, { w: 2 * WX * U, h: (WY1 - WY0) * U });
-  // console desk + seats
-  B.bx(-6.5, 6.5, PLAT, PLAT + 1.2, 27.4, 29.2, C.hull3); B.cbox(13, 0.2, 1.7, 0, PLAT + 1.35, 28.1, C.panel, 1, 0.5, 0, 0);
-  for (let i = 0; i < 9; i++) E.cbox(1.1, 0.03, 0.7, -5.2 + i * 1.3, PLAT + 1.47, 28.0, [C.cyan, C.mag, C.amber][i % 3], 0.8, 0.5, 0, 0);
-  W('cockpitConsole', -6.5, 6.5, PLAT, PLAT + 1.6, 27.3, 29.3);
-  for (const sx of [-2.6, 2.6]) { B.bx(sx - 0.7, sx + 0.7, PLAT, PLAT + 0.8, 24.6, 25.6, C.hull3); B.bx(sx - 0.7, sx + 0.7, PLAT + 0.8, PLAT + 2.4, 25.4, 25.8, C.hull); W('seat' + sx, sx - 0.7, sx + 0.7, PLAT, PLAT + 2.4, 24.6, 25.8); }
-  lt(0, 4.8, 27, 1.0, C.cyan, 4, 0.1, 0.3);
+  const win = spot(0, (WY0 + WY1) / 2, FZ - 0.0, 0, { w: 2 * WX * U, h: (WY1 - WY0) * U });
+  // outer collision (ship.js ikCollide): thick boxes outside the shell
+  W('wallL', -hx - 1, -hx, -1, y1 + 1, z0 - 1, FZ + 1); W('wallR', hx, hx + 1, -1, y1 + 1, z0 - 1, FZ + 1);
+  W('wallBack', -hx - 1, hx + 1, -1, y1 + 1, z0 - 1, z0); W('wallFront', -hx - 1, hx + 1, -1, y1 + 1, FZ, FZ + 1);
 
-  // crafting table (Minecraft style cube)
-  const TX = -6.5, TZ = -20;
-  B.bx(TX - 1.2, TX + 1.2, 0, 1.0, TZ - 1.2, TZ + 1.2, C.wood, 0.85);
-  B.bx(TX - 1.28, TX + 1.28, 1.0, 1.2, TZ - 1.28, TZ + 1.28, C.wood2);
-  for (const o of [-0.4, 0.4]) { B.bx(TX - 1.1, TX + 1.1, 1.2, 1.23, TZ + o - 0.03, TZ + o + 0.03, C.dark); B.bx(TX + o - 0.03, TX + o + 0.03, 1.2, 1.23, TZ - 1.1, TZ + 1.1, C.dark); }
-  B.bx(TX - 1.1, TX + 1.1, 1.2, 1.22, TZ - 1.1, TZ - 1.06, C.dark); B.bx(TX - 1.1, TX + 1.1, 1.2, 1.22, TZ + 1.06, TZ + 1.1, C.dark);
-  B.bx(TX - 1.1, TX - 1.06, 1.2, 1.22, TZ - 1.1, TZ + 1.1, C.dark); B.bx(TX + 1.06, TX + 1.1, 1.2, 1.22, TZ - 1.1, TZ + 1.1, C.dark);
-  for (const sd of [-1, 1]) {   // tools on the side faces
-    B.bx(TX + sd * 1.21, TX + sd * 1.26, 0.55, 0.85, TZ - 0.6, TZ + 0.6, C.hull3); B.bx(TX + sd * 1.26, TX + sd * 1.3, 0.62, 0.78, TZ - 0.5, TZ - 0.1, C.steel); B.bx(TX + sd * 1.26, TX + sd * 1.3, 0.6, 0.8, TZ + 0.15, TZ + 0.5, C.panel);
+  // ── hatch at the back: dark arch panel + accent rim ──
+  B.shape(archGeo(h(0.72), h(2.0), h(0.4), 0), C.dark, place(0, y0, z0 + h(0.008), 0, 0));
+  E.shape(archGeo(h(0.72), h(2.0), h(0.4), h(0.1)), C.accent, place(0, y0, z0 + h(0.014), 0, 0));
+  lt(0, y0 + h(2.45), z0 + h(0.35), h(0.55), C.accent, 4, 0, 0.3);
+  const hatch = spot(0, y0, z0 + h(0.9), h(1.2));
+
+  // ── ceiling lamp ──
+  E.shape(new T.CircleGeometry(h(0.5), 20), C.accent, place(0, y1 - h(0.006), zc, Math.PI / 2, 0), 0.9);
+  lt(0, y1 - h(0.3), zc, h(1.3), C.accent, 4, 0.2, 0.2);
+
+  // ── dash at the front: rounded block, accent inlays, the partner stands on it ──
+  const DASH_X = h(1.8), DASH_D = h(1.0), DASH_H = h(0.84);
+  B.rbox(0, y0 + DASH_H / 2, FZ - DASH_D / 2, DASH_X, DASH_H / 2, DASH_D / 2, h(0.2), C.wall, 1.25, { fine: true });
+  E.shape(rrGeo(-h(1.3), -h(0.1), h(1.3), h(0.1), h(0.1)), C.accent, place(0, y0 + DASH_H + h(0.004), FZ - h(0.62), -Math.PI / 2, 0), 0.9);
+  E.shape(rrGeo(-h(1.35), -h(0.045), h(1.35), h(0.045), h(0.045)), C.accent, place(0, y0 + h(0.42), FZ - DASH_D - h(0.004), 0, Math.PI), 0.9);
+  for (let i = 0; i < 4; i++) E.shape(rrGeo(-h(0.12), -h(0.05), h(0.12), h(0.05), h(0.05)), C.accent, place(-h(0.9) + i * h(0.6), y0 + DASH_H + h(0.004), FZ - h(0.3), -Math.PI / 2, 0), 0.7);
+  W('dash', -DASH_X, DASH_X, y0, y0 + DASH_H, FZ - DASH_D, FZ + 0.5);
+  const dashTop = y0 + DASH_H, dashPart = { x: h(1.05), y: dashTop, z: FZ - h(0.5) };
+  const cockpit = spot(0, y0, FZ - h(1.45), h(1.2));
+  cockpit.localPos = new T.Vector3(0, y0, FZ - h(1.45));
+
+  // ── pens: 4 rounded bays along the left wall ──
+  const penLocal = [], PEN_Y = y0 + h(0.1), PEN_D = h(1.4);
+  for (let i = 0; i < N_PEN; i++) {
+    const pz = zc + h(-2.4 + 1.6 * i), px = -hx + PEN_D / 2; penLocal.push(new T.Vector3(px, 0, pz));
+    B.rbox(px, y0 + h(0.05), pz, PEN_D / 2, h(0.05), h(0.74), h(0.04), C.wall, 1.45);
+    B.shape(rrGeo(-h(0.68), -h(0.72), h(0.68), h(0.72), h(0.25)), C.dark, place(-hx + h(0.01), y0 + h(0.95), pz, 0, Math.PI / 2));
+    E.shape(new T.CylinderGeometry(h(0.035), h(0.035), h(1.5), 6, 1), C.accent, place(-hx + PEN_D, y0 + h(0.95), pz, 0, 0).multiply(new T.Matrix4().makeRotationX(Math.PI / 2)));
+    lt(px, y0 + h(1.5), pz, h(0.4), C.accent, 4, i * 0.13, 0.35);
+    W('pen' + i, -hx - 0.5, -hx + PEN_D + h(0.04), -1, y0 + h(1.0), pz - h(0.8), pz + h(0.8));
   }
-  B.bx(TX - 1.2, TX + 1.2, 0.35, 0.45, TZ - 1.22, TZ - 1.2, C.wood2, 0.8);
-  E.bx(TX - 0.15, TX + 0.15, 1.23, 1.26, TZ - 0.15, TZ + 0.15, C.cyan, 0.5);
-  W('table', TX - 1.3, TX + 1.3, 0, 1.25, TZ - 1.3, TZ + 1.3);
-  lt(TX, 1.5, TZ, 0.6, C.violet, 4, 0, 0.5);
-  const table = spot(TX, 0, TZ, 3.6);
-  // kitchen counter against the right wall
-  const KX = 8.4, KZ = -20;
-  B.bx(KX - 1.5, HW - 0.6, 0, 1.15, KZ - 3.2, KZ + 3.2, C.hull);
-  B.bx(KX - 1.62, HW - 0.6, 1.15, 1.3, KZ - 3.3, KZ + 3.3, C.steel, 0.8);
-  for (const [bx2, bz2] of [[KX - 0.1, KZ - 1.6], [KX - 0.1, KZ - 0.2], [KX + 0.7, KZ - 0.9]]) E.shape(new T.TorusGeometry(0.4, 0.05, 4, 14), C.amber, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(bx2, 1.33, bz2)));
-  B.bx(KX - 1.0, HW - 0.6, 1.3, 1.9, KZ + 1.2, KZ + 2.8, C.hull3); B.bx(KX - 1.0, HW - 0.6, 1.9, 2.0, KZ + 1.2, KZ + 2.8, C.steel);
-  B.bx(KX - 0.8, HW - 0.6, 3.5, 4.3, KZ - 2.2, KZ + 0.2, C.hull3); B.bx(HW - 1.5, HW - 1.1, 4.3, HH, KZ - 1.4, KZ - 0.6, C.hull3);
-  E.bx(KX - 0.83, KX - 0.8, 3.7, 3.85, KZ - 2.0, KZ, C.amber, 0.9);
-  for (let i = 0; i < 4; i++) B.cbox(0.34, 0.3, 0.34, KX + 0.1, 2.2, KZ - 3.1 + i * 0.1 * 3 + 1.2 * 0, [C.mag, C.cyan, C.amber, C.violet][i], 0.8);
-  W('kitchen', KX - 1.65, HW, 0, 1.35, KZ - 3.3, KZ + 3.3);
-  lt(KX, 3.6, KZ - 1, 0.6, C.amber, 0, 0, 0);
-  const kitchen = spot(KX - 2.0, 0, KZ, 4.0);
-  // cargo hold floor markers + rails
-  for (let s = 0; s < 2; s++) for (let c = 0; c < 3; c++) for (let r = 0; r < 4; r++) {
-    const cx = (s ? 1 : -1) * (5.0 + c * 1.8), cz = -9 + r * 3.6; E.bx(cx - 0.95, cx + 0.95, 0.0, 0.02, cz - 0.95, cz - 0.9, C.cyan, 0.35); E.bx(cx - 0.95, cx + 0.95, 0.0, 0.02, cz + 0.9, cz + 0.95, C.cyan, 0.35);
-  }
-  E.bx(-0.07, 0.07, 0.0, 0.03, -12, 7.5, C.mag, 0.5);
-  // pens (left) and bunk bays (right, decor)
-  const penZ = [10.5, 13.5, 16.5, 19.5];
-  const penLocal = penZ.map((z) => new T.Vector3(-7.4, 0, z)), bunkLocal = penZ.map((z) => new T.Vector3(7.4, 0, z));
-  penLocal.forEach((p, i) => {
-    B.shape(new T.CylinderGeometry(1.45, 1.6, 0.35, 14), C.hull3, new T.Matrix4().makeTranslation(p.x, 0.18, p.z));
-    B.shape(new T.CylinderGeometry(1.45, 1.45, 0.25, 14), C.hull2, new T.Matrix4().makeTranslation(p.x, 3.55, p.z));
-    B.bx(-HW, -HW + 0.5, 0.2, 3.6, p.z - 0.5, p.z + 0.5, C.hull3);
-    E.shape(new T.TorusGeometry(1.35, 0.05, 4, 20), C.cyan, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(p.x, 0.4, p.z)));
-    E.shape(new T.TorusGeometry(1.35, 0.05, 4, 20), C.cyan, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(p.x, 3.4, p.z)));
-    G.shape(new T.CylinderGeometry(1.35, 1.35, 3.0, 16, 1, true), 0x7ff0ff, new T.Matrix4().makeTranslation(p.x, 1.9, p.z));
-    lt(p.x, 3.7, p.z, 0.55, C.cyan, 4, i * 0.13, 0.35);
-    W('pen' + i, p.x - 1.6, p.x + 1.6, 0, 3.7, p.z - 1.6, p.z + 1.6);
-  });
-  // right wall: bunk bays (a bench, a wall panel and an amber strip each; no crew live here any more)
-  bunkLocal.forEach((p, i) => {
-    B.bx(HW - 0.5, HW, 0.2, 3.6, p.z - 0.5, p.z + 0.5, C.hull3);
-    B.bx(p.x - 0.9, HW - 0.5, 0.2, 1.0, p.z - 1.1, p.z + 1.1, C.hull);
-    E.bx(p.x - 0.9, HW - 0.5, 1.0, 1.04, p.z - 1.1, p.z + 1.1, C.amber, 0.6);
-    E.bx(HW - 0.55, HW - 0.5, 1.6, 2.4, p.z - 0.3, p.z + 0.3, C.amber, 0.8);
-    lt(p.x, 3.7, p.z, 0.55, C.amber, 4, i * 0.13, 0.3);
-    W('bunk' + i, p.x - 0.9, HW, 0, 1.0, p.z - 1.1, p.z + 1.1);
-  });
-  // cockpit side console: left wall, no screen (the mission board was cut)
-  B.bx(-HW, -HW + 0.25, PLAT + 1.0, PLAT + 4.8, BZ - 3.5, BZ + 3.5, C.hull3);
-  E.bx(-HW + 0.25, -HW + 0.32, PLAT + 0.95, PLAT + 1.02, BZ - 3.5, BZ + 3.5, C.violet); E.bx(-HW + 0.25, -HW + 0.32, PLAT + 4.78, PLAT + 4.85, BZ - 3.5, BZ + 3.5, C.violet);
-  B.bx(-HW + 0.3, -HW + 1.5, PLAT, PLAT + 1.1, BZ - 3.0, BZ + 3.0, C.hull); E.bx(-HW + 0.3, -HW + 1.5, PLAT + 1.1, PLAT + 1.14, BZ - 2.9, BZ + 2.9, C.cyan, 0.45);
-  W('boardDesk', -HW, -HW + 1.5, PLAT, PLAT + 1.2, BZ - 3.0, BZ + 3.0);
-  lt(-HW + 1.2, PLAT + 5.6, BZ, 0.8, C.mag, 4, 0.5, 0.25);
-  // cockpit zone: the pilot seats; F here hands the ship back (ship.js)
-  const cockpit = spot(0, PLAT, 25.5, 4.5);
-  // spawn + hatch
-  const trophies = spot(-16, 0, -21, 6.5);
-  const hatch = spot(0, 0, -HL + 1.6, 2.8);
-  const spawn = spot(0, 0, -24, 0, { dir: new T.Vector3(0, 0, 1), localPos: new T.Vector3(0, 0, -24) });
+  for (let k = 0; k <= N_PEN; k++) B.rbox(-hx + PEN_D / 2, y0 + h(0.5), zc + h(-3.2 + 1.6 * k), PEN_D / 2, h(0.5), h(0.04), h(0.035), C.wall, 1.2);
+
+  // ── right wall: kitchen counter (burners + menu boxes) and the crafting table, rounded blocks ──
+  const KZ = zc - h(2.1), KW = h(0.55), KTOP = y0 + h(0.76);
+  B.rbox(hx - KW, y0 + h(0.38), KZ, KW, h(0.38), h(1.2), h(0.14), C.wall, 1.25);
+  for (const dz of [-0.45, 0.45]) E.shape(new T.CircleGeometry(h(0.14), 10), C.accent, place(hx - KW - h(0.1), KTOP + h(0.004), KZ + h(dz), -Math.PI / 2, 0), 0.9);
+  E.shape(rrGeo(-h(1.0), -h(0.04), h(1.0), h(0.04), h(0.04)), C.accent, place(hx - 2 * KW - h(0.004), y0 + h(0.38), KZ, 0, -Math.PI / 2), 0.9);
+  W('kitchen', hx - 2 * KW - h(0.02), hx + 0.5, -1, KTOP, KZ - h(1.2), KZ + h(1.2));
+  lt(hx - h(0.5), KTOP + h(0.8), KZ, h(0.45), C.accent, 0, 0, 0);
+  const kitchen = spot(hx - h(1.5), y0, KZ, h(1.2));
+  const TZ = zc + h(1.0), TW = h(0.6), TTOP = y0 + h(0.7);
+  B.rbox(hx - TW, y0 + h(0.35), TZ, TW, h(0.35), TW, h(0.14), C.wall, 1.25);
+  E.shape(rrGeo(-h(0.3), -h(0.3), h(0.3), h(0.3), h(0.1)), C.accent, place(hx - TW, TTOP + h(0.004), TZ, -Math.PI / 2, 0), 0.8);
+  W('table', hx - 2 * TW - h(0.02), hx + 0.5, -1, TTOP, TZ - TW, TZ + TW);
+  const table = spot(hx - h(1.6), y0, TZ, h(1.2));
+
+  // spawn: at the hatch, looking into the cabin
+  const spawn = spot(0, y0, z0 + h(2.3), 0, { dir: new T.Vector3(0, 0, 1), localPos: new T.Vector3(0, y0, z0 + h(2.3)) });
 
   // ── meshes ──
+  const shellMesh = new T.Mesh(S.geometry(), matShell); shellMesh.name = 'interior-shell';
   const hullMesh = new T.Mesh(B.geometry(), matLit); hullMesh.name = 'interior-hull';
   const emiMesh = new T.Mesh(E.geometry(), matEmi); emiMesh.name = 'interior-emissive';
   const glassMesh = new T.Mesh(G.geometry(), matGlass); glassMesh.name = 'interior-glass'; glassMesh.renderOrder = 2;
@@ -352,30 +286,17 @@ export function createInterior(engine, L, opts) {
   const m4 = new T.Matrix4(), qq = new T.Quaternion(), sc = new T.Vector3(), pp = new T.Vector3();
   lights.forEach((l, i) => { pp.set(l.x, l.y, l.z); sc.set(l.size, l.size, l.size); m4.compose(pp, qq, sc); lightMesh.setMatrixAt(i, m4); lightMesh.setColorAt(i, l.c); });
   lightMesh.instanceMatrix.needsUpdate = true; const lightCol = lightMesh.instanceColor.array;
-  const pg = new T.BufferGeometry(), ppos = [], puv = [];
-  plqPos.forEach(([x, y], i) => {
-    const c = i % 8, r = Math.floor(i / 8), u0 = c / 8 + 0.004, u1 = (c + 1) / 8 - 0.004, v1 = 1 - r / 3 - 0.006, v0 = 1 - (r + 1) / 3 + 0.006, w = 0.5, h = 0.43, z = PLQ_Z - 0.03;
-    ppos.push(x - w, y - h, z, x + w, y - h, z, x + w, y + h, z, x - w, y - h, z, x + w, y + h, z, x - w, y + h, z);
-    puv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
-  });
-  pg.setAttribute('position', new T.Float32BufferAttribute(ppos, 3)); pg.setAttribute('uv', new T.Float32BufferAttribute(puv, 2));
-  const plaqueMesh = new T.Mesh(pg, matPlaque); plaqueMesh.name = 'interior-plaques';
   const menuMesh = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), matCrate, N_MENU); menuMesh.name = 'interior-menu';
   for (let i = 0; i < N_MENU; i++) { menuMesh.setColorAt(i, new T.Color(0x333333)); }
-  const crateMesh = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), matCrate, N_CRATE); crateMesh.name = 'interior-crates';
-  const crateWalls = [];
-  for (let i = 0; i < N_CRATE; i++) { crateMesh.setColorAt(i, new T.Color(0x333333)); crateWalls.push(W('crate' + i, 0, 0, -100, -100, 0, 0)); }
-  crateMesh.count = N_CRATE;
-  [hullMesh, emiMesh, glassMesh, lightMesh, crateMesh, plaqueMesh, menuMesh].forEach((m) => { m.frustumCulled = false; group.add(m); });
-  const hullTris = Math.round(B.tris() + E.tris() + G.tris() + lights.length * 2 + 12 * N_CRATE + 2 + 2 * N_PLAQUE + 12 * N_MENU);
+  [shellMesh, hullMesh, emiMesh, glassMesh, lightMesh, menuMesh].forEach((m) => { m.frustumCulled = false; group.add(m); });
+  const hullTris = Math.round(S.tris() + B.tris() + E.tris() + G.tris() + lights.length * 2 + 12 * N_MENU);
 
-  // ── pens / pods ──
-  const IDLE = { moving: false, running: false, airborne: false, speed: 0, facing: 0 };
+  // ── pens ──
   const pens = [];
   const petModels = new Array(N_PEN).fill(null);
-  const prng = mul(77), PEN_Y = 0.36;
+  const prng = mul(77), PET_S = 1.25 * HM, PEN_R = h(0.4);
   penLocal.forEach((p, i) => {
-    const pen = spot(p.x, 0, p.z, 3.2, { pet: null, index: i });
+    const pen = spot(p.x, y0, p.z, h(0.9), { pet: null, index: i });
     pen.setPet = (item) => {
       if (petModels[i]) { try { petModels[i].dispose(); } catch (e) { /* ignore */ } if (petModels[i].group.parent) petModels[i].group.parent.remove(petModels[i].group); petModels[i] = null; }
       pen.pet = item || null;
@@ -391,7 +312,7 @@ export function createInterior(engine, L, opts) {
     pen.clear = () => pen.setPet(null);
     pens.push(pen);
   });
-  // ── companion: the active POKEDEX POKEMANS walks the hall with the player (same pet rig as the pens) ──
+  // ── companion: the active POKEDEX POKEMANS stands on the dash and turns to face the player ──
   let companionModel = null;
   const companion = {
     item: null,
@@ -402,41 +323,20 @@ export function createInterior(engine, L, opts) {
       try {
         const m = createPet(T, { seed: (item.seed | 0) || hashStr(item.name || 'pet'), plan: item.plan });
         m.group.traverse((o) => { o.frustumCulled = false; });
-        m.group.scale.setScalar(PET_S); m.group.position.set(0, 0, -22.5); m.setMood(0.8); group.add(m.group); companionModel = m;
+        m.group.scale.setScalar(1.5 * HM); m.group.position.set(dashPart.x, dashPart.y, dashPart.z); m.setMood(0.8); group.add(m.group); companionModel = m;
       } catch (e) { console.info('[interior] companion failed', e); companionModel = null; }
     },
     clear() { companion.setPet(null); },
   };
   const _ct = new T.Vector3();
   function updateCompanion(dt, pl) {
-    if (!pl) return;
-    const g = companionModel.group, dx = pl.x - g.position.x, dz = pl.z - g.position.z, d = Math.hypot(dx, dz);
-    _ct.set(pl.x, 0, pl.z);
-    companionModel.follow(_ct, dt, d > 6 ? { dist: 1.4, rate: 7 } : { dist: 1.6, rate: 3.2 });
-    g.position.x = Math.max(-HW + 1, Math.min(HW - 1, g.position.x)); g.position.z = Math.max(-HL + 1, Math.min(HL - 1, g.position.z));
-    g.position.y = heightAt(g.position.x, g.position.z);
+    const g = companionModel.group;
+    _ct.set(pl ? pl.x : 0, dashPart.y, pl ? pl.z : z0);
+    companionModel.follow(_ct, dt, { dist: 99, rate: 3 });      // never closer than 99: it only turns toward you
+    g.position.set(dashPart.x, dashPart.y, dashPart.z);
   }
-  // ── cargo ──
-  const cargo = {
-    stacks: [],
-    setStacks(stacks) {
-      stacks = (stacks || []).filter((s) => s && s.count > 0).slice(0, N_CRATE); cargo.stacks = stacks;
-      const col = new T.Color();
-      for (let i = 0; i < N_CRATE; i++) {
-        const s = stacks[i], w = crateWalls[i];
-        if (!s) { sc.set(0, 0, 0); pp.set(0, -100, 0); m4.compose(pp, qq, sc); crateMesh.setMatrixAt(i, m4); w.min.set(0, -100, 0); w.max.set(0, -100, 0); continue; }
-        const side = i % 2, c = Math.floor(i / 2) % 3, r = Math.floor(i / 6);
-        const sz = 0.6 + Math.min(1.1, Math.log2(1 + s.count) * 0.14), cx = (side ? 1 : -1) * (5.0 + c * 1.8), cz = -9 + r * 3.6;
-        const hh = hashStr(s.id || s.name);
-        if (s.color != null) col.set(s.color); else col.setHSL((hh % 360) / 360, 0.5, 0.45);
-        crateMesh.setColorAt(i, col);
-        pp.set(cx, sz / 2, cz); sc.set(sz, sz, sz); m4.compose(pp, qq, sc); crateMesh.setMatrixAt(i, m4);
-        w.min.set(cx - sz / 2, 0, cz - sz / 2); w.max.set(cx + sz / 2, sz, cz + sz / 2);
-      }
-      crateMesh.instanceMatrix.needsUpdate = true; if (crateMesh.instanceColor) crateMesh.instanceColor.needsUpdate = true;
-    },
-  };
-  cargo.setStacks([]);
+  // ── cargo crates were cut; the stub keeps ship.js r25Refresh whole ──
+  const cargo = { stacks: [], setStacks(stacks) { cargo.stacks = []; } };
   kitchen.menu = [];
   kitchen.setMenu = (items) => {
     items = (items || []).filter(Boolean).slice(0, N_MENU); kitchen.menu = items;
@@ -444,16 +344,14 @@ export function createInterior(engine, L, opts) {
     for (let i = 0; i < N_MENU; i++) {
       const it = items[i];
       if (!it) { sc.set(0, 0, 0); pp.set(0, -100, 0); m4.compose(pp, qq, sc); menuMesh.setMatrixAt(i, m4); continue; }
-      const sz = 0.42 + Math.min(0.2, Math.log2(1 + (it.count || 1)) * 0.04);
+      const sz = h(0.2) + Math.min(h(0.08), Math.log2(1 + (it.count || 1)) * h(0.016));
       if (it.color != null) col.set(it.color); else col.setHSL((hashStr(it.id || it.name) % 360) / 360, 0.5, 0.45);
       menuMesh.setColorAt(i, col);
-      pp.set(KX - 1.0, 1.3 + sz / 2, KZ - 3.0 + i * 1.2); sc.set(sz, sz, sz); m4.compose(pp, qq, sc); menuMesh.setMatrixAt(i, m4);
+      pp.set(hx - KW, KTOP + sz / 2, KZ - h(0.95) + i * h(0.38)); sc.set(sz, sz, sz); m4.compose(pp, qq, sc); menuMesh.setMatrixAt(i, m4);
     }
     menuMesh.instanceMatrix.needsUpdate = true; if (menuMesh.instanceColor) menuMesh.instanceColor.needsUpdate = true;
   };
   kitchen.setMenu([]);
-  trophies.discoveries = [];
-  trophies.setDiscoveries = (list) => { trophies.discoveries = (list || []).filter(Boolean).slice(0, N_PLAQUE); drawPlaques(trophies.discoveries); };
 
   // ── world sync ──
   let lx = NaN, ly = NaN, lz = NaN;
@@ -464,22 +362,20 @@ export function createInterior(engine, L, opts) {
     lx = group.position.x; ly = group.position.y; lz = group.position.z;
   }
   sync();
-  hatch.radius = 2.8 * U;
   const windows = [win];
   const _tg = new T.Vector3(), _v = new T.Vector3(), _inv = new T.Matrix4(), _n = new T.Vector3();
   const interior = {
-    group, pocket: group.position, unit: U, rooms, windows, hatch, spawn, table, kitchen, cockpit, companion, pens, cargo, trophies, observation: trophies,
+    group, pocket: group.position, unit: U, H: HM, rooms, room, windows, hatch, spawn, table, kitchen, cockpit, companion, pens, cargo,
     deck: { walls, floorAt(wp, out) {
       const o = out || { point: new T.Vector3(), normal: new T.Vector3(), height: 0, inside: false };
       const l = _v.copy(wp).applyMatrix4(_inv.copy(group.matrixWorld).invert());
-      o.inside = Math.abs(l.x) <= HW && l.z >= -HL && l.z <= HL;
-      const h = heightAt(l.x, l.z); o.height = h * U;
-      o.point.set(l.x, h, l.z).applyMatrix4(group.matrixWorld);
-      if (l.z > RAMP0 && l.z < RAMP1) _n.set(0, RAMP1 - RAMP0, -PLAT).normalize(); else _n.set(0, 1, 0);
-      o.normal.copy(_n).applyQuaternion(group.quaternion);
+      o.inside = Math.abs(l.x) <= hx && l.z >= z0 && l.z <= FZ;
+      o.height = FL * U;
+      o.point.set(l.x, FL, l.z).applyMatrix4(group.matrixWorld);
+      o.normal.copy(_n.set(0, 1, 0)).applyQuaternion(group.quaternion);
       return o;
     } },
-    stats: { tris: hullTris, draws: 8 },
+    stats: { tris: hullTris, draws: 6 },
     setVisible(b) { group.visible = !!b; },
     toLocal(v, out) { return (out || new T.Vector3()).copy(v).applyMatrix4(_inv.copy(group.matrixWorld).invert()); },
     toWorld(v, out) { return (out || new T.Vector3()).copy(v).applyMatrix4(group.matrixWorld); },
@@ -497,34 +393,34 @@ export function createInterior(engine, L, opts) {
       for (let i = 0; i < N_PEN; i++) {
         const m = petModels[i]; if (!m) continue;
         const c = penLocal[i], st = m.st, g = m.group;
-        let near = false, dx = 0, dz = 0;
-        if (pl) { dx = pl.x - c.x; dz = pl.z - c.z; near = Math.hypot(dx, dz) < 1.35 + 2 && pl.y < 6; }
+        let near = false;
+        if (pl) near = Math.hypot(pl.x - c.x, pl.z - c.z) < h(3.0) && pl.y < y1;
         if (near !== st.near) { st.near = near; m.setMood(near ? 0.95 : 0.5); }
         if (near) _tg.set(pl.x, PEN_Y, pl.z);
         else {
-          st.wt -= dt; if (st.wt <= 0) { const a = prng() * 6.283, r = 0.15 + prng() * 0.65; st.wx = c.x + Math.cos(a) * r; st.wz = c.z + Math.sin(a) * r; st.wt = 2.5 + prng() * 4; }
+          st.wt -= dt; if (st.wt <= 0) { const a = prng() * 6.283, r = h(0.1) + prng() * h(0.25); st.wx = c.x + Math.cos(a) * r; st.wz = c.z + Math.sin(a) * r; st.wt = 2.5 + prng() * 4; }
           _tg.set(st.wx, PEN_Y, st.wz);
         }
-        m.follow(_tg, dt, near ? { dist: 0.5, rate: 4 } : { dist: 0.02, rate: 1.2 });
+        m.follow(_tg, dt, near ? { dist: h(0.2), rate: 4 } : { dist: h(0.01), rate: 1.2 });
         const ox = g.position.x - c.x, oz = g.position.z - c.z, od = Math.hypot(ox, oz);
-        if (od > 0.95) { g.position.x = c.x + ox / od * 0.95; g.position.z = c.z + oz / od * 0.95; }
+        if (od > PEN_R) { g.position.x = c.x + ox / od * PEN_R; g.position.z = c.z + oz / od * PEN_R; }
       }
       if (companionModel) updateCompanion(dt, pl);
     },
     dispose() {
       if (group.parent) group.parent.remove(group);
       petModels.forEach((m) => { try { m && m.dispose(); } catch (e) { /* ignore */ } });
-      plaqueMesh.geometry.dispose(); menuMesh.geometry.dispose(); menuMesh.dispose(); matPlaque.dispose(); ptex.dispose();
+      menuMesh.geometry.dispose(); menuMesh.dispose();
       if (companionModel) { try { companionModel.dispose(); } catch (e) { /* ignore */ } }
-      [hullMesh, emiMesh, glassMesh].forEach((m) => m.geometry.dispose());
-      lightMesh.geometry.dispose(); lightMesh.dispose(); crateMesh.geometry.dispose(); crateMesh.dispose();
-      quadGeo.dispose(); matLit.dispose(); matEmi.dispose(); matCrate.dispose(); matLight.dispose(); matGlass.dispose();
+      [shellMesh, hullMesh, emiMesh, glassMesh].forEach((m) => m.geometry.dispose());
+      lightMesh.geometry.dispose(); lightMesh.dispose();
+      quadGeo.dispose(); matShell.dispose(); matLit.dispose(); matEmi.dispose(); matCrate.dispose(); matLight.dispose(); matGlass.dispose();
     },
   };
   return interior;
 }
 
-// ── dev view: only when this module is imported on a page loaded with ?interior2 (window.__int2.view('pen'|'trophy'|'kitchen')) ──
+// ── dev view: only when this module is imported on a page loaded with ?interior2 (window.__int2.view('pen'|'dash'|'kitchen'|'room')) ──
 try {
   if (typeof location !== 'undefined' && /[?&]interior2(&|$)/.test(location.search) && typeof document !== 'undefined') {
     import('three').then((THREE) => {
@@ -532,17 +428,18 @@ try {
       cv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:99999;background:#0b0710';
       document.body.appendChild(cv);
       const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, logarithmicDepthBuffer: true }); r.setSize(W, H); r.setClearColor(0x0b0710);
-      const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(55, W / H, 0.05, 200);
+      const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(55, W / H, 0.01, 200);
       const it = createInterior({ THREE, scene: sc, renderer: r }, 1, { scale: 1, pocket: new THREE.Vector3(0, 0, 0) }); it.setVisible(true);
       ['walker', 'jelly', 'strider', 0].forEach((pl, i) => it.pens[i].setPet({ seed: 11 + i * 7, plan: pl, name: 'p' + i }));
-      it.trophies.setDiscoveries([{ kind: 'planet', name: 'Zorbulon', by: 'EMGOR' }, { kind: 'creature', name: 'Glim Hopper', by: 'Dana' }, { kind: 'flora', name: 'Violet Reed', by: 'Alex' }, { kind: 'mineral', name: 'Lydian Ore', by: 'kowl' }, { kind: 'star', name: 'Old Faithful', by: 'EMGOR' }, { kind: 'anomaly', name: 'The Hum', by: 'neptr' }]);
+      it.companion.setPet({ seed: 5, name: 'partner', plan: 'walker' });
       it.kitchen.setMenu([{ name: 'stew', color: 0xFF5CE1 }, { name: 'ore', color: 0xFFC46B }, { name: 'reed', color: 0x7CFF8A }, { name: 'ice', color: 0x5CE8FF }, { name: 'goo', color: 0x8A3CFF }, { name: 'bun', color: 0xF4F8FF }]);
-      const player = new THREE.Vector3(0, 1.5, 0), look = new THREE.Vector3(), views = {
-        pen: [[-3.6, 2.4, 8.6], [-7.4, 1.3, 11.2], [-5.2, 1.5, 10.6]],
-        trophy: [[-15, 3.2, -19.5], [-16, 2.9, -27], [-15, 1.5, -22]], kitchen: [[2.5, 3, -16], [8.5, 1.8, -20], [2, 1.5, -16]],
+      const u = it.H, zc = 29.6 - 3.6 * u, player = new THREE.Vector3(0, 0.8, zc), look = new THREE.Vector3(), views = {
+        room: [[0, 0.8 + 1.9 * u, zc - 3.3 * u], [0, 0.8 + 1.0 * u, zc + 3 * u], [0, 0.8, zc]],
+        pen: [[1.5 * u, 0.8 + 1.6 * u, zc - 0.5 * u], [-3.2 * u, 0.8 + 0.6 * u, zc], [-1, 0.8, zc]],
+        dash: [[0, 0.8 + 1.5 * u, zc - 2 * u], [0, 0.8 + 1.0 * u, zc + 3.4 * u], [0, 0.8, zc]], kitchen: [[-1 * u, 0.8 + 1.6 * u, zc], [3.2 * u, 0.8 + 0.7 * u, zc - 2 * u], [0, 0.8, zc]],
       };
       window.__int2 = { it, cam, player, view(n) { const v = views[n]; cam.position.set(...v[0]); look.set(...v[1]); cam.lookAt(look); player.set(...v[2]); } };
-      window.__int2.view('pen');
+      window.__int2.view('room');
       let last = performance.now();
       const loop = (now) => { const dt = Math.min(0.05, (now - last) / 1000); last = now; it.update(now / 1000, dt, player); r.render(sc, cam); requestAnimationFrame(loop); };
       requestAnimationFrame(loop);

@@ -1,7 +1,7 @@
 /* ship.css — ship mode label + HUD. Injected by js/ship.js at mount, so first
    paint never pays for it. Vars come from galaxy.css (:root). */
 
-/* ─── HUD system tokens (one voice: site violet + cyan; ONE font stack --hud-font, ONE radius --hud-r, ONE shadow --hud-shadow; translucent colours are color-mix() of these tokens) ─── */
+/* ─── HUD system tokens (one voice: site violet + cyan; ONE font stack --hud-font, ONE radius --hud-radius, ONE shadow --hud-shadow; translucent colours are color-mix() of these tokens) ─── */
 :root {
     --hud-base: #0d0221;               /* the panel ink every translucent surface is mixed from */
     --hud-shade: #020008;              /* text / drop shade */
@@ -20,7 +20,10 @@
     --hud-accent: #A855F7;             /* planet accent while landed / on foot (ship.js palTick), violet in space */
     --hud-accent-ink: #E0AAFF;         /* the accent lightened to >= 4.5:1 on the HUD panel: use for text */
     --hud-font: 'Monocraft', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;      /* the one HUD font stack */
-    --hud-r: 16px;                     /* the one corner radius: chips and bars clamp to pills, panels stay soft cards */
+    --hud-radius: 12px;                /* the one corner radius (cards, chips, prompts, toasts, hotbar slots at half) */
+    --hud-border-w: 1px;               /* the one border width: every card is a hairline in --hud-line (accent while landed, violet in space) */
+    --hud-card: color-mix(in srgb, var(--hud-base) 22%, transparent);      /* HUD card fill: never a slab (<= 25 %); modal menus use --hud-bg */
+    --hud-glow: 0 1px 2px color-mix(in srgb, var(--hud-shade) 95%, transparent), 0 0 10px color-mix(in srgb, var(--hud-base) 85%, transparent);      /* bare-text shadow: dark halo, readable on any ground */
     --hud-shadow: 0 1px 2px color-mix(in srgb, var(--hud-shade) 95%, transparent);      /* the one text / drop shadow */
 }
 
@@ -36,9 +39,9 @@
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--cyan);
-    background: color-mix(in srgb, var(--hud-base) 35%, transparent);
-    border: 1px solid color-mix(in srgb, var(--violet) 55%, transparent);
-    border-radius: var(--hud-r);
+    background: var(--hud-card);
+    border: var(--hud-border-w) solid var(--hud-line);
+    border-radius: var(--hud-radius);
     padding: 3px 10px 3px 13px;        /* right pad offsets the trailing letter-spacing */
     cursor: pointer;
     will-change: transform;
@@ -336,19 +339,19 @@ body.is-piloting .ship-reset { display: none; }
     box-sizing: border-box;
     display: none;
     padding: 9px 14px;
-    font: 14px/1.2 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    font-family: var(--hud-font);
+    font-size: 14px;
+    line-height: 1.2;
     letter-spacing: 0.08em;
-    color: #00f0ff;
-    caret-color: #00f0ff;
-    background: color-mix(in srgb, var(--hud-base) 78%, transparent);
-    border: 1px solid #a855f7;
-    border-radius: var(--hud-r);
+    color: var(--hud-ink);
+    caret-color: var(--hud-ink);
+    background: var(--hud-bg);
+    border: var(--hud-border-w) solid var(--hud-line);
+    border-radius: var(--hud-radius);
     outline: none;
-    box-shadow: 0 0 14px color-mix(in srgb, var(--violet) 45%, transparent);
     pointer-events: auto;
 }
 #ship-hud.is-cmd #ship-cmd { display: block; }
-#ship-hud.is-cmd .sh-hint { opacity: 0; }
 body.is-piloting:has(#ship-hud.is-cmd) { cursor: auto; }
 
 /* ─── multiplayer ghosts (js/ship-net.js) ──────────────────── */
@@ -364,9 +367,9 @@ body.is-piloting:has(#ship-hud.is-cmd) { cursor: auto; }
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--lavender);
-    background: color-mix(in srgb, var(--hud-base) 30%, transparent);
-    border: 1px solid color-mix(in srgb, var(--violet) 40%, transparent);
-    border-radius: var(--hud-r);
+    background: var(--hud-card);
+    border: var(--hud-border-w) solid var(--hud-line);
+    border-radius: var(--hud-radius);
     padding: 2px 9px 2px 11px;
     cursor: default;
     will-change: transform;
@@ -382,7 +385,7 @@ body.is-piloting .ship-ghost-label { opacity: 0.6; pointer-events: none; }
     --ge: var(--hud-ink);
     display: flex; align-items: center; gap: 6px;
     font-family: var(--hud-font); font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
-    color: var(--ge); background: var(--hud-bg); border: 1px solid var(--hud-line); border-radius: var(--hud-r); padding: 2px 9px 2px 6px;
+    color: var(--ge); background: var(--hud-card); border: var(--hud-border-w) solid var(--hud-line); border-radius: var(--hud-radius); padding: 2px 9px 2px 6px;
     will-change: transform;
 }
 .ship-ghost-edge b { display: block; width: 0; height: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 9px solid var(--ge); }
@@ -429,7 +432,7 @@ body.is-piloting .ship-online { display: none; }
 .sh-pip.is-solid { background: color-mix(in srgb, var(--hud-hot) 85%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--hud-hot) 90%, transparent); opacity: 1; }
 .sh-lock {
     position: absolute; left: -24px; top: -24px; width: 48px; height: 48px; box-sizing: border-box; display: none;
-    border: 1px solid color-mix(in srgb, var(--hud-alert) 85%, transparent); border-radius: var(--hud-r); will-change: transform;
+    border: 1px solid color-mix(in srgb, var(--hud-alert) 85%, transparent); border-radius: var(--hud-radius); will-change: transform;
     box-shadow: 0 0 8px color-mix(in srgb, var(--hud-alert) 35%, transparent);
 }
 
@@ -563,7 +566,7 @@ body.is-piloting .ship-online { display: none; }
 .sh-eh span { position: absolute; left: -30px; right: -30px; top: 118px; text-align: center; font-size: 12px; font-weight: 800; letter-spacing: 0.12em; color: var(--hud-ink); white-space: nowrap; }
 
 /* rev 20b: no status titles on the HUD. Boss names (HP bars + their banner), the E prompts, hold-E radial, chat, damage numbers, shield / alt / speed stay. */
-#ship-hud .sh-edge, #ship-hud .sh-entry, #ship-hud .sh-atmo { display: none !important; }
+#ship-hud .sh-edge, #ship-hud .sh-entry, #ship-hud .sh-atmo { display: none; }
 
 /* ─── rev 21: heat ring, squad leader / stalled tags, boss limb pips, scanner, units ─────────────────── */
 .sh-heat {
@@ -590,8 +593,8 @@ body.is-piloting .ship-online { display: none; }
 .sh-em { display: flex; flex-direction: column-reverse; align-items: center; }
 
 .sh-lp { display: flex; gap: 4px; justify-content: center; margin-top: 4px; min-height: 12px; }
-.sh-lp i { font-style: normal; font-size: 8px; font-weight: 800; letter-spacing: 0.12em; padding: 1px 5px; border: 1px solid color-mix(in srgb, var(--hud-alert) 55%, transparent); color: color-mix(in srgb, var(--hud-warn) 90%, transparent); background: color-mix(in srgb, var(--hud-base) 55%, transparent); }
-.sh-lp i.is-tele { color: #fff; border-color: var(--hud-alert); background: color-mix(in srgb, var(--hud-alert) 55%, transparent); box-shadow: 0 0 10px color-mix(in srgb, var(--hud-alert) 90%, transparent); animation: sh-blink 0.28s ease-in-out infinite; }
+.sh-lp i { font-style: normal; font-size: 8px; font-weight: 800; letter-spacing: 0.12em; padding: 1px 5px; border: 1px solid color-mix(in srgb, var(--hud-alert) 55%, transparent); color: color-mix(in srgb, var(--hud-warn) 90%, transparent); background: var(--hud-card); }
+.sh-lp i.is-tele { color: #fff; border-color: var(--hud-alert); background: color-mix(in srgb, var(--hud-alert) 24%, transparent); box-shadow: 0 0 10px color-mix(in srgb, var(--hud-alert) 90%, transparent); animation: sh-blink 0.28s ease-in-out infinite; }
 .sh-lp i.is-dead { opacity: 0.3; text-decoration: line-through; border-color: color-mix(in srgb, var(--hud-white) 20%, transparent); color: color-mix(in srgb, var(--hud-white) 50%, transparent); }
 
 .sh-st-u { color: var(--hud-coin); }
@@ -603,7 +606,7 @@ body.is-piloting .ship-online { display: none; }
 @keyframes sh-scan { 0% { transform: scale(0.2); opacity: 0.95; } 100% { transform: scale(60); opacity: 0; border-width: 0.2px; } }
 .sh-hls { position: absolute; inset: 0; pointer-events: none; overflow: hidden; opacity: 0; }
 .sh-hl { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; will-change: transform; }
-.sh-hl i { width: 12px; height: 12px; border: 2px solid currentColor; transform: rotate(45deg); box-shadow: 0 0 10px currentColor; background: color-mix(in srgb, var(--hud-shade) 40%, transparent); }
+.sh-hl i { width: 12px; height: 12px; border: 2px solid currentColor; transform: rotate(45deg); box-shadow: 0 0 10px currentColor; }
 .sh-hl b { font-size: 10px; font-weight: 800; letter-spacing: 0.12em; white-space: nowrap; color: currentColor; text-shadow: 0 0 6px currentColor, var(--hud-shadow); }
 .sh-hl.k-store { color: var(--hud-hot); }
 .sh-hl.k-post { color: #00f0ff; }
@@ -636,7 +639,7 @@ body.is-piloting .ship-online { display: none; }
 .sh-hl.k-resource { color: var(--hud-hot); }
 
 /* ─── revision 26: quests panel, tracker, onboarding ─────────── */
-.sh-quest { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); display: none; padding: 14px 16px; background: var(--hud-bg); border: 1px solid var(--hud-line); border-top: 2px solid var(--violet); border-radius: var(--hud-r); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); color: var(--hud-ink); font-family: var(--hud-font); font-size: 12px; letter-spacing: 0.02em; text-transform: none; text-shadow: none; z-index: 6; pointer-events: auto; }
+.sh-quest { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); display: none; padding: 14px 16px; background: var(--hud-bg); border: var(--hud-border-w) solid var(--hud-line); border-radius: var(--hud-radius); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); color: var(--hud-ink); font-family: var(--hud-font); font-size: 12px; letter-spacing: 0.02em; text-transform: none; text-shadow: none; z-index: 6; pointer-events: auto; }
 .sh-quest.is-on { display: block; }
 .sq-h { display: flex; justify-content: space-between; margin-bottom: 10px; letter-spacing: 0.1em; color: var(--hud-ink); }
 .sq-h span { color: var(--hud-dim); }
@@ -657,8 +660,6 @@ body.is-piloting .ship-online { display: none; }
 .sh-wx[data-wx="aurora"] { color: var(--hud-hot); text-shadow: 0 0 8px color-mix(in srgb, var(--hud-ok) 70%, transparent), var(--hud-shadow); }
 
 /* rev 29: jetpack FLIGHT tag */
-.sh-depth { position: absolute; right: 16px; top: calc(7vh + 8px); font-size: 12px; font-weight: 800; letter-spacing: 0.12em; color: var(--hud-ink); text-shadow: 0 0 10px color-mix(in srgb, var(--hud-accent) 75%, transparent), var(--hud-shadow); display: none; pointer-events: none; }
-.sh-depth.is-on { display: block; }
 
 /* rev 29: marker symbols (no words until centred 1.5 s; distance only inside 60 L) */
 .sh-gd .gd-i svg, .sh-hl i svg { display: block; width: 100%; height: 100%; }
@@ -674,22 +675,22 @@ body.is-piloting .ship-online { display: none; }
 .sh-hl i { width: 18px; height: 18px; border: 0; transform: none; box-shadow: none; background: none; filter: drop-shadow(0 0 5px currentColor); }
 .sh-hl.k-shard i { width: 14px; height: 14px; }
 .sh-hl b { font-size: 9px; }
-.sh-party { position: absolute; left: 12px; bottom: 96px; display: flex; flex-direction: column; gap: 3px; font: 600 10px/1 ui-monospace, monospace; color: var(--hud-ink); pointer-events: none; z-index: 5; }
-.sh-party span { position: relative; display: block; min-width: 112px; padding: 3px 6px 5px 4px; background: var(--hud-bg); border-left: 2px solid var(--hud-line); }
+.sh-party { position: absolute; left: 12px; bottom: 96px; display: flex; flex-direction: column; gap: 3px; font: 600 10px/1 var(--hud-font); color: var(--hud-ink); pointer-events: none; z-index: 5; }
+.sh-party span { position: relative; display: block; min-width: 112px; padding: 3px 8px 6px 6px; background: var(--hud-card); border: var(--hud-border-w) solid var(--hud-line); border-radius: var(--hud-radius); overflow: hidden; }
 .sh-party span b { color: var(--hud-dim); margin-right: 5px; }
 .sh-party span i { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--hud-hot); }
-.sh-party .is-act { border-left-color: var(--lavender); background: color-mix(in srgb, var(--violet) 20%, transparent); }
+.sh-party .is-act { border-color: var(--lavender); }
 .sh-party .is-dead { filter: grayscale(1); opacity: 0.5; }
-.sh-party.is-keys { box-shadow: -2px 0 0 var(--lavender); }
-.sh-rad { position: absolute; left: 50%; top: 50%; width: 0; height: 0; display: none; pointer-events: none; z-index: 6; font: 700 11px/1.2 ui-monospace, monospace; color: var(--hud-ink); }
+.sh-party.is-keys span { border-color: var(--lavender); }
+.sh-rad { position: absolute; left: 50%; top: 50%; width: 0; height: 0; display: none; pointer-events: none; z-index: 6; font: 700 11px/1.2 var(--hud-font); color: var(--hud-ink); }
 .sh-rad.is-on { display: block; }
-.sh-rad span { position: absolute; transform: translate(-50%, -50%); min-width: 96px; padding: 5px 8px; text-align: center; background: var(--hud-bg); border: 1px solid var(--hud-line); }
+.sh-rad span { position: absolute; transform: translate(-50%, -50%); min-width: 96px; padding: 5px 8px; text-align: center; background: var(--hud-card); border: var(--hud-border-w) solid var(--hud-line); border-radius: var(--hud-radius); }
 .sh-rad span b { color: var(--hud-dim); margin-right: 5px; }
 .sh-rad span i { display: block; font-style: normal; font-weight: 500; color: var(--hud-dim); font-size: 9px; }
 .sh-rad span.up { left: 0; top: -70px; } .sh-rad span.down { left: 0; top: 70px; } .sh-rad span.left { left: -100px; top: 0; } .sh-rad span.right { left: 100px; top: 0; }
 .sh-rad span.is-sel { background: color-mix(in srgb, var(--violet) 30%, transparent); border-color: var(--violet); }
 .sh-rad span.is-cd { opacity: 0.5; }
-.sh-pm { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, 92vw); max-height: 80vh; overflow-y: auto; display: none; padding: 10px; background: var(--hud-bg); border: 1px solid var(--hud-line); border-top: 2px solid var(--violet); border-radius: var(--hud-r); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); font: 12px/1.35 var(--hud-font); color: var(--hud-ink); letter-spacing: 0.02em; text-transform: none; text-shadow: none; z-index: 8; pointer-events: auto; }
+.sh-pm { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, 92vw); max-height: 80vh; overflow-y: auto; display: none; padding: 10px; background: var(--hud-bg); border: var(--hud-border-w) solid var(--hud-line); border-radius: var(--hud-radius); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); font: 12px/1.35 var(--hud-font); color: var(--hud-ink); letter-spacing: 0.02em; text-transform: none; text-shadow: none; z-index: 8; pointer-events: auto; }
 .sh-pm.is-on { display: block; }
 .sh-pm .pm-h { color: var(--hud-dim); margin: 8px 0 4px; }
 .sh-pm .pm-r { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-left: 2px solid transparent; background: color-mix(in srgb, var(--hud-edge) 25%, transparent); margin-bottom: 2px; }
@@ -702,22 +703,26 @@ body.is-piloting .ship-online { display: none; }
 /* Q26: START card (new profile / respawn while the first-steps chain is unfinished) */
 
 /* in-world fight: the ship HUD (prompt, hotbar, quest line, chat/NPC line, markers) is hidden; the fight's own panel + timer (.smw, outside #ship-hud) are the only chrome */
-body.sh-fight #ship-hud, body.sh-fight .ship-label { display: none !important; }
+body.sh-fight #ship-hud, body.sh-fight .ship-label { display: none; }
 /* Q37: photo mode. Everything sh-* except the toast and the fade is hidden; the toast is the only chrome. */
-body.sh-photo #ship-hud,
-body.sh-photo [class^="sh-"]:not(.sh-ph):not(.sh-fade),
-body.sh-photo [class*=" sh-"]:not(.sh-ph):not(.sh-fade) { display: none !important; }
+body.sh-photo #ship-hud { display: none; }      /* every HUD element lives inside #ship-hud; .sh-ph (toast) and .sh-fade sit on body */
 .sh-ph {
     position: fixed;
     bottom: 22px;
-    left: 0;
-    right: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100vw - 32px);
+    padding: 5px 16px;
     text-align: center;
     font-family: var(--hud-font);
     font-size: 11px;
     letter-spacing: 0.12em;
-    color: color-mix(in srgb, var(--hud-ink-soft) 85%, transparent);
-    text-shadow: 0 0 8px color-mix(in srgb, var(--violet) 60%, transparent);
+    color: var(--hud-ink);
+    background: var(--hud-card);
+    border: var(--hud-border-w) solid var(--hud-line);
+    border-radius: var(--hud-radius);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
     pointer-events: none;
     opacity: 0;
     transition: opacity 0.5s ease;
@@ -777,9 +782,10 @@ body.sh-photo [class*=" sh-"]:not(.sh-ph):not(.sh-fade) { display: none !importa
 .sh-stats { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 10px; font-family: var(--hud-font); font-size: 11px; font-weight: 400; letter-spacing: 0.04em; line-height: 1.7; color: var(--hud-dim); }
 .sh-stats > div { display: none; color: var(--hud-dim); }
 .sh-stats.is-combat > div { display: block; }
-.sh-stats > div:empty { display: none !important; }
+.sh-stats > div:empty { display: none; }
 .sh-stats.is-combat > div + div:not(.sh-st-u)::before { content: '·'; margin-right: 10px; opacity: 0.6; }
-.sh-stats > .sh-st-u { display: block; order: -1; flex-basis: 100%; text-align: right; color: var(--hud-coin); font-size: 11px; }
+.sh-stats > .sh-st-u { position: fixed; right: 20px; bottom: 40px; display: flex; align-items: center; gap: 6px; text-align: right; color: var(--hud-coin); font-size: 11px; text-shadow: var(--hud-glow); }
+.sh-stats > .sh-st-u::before { content: ''; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--hud-coin); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hud-coin) 40%, transparent); }      /* gorCoin glyph */
 .sh-st-en { color: var(--hud-dim); }
 .sh-target { font-family: var(--hud-font); font-size: 11px; font-weight: 400; letter-spacing: 0.04em; color: var(--hud-hot); }
 
@@ -798,15 +804,15 @@ body.sh-photo [class*=" sh-"]:not(.sh-ph):not(.sh-fade) { display: none !importa
 /* prompt: one pill, lower centre. Keycap + verb (display) + dim noun; rests at .55, goes to 1 when the action is possible */
 .gor-prompt {
     position: absolute; left: 50%; bottom: 12vh; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px;
-    padding: 6px 14px 7px; background: var(--hud-bg); border-bottom: 1px solid var(--violet); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
-    font-family: var(--hud-font); letter-spacing: 0.04em; text-shadow: none; white-space: nowrap; max-width: calc(100vw - 24px);
+    padding: 6px 16px 7px; background: var(--hud-card); border: var(--hud-border-w) solid var(--hud-line); border-radius: var(--hud-radius); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+    font-family: var(--hud-font); letter-spacing: 0.04em; text-shadow: var(--hud-glow); white-space: nowrap; max-width: calc(100vw - 24px);
     opacity: 0; transition: opacity 0.25s ease; pointer-events: none;
 }
 .gor-prompt.is-on { opacity: 0.55; transition-duration: 0.15s; }
 .gor-prompt.is-on.is-ready { opacity: 1; }
 .gor-prompt .gp-r { display: flex; gap: 22px; align-items: center; }
 .gor-prompt .gp-a { display: flex; align-items: center; gap: 9px; }
-.gor-prompt .gp-k { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 5px; box-sizing: border-box; border: 1px solid var(--hud-hot); color: var(--hud-hot); font-size: 14px; }
+.gor-prompt .gp-k { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 5px; box-sizing: border-box; border: var(--hud-border-w) solid var(--hud-hot); border-radius: calc(var(--hud-radius) / 2); color: var(--hud-hot); font-size: 14px; }
 .gor-prompt .gp-v { font-size: 20px; color: var(--hud-ink); line-height: 1; }
 .gor-prompt .gp-n { font-style: normal; font-family: var(--hud-font); font-size: 13px; color: var(--hud-dim); }
 .gor-prompt .gp-sub { font-family: var(--hud-font); font-size: 11px; color: var(--hud-dim); letter-spacing: 0.06em; }
@@ -819,17 +825,21 @@ body.sh-photo [class*=" sh-"]:not(.sh-ph):not(.sh-fade) { display: none !importa
 /* planet / station name reveal: left-aligned, thin rule, fades in once, holds 3 s, fades out (the marker label stays) */
 .gor-reveal { position: absolute; left: 7vw; top: 24vh; max-width: 70vw; opacity: 0; transition: opacity 0.6s ease; pointer-events: none; }
 .gor-reveal.is-on { opacity: 1; }
-.gor-reveal b { display: block; font-family: var(--hud-font); font-weight: 400; font-size: 32px; letter-spacing: 0.04em; line-height: 1.1; color: var(--hud-ink); text-shadow: 0 2px 8px color-mix(in srgb, var(--hud-base) 90%, transparent); }
+.gor-reveal b { display: block; font-family: var(--hud-font); font-weight: 400; font-size: 32px; letter-spacing: 0.04em; line-height: 1.1; color: var(--hud-ink); text-shadow: var(--hud-glow); }
 .gor-reveal u { display: block; width: 100%; min-width: 120px; height: 1px; margin-top: 8px; background: var(--hud-line); text-decoration: none; }
 .gor-reveal i { display: block; margin-top: 5px; font-style: normal; font-family: var(--hud-font); font-size: 11px; letter-spacing: 0.1em; color: var(--hud-dim); }
 
 /* toast queue: top-centre, panel style, one at a time, 4 s each. START card is a held toast. */
 .gor-toasts { position: absolute; left: 50%; top: 9vh; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; width: max-content; max-width: calc(100vw - 32px); }
-.gor-toast, .gor-panel {
-    background: var(--hud-bg); border: 1px solid var(--hud-line); border-top: 2px solid var(--violet); border-radius: var(--hud-r);
+.gor-panel {
+    background: var(--hud-bg); border: var(--hud-border-w) solid var(--hud-line); border-radius: var(--hud-radius);
     -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); font-family: var(--hud-font); color: var(--hud-ink); letter-spacing: 0.02em; text-shadow: none;
 }
-.gor-toast { padding: 8px 16px; font-size: 13px; line-height: 1.4; text-align: center; opacity: 0; transition: opacity 0.2s ease; }
+/* B-A21: a toast is a bare line (soft shadow, no chrome). Only the START card is a card. */
+.gor-toast { padding: 2px 0; font-family: var(--hud-font); color: var(--hud-ink); letter-spacing: 0.04em; text-shadow: var(--hud-glow); font-size: 13px; line-height: 1.4; text-align: center; opacity: 0; transition: opacity 0.2s ease; }
+.gor-toast.is-hint { padding: 5px 16px; background: var(--hud-card); border: var(--hud-border-w) solid var(--hud-line); border-radius: var(--hud-radius); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+#ship-hud.is-prompt .gor-toast.is-hint { opacity: 0; }      /* one instruction line: a key prompt wins over a hint */
+.gor-toast.is-card { background: var(--hud-bg); border: var(--hud-border-w) solid var(--hud-line); border-radius: var(--hud-radius); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); text-shadow: none; }
 .gor-toast.is-on { opacity: 1; }
 .gor-toast.is-out { transition-duration: 0.3s; }
 .gor-toast.is-card { display: none; padding: 14px 22px; font-size: 13px; line-height: 1.9; }
@@ -838,11 +848,14 @@ body.sh-photo [class*=" sh-"]:not(.sh-ph):not(.sh-fade) { display: none !importa
 .gor-toast.is-card span { display: block; color: var(--hud-ink); }
 .gor-toast.is-card i { display: block; margin-top: 8px; font-style: normal; font-family: var(--hud-font); font-size: 11px; color: var(--hud-hot); }
 
-/* quest tracker: one dim line, top-left, 2px accent bar */
-.sh-qt { position: absolute; left: 28px; top: calc(7vh + 24px); max-width: min(46vw, 420px); display: none; pointer-events: none; padding-left: 8px; border-left: 2px solid var(--violet); font-family: var(--hud-font); font-size: 11px; line-height: 1.4; letter-spacing: 0.04em; color: var(--hud-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: var(--hud-shadow); }
+/* quest tracker: one hairline card, top-left: step title + one objective line. Hidden while a key prompt / hint is up (one instruction line) */
+.sh-qt { position: absolute; left: 28px; top: calc(7vh + 24px); max-width: min(46vw, 420px); display: none; pointer-events: none; padding: 7px 12px; background: var(--hud-card); border: var(--hud-border-w) solid var(--hud-line); border-radius: var(--hud-radius); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); font-family: var(--hud-font); font-size: 11px; line-height: 1.4; letter-spacing: 0.04em; color: var(--hud-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: var(--hud-glow); transition: opacity 0.3s ease; }
 .sh-qt.is-on { display: block; }
-.sh-qt b { font-weight: 400; color: var(--hud-ink); margin-right: 6px; }
+.sh-qt b { font-weight: 400; color: var(--hud-ink); }
+.sh-qt b i { font-style: normal; margin-left: 8px; color: var(--hud-dim); }
 .sh-qt span { color: var(--hud-dim); }
+#ship-hud.is-instr .sh-qt { opacity: 0; }
+.kc { display: inline-block; min-width: 1.5em; padding: 0 0.35em; margin: 0 0.1em; box-sizing: border-box; text-align: center; text-decoration: none; font-style: normal; color: var(--hud-hot); border: var(--hud-border-w) solid var(--hud-hot); border-radius: calc(var(--hud-radius) / 3); line-height: 1.3; }      /* the key-cap glyph, same as the prompt's */
 
 /* help overlay (H or /help) */
 .gor-help { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(620px, calc(100vw - 32px)); max-height: 80vh; overflow-y: auto; display: none; padding: 14px 18px; font-size: 12px; line-height: 1.7; z-index: 9; pointer-events: none; }
@@ -856,15 +869,14 @@ body.sh-photo [class*=" sh-"]:not(.sh-ph):not(.sh-fade) { display: none !importa
 .gor-help .gh-f { margin-top: 10px; font-family: var(--hud-font); font-size: 11px; color: var(--hud-dim); }
 @media (max-width: 700px) { .gor-help .gh-g { grid-template-columns: 1fr; } .gor-prompt .gp-v { font-size: 16px; } .gor-reveal b { font-size: 24px; } .sh-qt { max-width: 60vw; } }
 
-body.sh-photo .gor-prompt, body.sh-photo .gor-reveal, body.sh-photo .gor-toasts, body.sh-photo .gor-help { display: none !important; }
 .is-inv .gor-toasts, .is-inv .gor-prompt, .is-inv .gor-reveal, .is-inv .sh-qt { opacity: 0; }
 
-/* A11: ground HUD idle-hide. After 6 s without input or motion the secondary chips fade (quest tracker, NPC dots, depth, weather, cvm, ribbon); they return within 120 ms and whenever their own state changes. Hint bar, hotbar, HP, markers, toasts and coins stay. */
-#ship-hud .sh-qt, #ship-hud .sh-gd.is-npc, #ship-hud .sh-depth, #ship-hud .sh-wx, #ship-hud .sh-ribbon { transition: opacity 0.1s linear; }
-#ship-hud.is-idle .sh-qt, #ship-hud.is-idle .sh-gd.is-npc, #ship-hud.is-idle .sh-depth, #ship-hud.is-idle .sh-wx, #ship-hud.is-idle .sh-ribbon { opacity: 0 !important; transition: opacity 0.4s ease; pointer-events: none; }
+/* A11: ground HUD idle-hide. After 6 s without input or motion the secondary chips fade (quest tracker, NPC dots, weather, ribbon); they return within 120 ms and whenever their own state changes. Hint bar, hotbar, HP, markers, toasts and coins stay. */
+#ship-hud .sh-qt, #ship-hud .sh-gd.is-npc, #ship-hud .sh-wx, #ship-hud .sh-ribbon, #ship-hud .sh-stats > .sh-st-u { transition: opacity 0.1s linear; }
+#ship-hud.is-idle .sh-qt, #ship-hud.is-idle .sh-gd.is-npc, #ship-hud.is-idle .sh-wx, #ship-hud.is-idle .sh-ribbon, #ship-hud.is-idle .sh-stats > .sh-st-u { opacity: 0; transition: opacity 0.4s ease; pointer-events: none; }
 
 /* E2 (core-loop): the tracker never clips (wraps, keeps a min width and a left gutter) and the ground prompt sits above the hotbar (hotbar = bottom 46 px + 44 px + its 11 px name line) */
-.sh-qt { left: max(16px, env(safe-area-inset-left)); min-width: 180px; box-sizing: border-box; padding-left: 10px; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.sh-qt { left: max(16px, env(safe-area-inset-left)); min-width: 180px; box-sizing: border-box; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 .sh-qt b, .sh-qt span { display: block; margin-right: 0; }
 #ship-hud.is-ground .gor-prompt { bottom: 124px; }
 @media (max-width: 700px) { .sh-qt { max-width: calc(100vw - 32px); } #ship-hud.is-ground .gor-prompt { bottom: 132px; } }

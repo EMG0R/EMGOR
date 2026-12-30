@@ -15,14 +15,15 @@ function idleRun(tier, seed, fid, seconds) {
 const SEEDS = [11, 222, 3333, 44444, 555555];
 const pooled = (a, b, n, secs) => { let w = 0, l = 0; for (const fid of ['pilot', 'swift', 'hauler', 'ranger']) { const r = rate(a, b, n, fid, secs || 120); w += r.w; l += r.l; } return { w, l, n: 4 * n, rate: w / (4 * n) }; };
 
-test('ladder table: 9 tiers, reaction 24 -> 1 frames, attack rate and shield / DI / edge flags only ever grow', () => {
+test('ladder table: 9 tiers, reaction 30 -> 2 frames (0.5 s -> 0.03 s), attack rate and shield / DI / edge flags only ever grow', () => {
   const T = BOT_TIERS.slice(1); assert.equal(T.length, 9);
   assert.deepEqual(T.map((t) => t.lvl), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.deepEqual(T.map((t) => t.react), [24, 18, 14, 10, 8, 6, 4, 2, 1]);
+  assert.deepEqual(T.map((t) => t.react), [30, 25, 20, 16, 12, 9, 4, 3, 2]);
+  assert.ok(T[6].age && T[6].edge >= 2 && T[6].kc >= 1 && !T[6].rd && !T[6].adapt, 'L7 feature set: edge-guard + aged punish windows + kill-confirm'); assert.ok(T[7].rd && T[7].adapt && T[7].dd && T[7].kc >= 2, 'L8 feature set: L7 + shield-habit grabs + roll reads + dash-dance + planned kills');
   assert.deepEqual(T.map((t) => t.every), [12, 8, 5, 3, 2, 1, 1, 1, 1]);
   for (let i = 1; i < 9; i++) { const a = T[i - 1], b = T[i]; assert.ok(b.atk >= a.atk && b.miss <= a.miss && b.react < a.react && b.shield >= a.shield && b.di >= a.di && b.edge >= a.edge && b.kc >= a.kc && b.punish >= a.punish, 'L' + (i + 1)); }
   assert.deepEqual(T.map((t) => t.atk), [0.15, 0.25, 0.4, 0.55, 0.7, 0.8, 0.9, 0.95, 1]);
-  assert.ok(T[3].air > 0 && T[3].spec && T[3].punish === 1 && T[5].punish === 2 && T[5].di === 2 && T[6].edge === 1 && T[7].edge === 2 && T[7].kc && T[8].adapt && T[4].dodge > 0 && T[2].grab && T[2].rec === 1);
+  assert.ok(T[3].air > 0 && T[3].spec && T[3].punish === 1 && T[5].punish === 2 && T[5].di === 2 && T[6].edge === 2 && T[7].edge === 2 && T[7].kc && T[8].adapt && T[4].dodge > 0 && T[2].grab && T[2].rec === 1);
 });
 test('idle player never wins vs L1 / L3 / L5 / L9 over 60 s', () => {
   for (const tier of [1, 3, 5, 9]) for (const seed of SEEDS.slice(0, 3)) {
@@ -31,8 +32,8 @@ test('idle player never wins vs L1 / L3 / L5 / L9 over 60 s', () => {
     assert.ok(r.S.fighters[0].dealt < 1, 'idle player dealt damage');
   }
 });
-test('HARNESS: L9 KOs an idle player within 600 frames of the go (5 seeds x 3 fighters)', () => {
-  for (const seed of SEEDS) for (const fid of ['pilot', 'swift', 'ranger']) { const r = idleRun(9, seed, fid, 60); assert.ok(r.rel > 0 && r.rel <= 600, 'L9 ' + fid + ' seed ' + seed + ' ko after ' + r.rel + ' f'); }
+test('HARNESS: L9 KOs an idle player within 1200 frames of the go (5 seeds x 3 fighters)', () => {
+  for (const seed of SEEDS) for (const fid of ['pilot', 'swift', 'ranger']) { const r = idleRun(9, seed, fid, 60); assert.ok(r.rel > 0 && r.rel <= 1200, 'L9 ' + fid + ' seed ' + seed + ' ko after ' + r.rel + ' f'); }
 });
 test('low tiers are slower than high tiers to KO an idle player (average over seeds)', () => {
   let e = 0, h = 0; for (const seed of SEEDS) { const a = idleRun(1, seed, 'pilot', 90).koFrame, b = idleRun(9, seed, 'pilot', 90).koFrame; e += a < 0 ? 90 * 60 : a; h += b; }

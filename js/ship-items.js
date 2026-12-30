@@ -294,6 +294,10 @@ export const FRIES_TIERS = [
   mkFries('fries-special', 'Burger House Special', 'Special Fries', 28, 60, 'The good bin. Dusted, double-fried, quietly legendary. Glows an hour and puts a tiny spring in your step.', 1.05),
 ];
 
+// P04: RANGE upgrade rows (tiers 1-3) for the 7/11 shelf, same shape as the shield / drive upgrade rows; pricing + ranges live in ship-range.js
+import { RANGE_TIERS } from './ship-range.js';
+export const RANGE_UPGRADES = RANGE_TIERS.filter((r) => r.tier >= 1).map((r) => ({ id: 'range-' + r.tier, kind: 'upgrade', slot: 'range', tier: r.tier, name: 'RANGE DRIVE ' + ['', 'I', 'II', 'III'][r.tier], price: r.cost, range: r.range, blurb: 'Reach ' + r.range.toLocaleString('en-US') + ' L.' }));
+
 // ── Q12 GOR BALL (kind 'ball', tier 1-3) + Burger House lure fries. Catch maths: js/pokemans-catch.js. ──
 const mkBall = (tier, name, price, color, blurb) => ({ id: 'gorball-' + tier, seed: 1200 + tier, name, kind: 'ball', base: 'GOR BALL', infusion: null, family: null, modifier: null, tier, price, blurb, color, absurdity: 0, dealer: false, blurbs: [blurb], stackKey: 'gorball-' + tier, category: 'ball', tags: ['ball'], iconHint: 'candy',
   effect: { duration: 0, params: {}, extras: {} } });

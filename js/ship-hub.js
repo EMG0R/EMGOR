@@ -1,4 +1,4 @@
-// ship-hub.js — MOB HUB: one 3D dungeon per planet (docs/mashup-plan.md section 4). Pure sim + one merged mesh set, no DOM.
+// ship-hub.js — MOB HUB: one 3D dungeon per planet. Pure sim + one merged mesh set, no DOM.
 //
 //   createHub(engine, L, { planetNode, seed, parts }) -> hub
 //   Units: hub-local METRES (+y up, entrance at the origin, dungeon runs +z and down to y=-12). hub.group is scaled by L (world per metre),
@@ -15,18 +15,21 @@
 //   hub.chests [{ id, pos, opened, locked, loot:[{ id|item, n }] }]   hub.open(chestId) -> loot | null
 //   2026-11-25 world2: dungeon rooms softened: two stone tones (STONE_A walls/ceiling, STONE_B floor/pillars/trims) + violet sconce light/flame (ship-look ramp), concave floor skirting + ceiling cove, quarter-round corner pillars in arenas/loot/boss,
 //     round boss pillars, rounded door-frame jambs + lintel at every gate, a low rounded plinth under each chest (chest meshes lifted by PLINTH_H). Rooms, walls, floorAt, chest positions are byte-identical to before (checked); tris 13126 -> ~15.7k (budget 16k).
+//   2026-12-12 B-A13 plush pass: two stone tones only (STONE_A walls above a 1.3 m wainscot + ceiling, STONE_B floor / wainscot / pillars / plinths; no per-tile jitter, checker or random moss), every room gets the R 0.5 floor skirting
+//     (3 segments) and a ceiling cove, bones / skulls / cobwebs removed (clutter), ceilings are their own mesh `hub-ceiling` (ship-look roofMat, unlit) that dithers to <= 0.3 while the head is inside a room box (hub.ceilMat);
+//     tris 16014 -> ~15.06k. Colliders, rooms, floorAt, chests are unchanged. Heights: corridors / loot 7.2 m = 4.1 H, arenas 8 m = 4.6 H, boss 14 m.
 //   hub.update(t, dt, playerHubPos) -> null | { type:'enter'|'lock'|'unlock', room }   torch flicker, gate state, cage pulse
 //   hub.state { level, cleared:{roomId:1} }   hub.setCleared(roomId)   hub.serialize() / hub.restore(o)   hub.ambience = 'hub'   hub.stats {tris, draws}
 import { mobSpawnRule, MOB_KINDS } from './ship-enemies.js';
 import { blueprintItem, BLUEPRINTS } from './ship-craft.js';
 import { resourceItem, RESOURCE_BASE } from './ship-items.js';
-import { unlitMat, bevelTemplate, TONES, mixHex } from './ship-look.js';
+import { unlitMat, roofMat, roofStep, bevelTemplate, TONES, mixHex } from './ship-look.js';
 
 function mulberry(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function hashStr(s) { let h = 2166136261; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
-const ARCH = 1.65, ARCH_Y = 0.7;   // 2026-11-25: arch span 4.2 x 1.65 = 6.9 m = 4 H, height top 8.7 x 0.7 = 6.1 m = 3.5 H (1 H = 1.75 m); horizontal scale ARCH, vertical ARCH_Y. (was 0.5 = 2.5 H.)
-const DEPTH = 12, TILE = 1.5, GW = 2, PLINTH_H = 0.16;          // dungeon floor y = -DEPTH; gate/corridor half width GW; tile edge
+const ARCH = 1.65, ARCH_Y = 0.6, ARCH_OPEN_H = 6.9 * ARCH_Y, ARCH_ACCENT = 0x6FE08C;   // 2026-11-25: arch span 4.2 x 1.65 = 6.9 m = 4 H, height top 8.7 x 0.7 = 6.1 m = 3.5 H (1 H = 1.75 m); horizontal scale ARCH, vertical ARCH_Y. (was 0.5 = 2.5 H.)
+const DEPTH = 12, TILE = 1.5, FLOOR_T = 1.5, CEIL_T = 2.2, WALL_T = 1.5, GW = 2, PLINTH_H = 0.16;          // dungeon floor y = -DEPTH; gate/corridor half width GW; tile edge
 // z-chain of rooms (x half-width hw, height h). kind: corridor | arena | loot | boss
 const LAYOUT = [
   { id: 'start', kind: 'corridor', z0: 24, z1: 36, hw: GW, h: 7.2 },
@@ -46,6 +49,7 @@ const GATED = { arena1: 1, arena2: 1, arena3: 1, boss: 1 };
 const BOSS_PHASES = [{ at: 1, move: 'slam' }, { at: 0.5, move: 'summon', n: 3 }, { at: 0.25, move: 'charge' }];
 const BIOMES = ['rocky', 'lush', 'icy', 'exotic'];
 
+export const HUB_ARCH_DOOR_H_M = 6.9 * 0.6, HUB_GATE_H_M = 4;      // door heights (m) for the node door clause: arch opening, room gate gap (hub-local metres, 1 H = 1.75 m)
 export function createHub(engine, L, opts) {
   opts = opts || {};
   const T = engine.THREE;
@@ -139,8 +143,10 @@ export function createHub(engine, L, opts) {
   const P = [], C = [];
   const col = new T.Color();
   const STONE_A = mixHex(TONES.dark, TONES.lo, 0.55), STONE_B = mixHex(TONES.lo, TONES.mid, 0.4);      // world2: TWO stone tones (walls + ceiling deep violet, floor + pillars + trims lighter lavender); `moss` selects B
-  const stoneCol = (moss, r) => col.set(moss ? STONE_B : STONE_A).multiplyScalar(0.96 + r() * 0.08);
-  const vtx = (x, y, z, c) => { const l = lightAt(x, y, z); P.push(x, y, z); C.push(c.r * l[0], c.g * l[1], c.b * l[2]); };
+  const stoneCol = (moss) => col.set(moss ? STONE_B : STONE_A);      // B-A13: exactly two stone tones, no per-tile jitter / checker / random moss (a tone is picked by role: mossP >= 0.5 -> B)
+  const RP = [], RC = [], RF = [], RY = [];      // the ceiling group (roofMat unlit): cutaway when the head is under it
+  let tgt = null;      // { cx, cz, hx, hz, y } while building a ceiling piece
+  const vtx = (x, y, z, c) => { const l = lightAt(x, y, z); if (tgt) { RP.push(x, y, z); RC.push(c.r * l[0], c.g * l[1], c.b * l[2]); RF.push(tgt.cx, tgt.cz, tgt.hx, tgt.hz); RY.push(tgt.y); return; } P.push(x, y, z); C.push(c.r * l[0], c.g * l[1], c.b * l[2]); };
   const quad = (a, b, c, d, cc) => { vtx(a[0], a[1], a[2], cc); vtx(b[0], b[1], b[2], cc); vtx(c[0], c[1], c[2], cc); vtx(a[0], a[1], a[2], cc); vtx(c[0], c[1], c[2], cc); vtx(d[0], d[1], d[2], cc); };
   const geoRng = mulberry(seed ^ 0x57A1E);
   // tiled plane: origin o, unit axes u,v, lengths; hole(x,y,z)->bool skips; mossy(y)->prob
@@ -149,8 +155,8 @@ export function createHub(engine, L, opts) {
     for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
       const p = (a, b) => [o[0] + u[0] * a + v[0] * b, o[1] + u[1] * a + v[1] * b, o[2] + u[2] * a + v[2] * b];
       const m = p((i + 0.5) * du, (j + 0.5) * dv); if (hole && hole(m[0], m[1], m[2])) continue;
-      const moss = geoRng() < (mossP ? mossP(m[0], m[1], m[2]) : 0.1);
-      const cc = stoneCol(moss, geoRng).clone(); if (((i + j) & 1) === 0) cc.multiplyScalar(0.9);
+      const moss = (mossP ? mossP(m[0], m[1], m[2]) : 0.1) >= 0.5;
+      const cc = stoneCol(moss).clone();
       quad(p(i * du, j * dv), p((i + 1) * du, j * dv), p((i + 1) * du, (j + 1) * dv), p(i * du, (j + 1) * dv), cc);
     }
   }
@@ -175,18 +181,18 @@ export function createHub(engine, L, opts) {
     plane([x0, y0, z0], Z, Y, dz, dy, null, mossP, tile); plane([x1, y0, z0], Z, Y, dz, dy, null, mossP, tile);
     plane([x0, y1, z0], X, Z, dx, dz, null, mossP, tile);
   }
-  function box(x0, y0, z0, x1, y1, z1, mossP, tile, seg) {            // the entrance arch + its apron: rounded blocks
-    tile = (tile || TILE) * 2.6; const w = x1 - x0, h = y1 - y0, d = z1 - z0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2, rad = Math.min(0.35, 0.3 * Math.min(w, h, d)), tp = bevelTemplate(w, h, d, rad, seg || 2);
-    const cc = stoneCol(geoRng() < (mossP ? mossP(cx, y0 + 0.5, cz) : 0.1), geoRng).clone(), S = tp.pos, N = tp.nrm;
+  function box(x0, y0, z0, x1, y1, z1, mossP, tile, seg, radMax, colHex) {            // the entrance arch + its apron: rounded blocks
+    tile = (tile || TILE) * 2.6; const w = x1 - x0, h = y1 - y0, d = z1 - z0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2, rad = Math.min(radMax || 0.35, 0.3 * Math.min(w, h, d)), tp = bevelTemplate(w, h, d, rad, seg || 2);
+    const cc = (colHex != null ? new T.Color(colHex) : stoneCol((mossP ? mossP(cx, y0 + 0.5, cz) : 0.1) >= 0.5)).clone(), S = tp.pos, N = tp.nrm;
     for (let i = 0; i < S.length; i += 9) {
       if (S[i + 1] + cy < y0 + 1e-6 && S[i + 4] + cy < y0 + 1e-6 && S[i + 7] + cy < y0 + 1e-6 && y0 > -0.5) continue;      // the underside of a block standing on the ground is never seen
       sub([S[i] + cx, S[i + 1] + cy, S[i + 2] + cz], [S[i + 3] + cx, S[i + 4] + cy, S[i + 5] + cz], [S[i + 6] + cx, S[i + 7] + cy, S[i + 8] + cz], [N[i], N[i + 1], N[i + 2]], [N[i + 3], N[i + 4], N[i + 5]], [N[i + 6], N[i + 7], N[i + 8]], tile, cc);
     }
   }
-  const mossLow = (base) => (x, y) => (y - base < 1.3 ? 0.5 : 0.1);
+  const mossLow = (base) => (x, y) => (y - base < 1.3 ? 1 : 0);      // wainscot: the lower 1.3 m of a wall is tone B, above it tone A (the one tone change per wall)
   const isGap = (x, y, base) => Math.abs(x) < GW && y - base < 4;
   // ── world2 rounded pieces (all baked-lit through vtx, strips split to `tile` so the torch light keeps its resolution) ──
-  const colB = () => stoneCol(true, geoRng).clone(), colA = () => stoneCol(false, geoRng).clone();
+  const colB = () => stoneCol(true).clone(), colA = () => stoneCol(false).clone();
   function coveStrip(ax, az, bx, bz, nx, nz, y, sg, R, segs, tile, cc) {      // concave fillet along a wall/floor (sg +1) or wall/ceiling (sg -1) junction; (nx,nz) = unit horizontal normal into the room
     const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.round(len / tile)), ux = (bx - ax) / (len || 1), uz = (bz - az) / (len || 1);
     const pt = (i, j) => { const th = j / segs * Math.PI / 2, f = i / n * len; return [ax + ux * f - nx * R * Math.cos(th) + nx * R, y + sg * R - sg * R * Math.sin(th), az + uz * f - nz * R * Math.cos(th) + nz * R]; };
@@ -206,16 +212,22 @@ export function createHub(engine, L, opts) {
   for (const r of rooms) {
     const q = r._r, y0 = -DEPTH, y1 = y0 + q.h, hw = q.hw, len = q.z1 - q.z0;
     const solidEnd0 = r.kind !== 'corridor', solidEnd1 = r.kind !== 'corridor' && r.id !== 'boss' ? true : r.id === 'boss';
-    plane([-hw, y0, q.z0], X, Z, 2 * hw, len, null, (x, y, z) => 0.16 + (Math.abs(x) > hw - 1.6 ? 0.35 : 0));        // floor
-    plane([-hw, y1, q.z0], X, Z, 2 * hw, len, null, () => 0.04, 2.2);                                                  // ceiling
-    plane([-hw, y0, q.z0], Z, Y, len, q.h, null, mossLow(y0)); plane([hw, y0, q.z0], Z, Y, len, q.h, null, mossLow(y0));
-    if (solidEnd0) plane([-hw, y0, q.z0], X, Y, 2 * hw, q.h, (x, y) => isGap(x, y, y0), mossLow(y0));
-    if (solidEnd1) plane([-hw, y0, q.z1], X, Y, 2 * hw, q.h, r.id === 'boss' ? null : (x, y) => isGap(x, y, y0), mossLow(y0));
+    plane([-hw, y0, q.z0], X, Z, 2 * hw, len, null, () => 1, FLOOR_T);                                                 // floor: tone B
+    tgt = { cx: 0, cz: (q.z0 + q.z1) / 2, hx: hw, hz: len / 2, y: y1 - 0.2 };
+    plane([-hw, y1, q.z0], X, Z, 2 * hw, len, null, () => 0, CEIL_T);                                                  // ceiling (roof group): tone A
+    tgt = null;
+    plane([-hw, y0, q.z0], Z, Y, len, q.h, null, mossLow(y0), WALL_T); plane([hw, y0, q.z0], Z, Y, len, q.h, null, mossLow(y0), WALL_T);
+    if (solidEnd0) plane([-hw, y0, q.z0], X, Y, 2 * hw, q.h, (x, y) => isGap(x, y, y0), mossLow(y0), WALL_T);
+    if (solidEnd1) plane([-hw, y0, q.z1], X, Y, 2 * hw, q.h, r.id === 'boss' ? null : (x, y) => isGap(x, y, y0), mossLow(y0), WALL_T);
     // world2: soft floor skirting (concave cove) along the side walls, and along the end walls outside the door gap; ceiling cove + quarter-round corner pillars in the big rooms; rounded door frames
-    { const R = 0.5, sk = colB(); coveStrip(-hw, q.z0, -hw, q.z1, 1, 0, y0, 1, R, 2, 4, sk); coveStrip(hw, q.z0, hw, q.z1, -1, 0, y0, 1, R, 2, 4, sk);
+    { const R = 0.5, sk = colB(), ck = colA().multiplyScalar(1.1), SG = 3;      // B-A13: every room gets the floor skirting (R 0.5, 3 segments) AND the ceiling cove (the cove rides in the ceiling group, so it fades with it)
+      coveStrip(-hw, q.z0, -hw, q.z1, 1, 0, y0, 1, R, SG, 4, sk); coveStrip(hw, q.z0, hw, q.z1, -1, 0, y0, 1, R, SG, 4, sk);
+      tgt = { cx: 0, cz: (q.z0 + q.z1) / 2, hx: hw, hz: len / 2, y: y1 - 0.2 };
+      coveStrip(-hw, q.z0, -hw, q.z1, 1, 0, y1, -1, R, SG, 6, ck); coveStrip(hw, q.z0, hw, q.z1, -1, 0, y1, -1, R, SG, 6, ck);
+      if (r.kind !== 'corridor') for (const [za, nz] of [[q.z0, 1], [q.z1, -1]]) coveStrip(-hw, za, hw, za, 0, nz, y1, -1, R, SG, 6, ck);
+      tgt = null;
       if (r.kind !== 'corridor') {
-        for (const [za, nz] of [[q.z0, 1], [q.z1, -1]]) { const full = r.id === 'boss' && za === q.z1; if (full) coveStrip(-hw, za, hw, za, 0, nz, y0, 1, R, 2, 4, sk); else { coveStrip(-hw, za, -GW - 0.6, za, 0, nz, y0, 1, R, 2, 4, sk); coveStrip(GW + 0.6, za, hw, za, 0, nz, y0, 1, R, 2, 4, sk); } }
-        const ck = colA().multiplyScalar(1.1); coveStrip(-hw, q.z0, -hw, q.z1, 1, 0, y1, -1, R, 2, 6, ck); coveStrip(hw, q.z0, hw, q.z1, -1, 0, y1, -1, R, 2, 6, ck);
+        for (const [za, nz] of [[q.z0, 1], [q.z1, -1]]) { const full = r.id === 'boss' && za === q.z1; if (full) coveStrip(-hw, za, hw, za, 0, nz, y0, 1, R, SG, 4, sk); else { coveStrip(-hw, za, -GW - 0.6, za, 0, nz, y0, 1, R, SG, 4, sk); coveStrip(GW + 0.6, za, hw, za, 0, nz, y0, 1, R, SG, 4, sk); } }
         if (r.kind !== 'loot') for (const sx of [-1, 1]) for (const [za, sz] of [[q.z0, 1], [q.z1, -1]]) cornerPillar(sx * hw, za, -sx, sz, y0, y1, 0.55, 3.6, colB());
       } }
     if (GATED[r.id] || r.kind === 'loot') for (const zw of [q.z0, q.z1]) {
@@ -231,15 +243,18 @@ export function createHub(engine, L, opts) {
   // stairs trench (open to the sky): steps + two side walls + parapet rim
   for (let i = 0; i < 24; i++) {
     const yt = -i * 0.5, yb = -(i + 1) * 0.5;
-    plane([-GW, yt, i], X, Z, 2 * GW, 1, null, () => 0.08);
-    plane([-GW, yb, i + 1], X, Y, 2 * GW, 0.5, null, () => 0.08, 0.5);
+    plane([-GW, yt, i], X, Z, 2 * GW, 1, null, () => 1, 2);
+    plane([-GW, yb, i + 1], X, Y, 2 * GW, 0.5, null, () => 0, 2);
   }
-  plane([-GW, -DEPTH, 0], Z, Y, 24, DEPTH + 0.7, null, (x, y) => (y < -9 ? 0.4 : 0.15), 1.5);
-  plane([GW, -DEPTH, 0], Z, Y, 24, DEPTH + 0.7, null, (x, y) => (y < -9 ? 0.4 : 0.15), 1.5);
+  plane([-GW, -DEPTH, 0], Z, Y, 24, DEPTH + 0.7, null, () => 0, 3);
+  plane([GW, -DEPTH, 0], Z, Y, 24, DEPTH + 0.7, null, () => 0, 3);
   tbox(-GW - 1.2, 0, 0, -GW, 0.7, 24, () => 0.2, 2); tbox(GW, 0, 0, GW + 1.2, 0.7, 24, () => 0.2, 2);
   // entrance arch: two pillars + lintel + capstones
-  { const A = ARCH; const V = ARCH_Y; box(-3.5 * A, 0, -0.7 * A, -2.1 * A, 7 * V, 0.7 * A, mossLow(0), 1.4); box(2.1 * A, 0, -0.7 * A, 3.5 * A, 7 * V, 0.7 * A, mossLow(0), 1.4);
-    box(-3.9 * A, 6.9 * V, -0.9 * A, 3.9 * A, 8.1 * V, 0.9 * A, () => 0.05, 1.3); box(-1.2 * A, 8.1 * V, -0.5 * A, 1.2 * A, 8.7 * V, 0.5 * A, () => 0.0, 1.2); }
+  // D3 + A3 (2026-12-30): the arch is the 7/11 family: R 0.55 m columns, a 1.8 m pillow lintel (R 0.54), one accent band (the veil green) on both lintel faces; opening 4.14 m = 2.37 H tall x 6.9 m = 3.9 H wide.
+  { const A = ARCH, V = ARCH_Y, yo = ARCH_OPEN_H, yt = yo + 1.8, RC = 0.55;
+    box(-3.5 * A, 0, -0.7 * A, -2.1 * A, 7 * V, 0.7 * A, mossLow(0), 1.4, 3, RC); box(2.1 * A, 0, -0.7 * A, 3.5 * A, 7 * V, 0.7 * A, mossLow(0), 1.4, 3, RC);
+    box(-3.9 * A, yo, -0.9 * A, 3.9 * A, yt, 0.9 * A, () => 0.05, 1.3, 3, 0.55);
+    for (const sz of [-1, 1]) box(-3.9 * A + 0.7, yo + 0.65, sz * 0.9 * A - 0.1 - (sz < 0 ? 0.1 : 0), 3.9 * A - 0.7, yo + 1.0, sz * 0.9 * A + 0.1 + (sz > 0 ? 0.1 : 0), null, 1.3, 2, 0.12, ARCH_ACCENT); }
   // Q53: arch apron slab (drawn here, handed to the foot floor via hub.floors: hub metres {x0,x1,z0,z1,top}); skips the trench mouth (|x| < GW+1.2, z >= 0)
   const floors = [];
   { const A = ARCH, X1 = 3.9 * A, ZF = -(0.9 * A + 2), ZB = 0.9 * A, XT = GW + 1.2, TOP = 0.15;
@@ -258,29 +273,17 @@ export function createHub(engine, L, opts) {
     f(V(-1, 1, -1), V(1, 1, -1), V(1, 1, 1), V(-1, 1, 1), 1.1);
   }
   for (const t of torches) addBox(t.x, t.y - 0.15, t.z, 0.18, 0.5, 0.18, 0, WOOD);
-  for (const r of rooms) if (r.kind === 'arena' || r.kind === 'boss' || r.kind === 'loot') {
-    const q = r._r, n = r.kind === 'boss' ? 22 : 14;
-    for (let i = 0; i < n; i++) {
-      const x = (geoRng() * 2 - 1) * (q.hw - 1), z = q.z0 + 1 + geoRng() * (q.z1 - q.z0 - 2);
-      if (geoRng() < 0.2) addBox(x, -DEPTH + 0.16, z, 0.3, 0.3, 0.3, geoRng() * 3, BONE);                            // skull
-      else addBox(x, -DEPTH + 0.05, z, 0.7 + geoRng() * 0.4, 0.09, 0.1, geoRng() * 6.28, BONE);                      // femur
-    }
-  }
+  // B-A13: bones, skulls and cobwebs are gone (clutter)
   const stoneGeo = new T.BufferGeometry();
   stoneGeo.setAttribute('position', new T.Float32BufferAttribute(P, 3)); stoneGeo.setAttribute('color', new T.Float32BufferAttribute(C, 3));
   const stoneMesh = new T.Mesh(stoneGeo, unlitMat(T, { vertexColors: true, side: T.DoubleSide }));
   stoneMesh.frustumCulled = false; stoneMesh.name = 'hub-stone'; group.add(stoneMesh);
-  let tris = P.length / 9;
-
-  // cobwebs (translucent corner quads)
-  const W = [];
-  const web = (cx, cy, cz, sx, sz, k) => { const a = 1.4 + geoRng() * 1.2; const A = [cx, cy, cz], B = [cx + sx * a, cy, cz], D = [cx, cy, cz + sz * a], Cc = [cx + sx * a * 0.55, cy - 0.9 * k, cz + sz * a * 0.55];
-    W.push(...A, ...B, ...Cc, ...A, ...Cc, ...D); };
-  for (const r of rooms) if (r.kind !== 'corridor') { const q = r._r, y = -DEPTH + q.h - 0.02, hw = q.hw - 0.02;
-    web(-hw, y, q.z0 + 0.02, 1, 1, 1); web(hw, y, q.z0 + 0.02, -1, 1, 1); web(-hw, y, q.z1 - 0.02, 1, -1, 1); web(hw, y, q.z1 - 0.02, -1, -1, 1); }
-  const webGeo = new T.BufferGeometry(); webGeo.setAttribute('position', new T.Float32BufferAttribute(W, 3));
-  const webMesh = new T.Mesh(webGeo, unlitMat(T, { color: TONES.sky, transparent: true, opacity: 0.3, side: T.DoubleSide, depthWrite: false }));
-  webMesh.frustumCulled = false; group.add(webMesh); tris += W.length / 9;
+  const ceilGeo = new T.BufferGeometry();
+  ceilGeo.setAttribute('position', new T.Float32BufferAttribute(RP, 3)); ceilGeo.setAttribute('color', new T.Float32BufferAttribute(RC, 3));
+  ceilGeo.setAttribute('aRf', new T.Float32BufferAttribute(RF, 4)); ceilGeo.setAttribute('aRy', new T.Float32BufferAttribute(RY, 1));
+  const ceilMat = roofMat(T, null, { unlit: true }), ceilMesh = new T.Mesh(ceilGeo, ceilMat);
+  ceilMesh.frustumCulled = false; ceilMesh.name = 'hub-ceiling'; group.add(ceilMesh);
+  let tris = (P.length + RP.length) / 9;
 
   // entrance glow: veil in the arch + ground halo (additive)
   const GP = [], GC = [];
@@ -346,6 +349,9 @@ export function createHub(engine, L, opts) {
     }
   }
   slab(-GW - T_, -DEPTH, 0, -GW, 0.7, 24); slab(GW, -DEPTH, 0, GW + T_, 0.7, 24);
+  // W4g-H: the arena cage is a drawn lattice floating 0.65 m over the floor (bottom bars top at ~0.7 m = 0.4 H); the feet used to pass through it and a floor ray from the chest hit the bars (0.40 H floor error). It is solid until its room is cleared (the same moment its mesh vanishes). The boss cage stays walk-through: the WARDEN spawns inside it.
+  const cageWall = {};
+  for (const c of cages) if (c.room !== 'boss') { const hs = c.s * 0.55; cageWall[c.room] = slab(c.x - hs, c.y - hs, c.z - hs, c.x + hs, c.y + hs, c.z + hs); }
   for (const p of pillars) walls.push(p);
   const gateWall = {}; gates.forEach((g) => { gateWall[g.id] = slab(-GW, -DEPTH, g.z - 0.25, GW, -DEPTH + 4, g.z + 0.25, g.id); gateWall[g.id].active = false; });
   // entrance arch pillars as colliders
@@ -387,7 +393,7 @@ export function createHub(engine, L, opts) {
   function setCleared(id) {
     const r = roomById[id]; if (!r) return; state.cleared[id] = 1; r.cleared = true; r.doors.forEach((d) => applyGate(d, true));
     if (id === 'boss') chests.forEach((c, i) => { if (c.boss) { c.locked = false; } });
-    const ci = cages.findIndex((c) => c.room === id); if (ci >= 0) cageState[ci] = 0;
+    const ci = cages.findIndex((c) => c.room === id); if (ci >= 0) cageState[ci] = 0; if (cageWall[id]) cageWall[id].active = false;
     setCageMatrices(); locked = locked === id ? null : locked;
   }
   let locked = null, current = null;
@@ -408,6 +414,7 @@ export function createHub(engine, L, opts) {
     flickerFlames(t); cageMat.color.setRGB(0.6 + 0.4 * Math.sin(t * 3), 1, 0.7 + 0.3 * Math.sin(t * 3 + 1)); glowMat.opacity = 0.75 + 0.25 * Math.sin(t * 1.7);
     let ev = null;
     const rm = pp ? roomAt({ x: px, y: py, z: pz }) : null, id = rm ? rm.id : null;
+    roofStep(ceilMat, dt, px, pp ? py + 1.3 : -1e9, pz, !!rm);      // B-A13 cutaway ceiling: head (feet + 1.3 m) inside a room box
     if (id !== current) { current = id; if (id) ev = { type: 'enter', room: id }; }
     if (rm && GATED[rm.id] && !rm.cleared && !locked && pz > rm._r.z0 + 2.2 && pz < rm._r.z1 - 1.5) {
       locked = rm.id; rm.doors.forEach((d) => applyGate(d, false)); ev = { type: 'lock', room: rm.id };
@@ -416,11 +423,11 @@ export function createHub(engine, L, opts) {
     for (let i = 0; i < chests.length; i++) { const c = chests[i]; if (c.opened && c.lid < 1) { c.lid = Math.min(1, (c.lid || 0) + dt * 2.5); setChest(i); } }
     return ev;
   }
-  function dispose() { [stoneGeo, webGeo, glowGeo, cageGeo, unit].forEach((g) => g.dispose()); group.traverse((o) => { if (o.material) o.material.dispose(); }); if (group.parent) group.parent.remove(group); }
+  function dispose() { [stoneGeo, ceilGeo, glowGeo, cageGeo, unit].forEach((g) => g.dispose()); group.traverse((o) => { if (o.material) o.material.dispose(); }); if (group.parent) group.parent.remove(group); }
 
   const interior = { rooms: rooms.map((r) => { delete r._rr; return r; }), walls, floorAt, roomAt, spawn: [0, -DEPTH, 27], exit: [0, 0.2, -3] };
   const hub = {
-    group, anchor, biome, floors, entrance: { pos: [0, 0, 0], radius: 3.5 * ARCH }, interior, bossSpec, chests, lights: { torches, count: torches.length }, ambience: 'hub',
+    group, anchor, biome, floors, entrance: { pos: [0, 0, 0], radius: 3.5 * ARCH }, interior, bossSpec, chests, lights: { torches, count: torches.length }, ambience: 'hub', ceilMat,
     state, waves: (id) => (waveTable[id] || []).map((w) => Object.assign({}, w)), spawns: (id) => (spawnPts[id] || []).map((p) => p.slice()),
     open, setCleared, serialize, restore, update, dispose, floorAt, roomAt, stats: { tris: Math.round(tris), draws: 9 },
     toHub(v, out) { out = out || new T.Vector3(); return group.worldToLocal(out.copy(v)); }, onRoom: null,

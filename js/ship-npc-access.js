@@ -65,3 +65,17 @@ export function deckNpcReport(npcs, walls, bounds, r, h) {
   rep.pass = !rep.unreachable.length && !rep.outside.length;
   return rep;
 }
+
+// B-A12: two NPCs standing on one stop (a hut door / plaza dwell point) shadow each other: the F / T prompt can only ever name the nearer, so the other is unreachable.
+// separatePair(ax, az, bx, bz, gap, walls, k) -> { x, z } = where b should stand so the pair is >= gap apart (village metres), or null when they already are / nowhere free.
+// Tries the line a->b first (8 directions, rotated by k so a stack of three fans out), skips candidates inside a wall box {min:{x,z},max:{x,z}} (+0.45 m clearance).
+export function separatePair(ax, az, bx, bz, gap, walls, k) {
+  const dx = bx - ax, dz = bz - az, d = Math.hypot(dx, dz); if (d >= gap) return null;
+  const a0 = d > 1e-4 ? Math.atan2(dz, dx) : ((k | 0) * 2.399963 + 0.7);
+  for (let i = 0; i < 8; i++) {
+    const a = a0 + (i === 0 ? 0 : (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 4), x = ax + Math.cos(a) * gap, z = az + Math.sin(a) * gap;
+    let ok = true; for (let j = 0; ok && j < walls.length; j++) { const w = walls[j]; if (x > w.min.x - 0.45 && x < w.max.x + 0.45 && z > w.min.z - 0.45 && z < w.max.z + 0.45) ok = false; }
+    if (ok) return { x, z };
+  }
+  return null;
+}

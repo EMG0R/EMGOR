@@ -14,7 +14,7 @@
 //   village.huts [{ id, tmpl, center:[x,z], box:{min,max}, door:{pos:[x,y,z], front:[x,z], side}, walls:[box] }]
 //   box = { name, min:Vector3, max:Vector3, solid:true, indestructible:true }  in VILLAGE metres. village.walls = every solid box (hut walls + roof slabs + well ring).
 //   village.solid { m, inv, K, hw, hd, hh, a, b, floors:[{x0,x1,z0,z1,top}] }  (floors = the drawn hut floors + doorsteps, village metres; the foot collision floor)   exactly the entry ship.js' objBegin() hands to objPush (m = village metres -> planet-local).
-//   village.well { pos:[x,y,z], box:[...] }   village.bell { pos:[x,y,z] }   village.overlaps(planetLocalPos, worldRadius) -> bool (wall within r: STEEV placement refuses)
+//   village.well { pos:[x,y,z], box:[...] }   village.bell { pos:[x,y,z] }   village.overlaps(planetLocalPos, worldRadius) -> bool (wall within r)
 //   village.villagers [{ id, name, role: farmer|trader|elder|kid, seed, home (hut index), lines[3], trades?, pos (live, village m), human, inside }]
 //   village.golums [{ id, hp, hpMax, pos (live), target (attacker / mob id string | null), say }]   village.threat { id, t } | null
 //   village.update(dt, ctx)   ctx = { t (shared clock s), night (0..1), player: Vector3 planet-local feet | null, known: Set, mobs: [{ id, ref, pos (planet-local) }],
@@ -33,12 +33,13 @@
 //     walk to a spot beside their hut's bed (drawn only while you are inside that hut).
 //   village.setNight(n)  dims the day mesh / brightens windows.  Draw calls: 2 merged meshes (+2 per live human within 40 L, +5 per golum).
 import { createHuman } from './ship-human.js';
-import { softMat, unlitMat, bevelTemplate, TONES, mixHex } from './ship-look.js';
-import { compose, makeMaterials, mergeLit, mulberry as pmul } from './ship-parts.js';
+import { softMat, roofMat, roofStep, unlitMat, bevelTemplate, TONES, mixHex } from './ship-look.js';
+import { makeMaterials } from './ship-parts.js';
+import { plushGeometry } from './ship-hull.js';
 import { storeMenu, resourceItem, RESOURCE_BASE } from './ship-items.js';
 import * as lingo from './ship-lingo.js';
 import { isTrainer } from './pokemans-gen.js';
-import { inCone, placementReport } from './ship-npc-access.js';
+import { inCone, placementReport, segHitsBox } from './ship-npc-access.js';
 
 function mulberry(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function hashStr(s) { let h = 2166136261; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
@@ -47,7 +48,8 @@ const VS = 1;                    // 2026-10-14: the whole village layout is 2.5x
 const RP = 7 * VS;                // plaza ring radius (villagers walk it)
 const BIG = 1.0;            // Q60: human scale (1 m, H = 1.75). 2026-11-25 plush pass: interior >= 3.5 x 3 H (6.1 x 5.2 m), ceiling 2.8 H (4.9 m), door 1.03 H x 1.63 H
 const TW = 0.9,      // wall thickness 0.9 m = 0.51 H (half-thickness >= 0.25 H so the 0.3 H foot step can never tunnel a wall)
-   DOOR_W = 2.275 * BIG, DOOR_H = 3.85 * BIG, FOUND = 1.6 * VS;     // wall thickness, door gap (1.8 m = 1.03 H), door height (2.85 m = 1.63 H), foundation depth
+   DOOR_W = 2.275 * BIG, DOOR_H = 4.025 * BIG, FOUND = 1.6 * VS;     // D3 (2026-12-30): door gap 2.275 m = 1.3 H, door height 4.025 m = 2.3 H (was 2.2 H: unified 2.2-2.4 H), foundation depth
+export const HUT_DOOR_H_M = DOOR_H, HUT_DOOR_W_M = DOOR_W;      // exported for the node door clause (tests/node/structure-budgets.test.mjs)
 const TMPL = [{ id: 'cottage', w: 9.675 * BIG, d: 8.8 * BIG, h: 5.95 * BIG, roof: 'gable' }];      // 2026-11-27: interior 4.5 x 4 H (7.875 x 7.0 m), ceiling 3.4 H (5.95 m), door 1.3 x 2.2 H      // E2: one hut template (A13: longhouse + tower retired); outer = interior + 2 x TW
 const HUT_R = [25 * BIG, 41 * BIG];      // inner / outer hut ring radius (m): the bigger hut keeps clear of the plaza, plots and stall
 const BELL_POST = [1.35, 1.35];
@@ -75,6 +77,7 @@ export function villageSite(engine, u, pn, Lw) {
     for (let i = 0; i < avoid.length; i++) if (Math.acos(Math.max(-1, Math.min(1, d.dot(avoid[i])))) < avoidRad) return null;
     if (!landFn(d.x, d.y, d.z)) return null;
     const r0 = floorFn(d.x, d.y, d.z); if (!(r0 > 0)) return null;
+    if (ko && (d.x * r0 - ko.o.x) * ko.z.x + (d.y * r0 - ko.o.y) * ko.z.y + (d.z * r0 - ko.o.z) * ko.z.z > ko.min) return null;      // B-A17: behind the 7/11 (the walk from its door would run into the building)
     const ref = Math.abs(d.y) < 0.9 ? vec(0, 1, 0) : vec(1, 0, 0), ex = new T.Vector3().crossVectors(d, ref).normalize(), ez = new T.Vector3().crossVectors(ex, d);
     let lo = 0, hi = 0;
     for (const [rr, nn] of ringPts) {
@@ -87,7 +90,7 @@ export function villageSite(engine, u, pn, Lw) {
     }
     return { d, r0, ex, ez, dev: hi - lo };
   }
-  let best = null;
+  let best = null, ko = pn.keepOut || null;      // keepOut { o, z, min }: planet-local pad centre, unit direction pad -> 7/11, metres: no site farther than min along it. Only the preferred search honours it
   const pf = pn.prefer;
   if (pf && pf.lengthSq && pf.lengthSq() > 1e-9) {
     const P = pf.clone().normalize(), cap = pn.preferCap > 0 ? pn.preferCap : 0.15, near = pn.avoidNear > 0 ? pn.avoidNear : (44 * BIG * u + 60 * Lw) / R0;
@@ -102,6 +105,7 @@ export function villageSite(engine, u, pn, Lw) {
     if (best && best.dev > 7 * VS) best = null;
     if (best) return best;
   }
+  ko = null;
   const sr = mulberry(seed ^ 0x517E);
   for (let k = 0; k < 220; k++) {
     const z = (sr() * 2 - 1) * 0.85, ph = sr() * 6.2831853, q = Math.sqrt(1 - z * z), d = vec(q * Math.cos(ph), z, q * Math.sin(ph));
@@ -144,7 +148,7 @@ export function createVillage(engine, u, opts) {
   }
 
   // ── geometry buffers (vertex-coloured, flat shaded by baked normals) ──
-  const LP = [], LC = [], EP = [], EC = [];
+  const LP = [], LC = [], EP = [], EC = [], RPo = [], RC = [], RF = [], RY = [];      // RP/RC = the roof group (B-A13 cutaway); RF = per-vertex hut footprint (cx, cz, hx, hz), RY = head must be under this y
   const LDIR = vec(-0.45, 0.8, 0.35).normalize(), col = new T.Color();
   const lush = biome === 'lush';
   const rgb = (hex) => { col.set(hex); return [col.r, col.g, col.b]; };      // ship-look.js TONES (the violet-anchored ramp): a hut is wall + roof + one accent (the wood), nothing else
@@ -164,14 +168,14 @@ export function createVillage(engine, u, opts) {
   }
   function rboxG(P, C, x0, y0, z0, x1, y1, z1, cc, rad, m) { pushBox(P, C, x0, y0, z0, x1, y1, z1, cc, rad, m, 0.94 + rng() * 0.1); }
   function quad(P, C, a, b, c, d, cc, n, k) { tri(P, C, a, b, c, cc, n[0], n[1], n[2], k); tri(P, C, a, c, d, cc, n[0], n[1], n[2], k); }
-  function boxG(P, C, x0, y0, z0, x1, y1, z1, cc, bottom) { rboxG(P, C, x0, y0, z0, x1, y1, z1, cc); }
+  function boxG(P, C, x0, y0, z0, x1, y1, z1, cc, bottom, m) { rboxG(P, C, x0, y0, z0, x1, y1, z1, cc, undefined, m); }
   const mkBox = (name, x0, y0, z0, x1, y1, z1) => ({ name, min: vec(x0, y0, z0), max: vec(x1, y1, z1), solid: true, indestructible: true });
   const tint = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
   const walls = [], floorRects = [];
 
   // ── layout ──
   const wellY = Math.max(groundAt(-1.5 * BIG, -1.5 * BIG), groundAt(1.5 * BIG, -1.5 * BIG), groundAt(-1.5 * BIG, 1.5 * BIG), groundAt(1.5 * BIG, 1.5 * BIG), groundAt(0, 0));
-  const nHuts = 5 + Math.floor(rng() * 5);
+  const nHuts0 = 5 + Math.floor(rng() * 5), nHuts = opts.density > 0 ? Math.max(4, Math.round(nHuts0 * Math.max(0.4, Math.min(1.6, opts.density)))) : nHuts0;      // P02: planetSpec.density scales the hut count (0.4..1.6 x); floor 4 because the village returns null under 4 huts; rng draw count unchanged
   const huts = [], occupied = [{ x0: -RP - 1, x1: RP + 1, z0: -RP - 1, z1: RP + 1 }];
   const hit = (a, b, pad) => a.x0 - pad < b.x1 && a.x1 + pad > b.x0 && a.z0 - pad < b.z1 && a.z1 + pad > b.z0;
   for (let i = 0; i < nHuts; i++) {
@@ -268,7 +272,7 @@ export function createVillage(engine, u, opts) {
     const yb = Math.max(h.hi, groundAt(dr.front[0], dr.front[1]), groundAt(cx, cz)), y0 = yb - FOUND, y1 = yb + tm.h, wc = tint(WALL, 0.9 + rng() * 0.2);
     h.yb = yb; h.door = dr;
     const hw = [];
-    const wb = (nm, x0, z0, x1, z1, ya, yc) => { const b = mkBox('hut' + h.idx + '-' + nm, x0, ya == null ? y0 : ya, z0, x1, yc == null ? y1 : yc, z1); hw.push(b); walls.push(b); boxG(LP, LC, x0, b.min.y, z0, x1, b.max.y, z1, wc); return b; };
+    const wb = (nm, x0, z0, x1, z1, ya, yc) => { const b = mkBox('hut' + h.idx + '-' + nm, x0, ya == null ? y0 : ya, z0, x1, yc == null ? y1 : yc, z1); hw.push(b); walls.push(b); boxG(LP, LC, x0, b.min.y, z0, x1, b.max.y, z1, wc, null, nm.length > 1 ? 1 : 2); return b; };      // B-A13 budget: full walls m=2, the door-side pieces (a / b / l) m=1
     const doorOn = (s) => h.side === s;
     // z walls (full width) and x walls (between them); the door side is split around the gap + a lintel
     const zWall = (nm, zA, zB, isDoor) => {
@@ -298,15 +302,17 @@ export function createVillage(engine, u, opts) {
     const pt = (a, b, y) => (ax ? [cx + a, y, cz + b] : [cx + b, y, cz + a]);
     const rn = (p0, p1, p2) => { const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2], vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; const mx = (p0[0] + p1[0] + p2[0]) / 3 - cx, mz = (p0[2] + p1[2] + p2[2]) / 3 - cz; if (nx * mx + nz * mz + ny * 0.2 < 0) { nx = -nx; ny = -ny; nz = -nz; } return [nx, ny, nz]; };
     const rq = (p0, p1, p2, p3, k) => { quad(LP, LC, p0, p1, p2, p3, rc, rn(p0, p1, p2), k); };
-    { const rh2 = Math.min(hb * 0.62, tm.roof === 'pyramid' ? hb * 0.9 : hb * 0.62);      // look rev 28: a soft loaf / dome roof with curved eaves instead of a pitched box
-      rboxG(LP, LC, cx - (ax ? ha : hb), yR - 0.3 * rh2, cz - (ax ? hb : ha), cx + (ax ? ha : hb), yR + 1.3 * rh2, cz + (ax ? hb : ha), rc, 0.78 * rh2, 3); }
+    { const rh2 = Math.min(hb * 0.62, tm.roof === 'pyramid' ? hb * 0.9 : hb * 0.62), r0 = RPo.length;      // look rev 28: a soft loaf / dome roof with curved eaves instead of a pitched box
+      rboxG(RPo, RC, cx - (ax ? ha : hb), yR - 0.3 * rh2, cz - (ax ? hb : ha), cx + (ax ? ha : hb), yR + 1.3 * rh2, cz + (ax ? hb : ha), rc, 0.78 * rh2, 2);
+      for (let i = r0; i < RPo.length; i += 3) { RF.push(cx, cz, hx - TW / 2, hz - TW / 2); RY.push(y1); } }
     // 2026-11-05: the hut FLOOR is a drawn slab (top = yb) AND the foot collision surface (village.solid.floors -> ship.js mFloor): inside the walls plus a doorstep out to door.front,
     // so the visible floor and the walkable floor are the same numbers and the sill is flush (yb = the highest ground under the hut, the terrain never pokes through).
+    // W2-P A2: the doorstep is flush (top = yb, same as the floor) and wears the hut's WALL material (it was the dark roof tone x 1.3, a second tone in the doorway).
     { const fx0 = cx - hx + TW, fx1 = cx + hx - TW, fz0 = cz - hz + TW, fz1 = cz + hz - TW, fy = yb - 0.3, pc = tint(ROOF, 1.3);
-      boxG(LP, LC, fx0, fy, fz0, fx1, yb, fz1, pc); floorRects.push({ x0: fx0, x1: fx1, z0: fz0, z1: fz1, top: yb });
+      rng(); fbox(LP, LC, fx0, fy, fz0, fx1, yb, fz1, pc); floorRects.push({ x0: fx0, x1: fx1, z0: fz0, z1: fz1, top: yb });
       const dx0 = Math.min(dr.c[0], dr.front[0]), dx1 = Math.max(dr.c[0], dr.front[0]), dz0 = Math.min(dr.c[1], dr.front[1]), dz1 = Math.max(dr.c[1], dr.front[1]), sw = DOOR_W / 2 + 0.1;
       const sx0 = dr.d[0] !== 0 ? dx0 - TW : dx0 - sw, sx1 = dr.d[0] !== 0 ? dx1 + TW : dx1 + sw, sz0 = dr.d[1] !== 0 ? dz0 - TW : dz0 - sw, sz1 = dr.d[1] !== 0 ? dz1 + TW : dz1 + sw;
-      boxG(LP, LC, sx0, fy, sz0, sx1, yb, sz1, pc); floorRects.push({ x0: sx0, x1: sx1, z0: sz0, z1: sz1, top: yb }); }
+      rng(); fbox(LP, LC, sx0, fy, sz0, sx1, yb, sz1, tint(WALL, 0.92)); floorRects.push({ x0: sx0, x1: sx1, z0: sz0, z1: sz1, top: yb }); }
     furnish(h, dr, yb, y1);
     h.walls = hw;
     h.boxOut = { min: [cx - hx, y0, cz - hz], max: [cx + hx, y1 + 0.35, cz + hz] };
@@ -360,7 +366,7 @@ export function createVillage(engine, u, opts) {
     const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz); if (len < 0.1) return;
     const nx = -dz / len * w / 2, nz = dx / len * w / 2, n = Math.max(1, Math.round(len / 1.6));
     for (let i = 0; i < n; i++) {
-      const a = i / n, b = (i + 1) / n, ax = x0 + dx * a, az = z0 + dz * a, bx = x0 + dx * b, bz = z0 + dz * b, k = 0.88 + rng() * 0.2, o = 0.14;
+      const a = i / n, b = (i + 1) / n, ax = x0 + dx * a, az = z0 + dz * a, bx = x0 + dx * b, bz = z0 + dz * b, k = 0.88 + rng() * 0.2, o = 0.035;      // B-A14: decal 0.035 m (0.02 H) over the ground; was 0.14 m = a 0.08 H sheet the walker sank into (doorsteps included)
       quad(LP, LC, [ax + nx, groundAt(ax + nx, az + nz) + o, az + nz], [ax - nx, groundAt(ax - nx, az - nz) + o, az - nz], [bx - nx, groundAt(bx - nx, bz - nz) + o, bz - nz], [bx + nx, groundAt(bx + nx, bz + nz) + o, bz + nz], cc, [0, 1, 0], k);
     }
   }
@@ -371,12 +377,14 @@ export function createVillage(engine, u, opts) {
   // ── meshes: ONE lit (day) + ONE emissive (windows / stall lamps, night-bright) ──
   function mkGeo(P, C) { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('color', new T.Float32BufferAttribute(C, 3)); if (P.N && P.N.length === P.length) g.setAttribute('normal', new T.Float32BufferAttribute(P.N, 3)); g.computeBoundingSphere(); return g; }
   const litMat = softMat(T), emiMat = unlitMat(T, { vertexColors: true, side: T.DoubleSide, toneMapped: false });
+  const roofM = roofMat(T), roofGeo = mkGeo(RPo, RC); roofGeo.setAttribute('aRf', new T.Float32BufferAttribute(RF, 4)); roofGeo.setAttribute('aRy', new T.Float32BufferAttribute(RY, 1));
+  const roofMesh = new T.Mesh(roofGeo, roofM); roofMesh.name = 'village-roof'; roofMesh.frustumCulled = false;
   const litMesh = new T.Mesh(mkGeo(LP, LC), litMat), emiMesh = new T.Mesh(mkGeo(EP, EC), emiMat);
   litMesh.name = 'village-day'; emiMesh.name = 'village-glow'; litMesh.frustumCulled = false; emiMesh.frustumCulled = false; emiMesh.renderOrder = 1;
   const syncFn = typeof opts.sync === 'function' ? opts.sync : null;      // 2026-11-05: ps.sync at render time (no one-frame spin slip of the ride group)
   const hookRide = (root) => { if (syncFn) root.traverse((o) => { if (o.isMesh) o.onBeforeRender = syncFn; }); };
-  litMesh.onBeforeRender = emiMesh.onBeforeRender = syncFn || litMesh.onBeforeRender;
-  group.add(litMesh); group.add(emiMesh);
+  litMesh.onBeforeRender = emiMesh.onBeforeRender = roofMesh.onBeforeRender = syncFn || litMesh.onBeforeRender;
+  group.add(litMesh); group.add(emiMesh); group.add(roofMesh);
   // ── animated parts (own small meshes on the shared lit material): a hinged leaf per hut, the swinging bell, the well splash ──
   const aP = [], aC = [], one = [1, 1, 1];
   const leaf = (P, C, x0, y0, z0, x1, y1, z1, cc, rad) => pushBox(P, C, x0, y0, z0, x1, y1, z1, cc, rad, 1, 1);
@@ -402,7 +410,7 @@ export function createVillage(engine, u, opts) {
     const bm = mkMesh(P, C, 'bell'); bellG.add(bm); group.add(bellG); }
   let bellT = 99, splash = null, splashT = 99;
   const waterItem = resourceItem('ice', pn.name || pid);
-  const tris = (LP.length + EP.length) / 9;
+  const tris = (LP.length + EP.length + RPo.length) / 9;
   let nightV = -1;
   function setNight(n) {
     n = Math.max(0, Math.min(1, n)); if (Math.abs(n - nightV) < 0.01) return; nightV = n;
@@ -412,7 +420,7 @@ export function createVillage(engine, u, opts) {
 
   // ── villagers ──
   const vname = lingo.name(seed ^ 0x5151);
-  if (huts.length < 4) { litMat.dispose(); emiMat.dispose(); litMesh.geometry.dispose(); emiMesh.geometry.dispose(); return null; }
+  if (huts.length < 4) { litMat.dispose(); emiMat.dispose(); roofM.dispose(); roofGeo.dispose(); litMesh.geometry.dispose(); emiMesh.geometry.dispose(); return null; }
   const nVill = 6 + Math.floor(rng() * 5);      // 2026-10-14: 6-10 villagers (several share a hut), always out and about by day
   const roleOrder = ['elder', 'trader', 'farmer', 'farmer', 'kid', 'farmer', 'kid', 'farmer', 'elder', 'kid'];
   const villagers = [];
@@ -469,7 +477,22 @@ export function createVillage(engine, u, opts) {
   function syncStock() { const m = village.lastMarket; if (!m || !trader) return; for (const tr of trader.trades) { const s = m.sells.find((q) => q.id === tr.id); stock[tr.id] = s ? s.n : 0; } }
 
   // ── routes: stops are plaza / door-front points; legs go radially to the plaza ring, round it, radially out ──
+  // W4b: the stall counter is the one free-standing obstacle on the radial legs (a hut door behind it sits on the same ray: metagor, farmer door at 19.7 m behind a stall at 10.5 m, the farmer jammed against the counter and the trader prompt named him). detour(): a leg that crosses the counter is bent round the nearest corner of the counter + 0.6 m.
+  const stallWall = walls.find((b) => b.name === 'stall') || null, inBx = (x, z, m) => x > stallWall.min.x - m && x < stallWall.max.x + m && z > stallWall.min.z - m && z < stallWall.max.z + m;
+  const grow = (m) => ({ min: { x: stallWall.min.x - m, z: stallWall.min.z - m }, max: { x: stallWall.max.x + m, z: stallWall.max.z + m } });
+  function detour(out, bx, bz) {
+    const a = out[out.length - 1];
+    if (stallWall && !inBx(a[0], a[1], 0.25) && !inBx(bx, bz, 0.25) && segHitsBox(a[0], a[1], bx, bz, grow(0.25))) {
+      const W = grow(0.6), cs = [[W.min.x, W.min.z], [W.min.x, W.max.z], [W.max.x, W.min.z], [W.max.x, W.max.z]], G = grow(0.25); let best = null, bl = 1e9;
+      for (const c of cs) { if (segHitsBox(a[0], a[1], c[0], c[1], G) || segHitsBox(c[0], c[1], bx, bz, G)) continue; const l = Math.hypot(c[0] - a[0], c[1] - a[1]) + Math.hypot(bx - c[0], bz - c[1]); if (l < bl) { bl = l; best = c; } }
+      if (best) out.push(best);
+    }
+    out.push([bx, bz]);
+  }
   function route(ax, az, bx, bz) {
+    const r0 = route0(ax, az, bx, bz), out = [r0[0]]; for (let i = 1; i < r0.length; i++) detour(out, r0[i][0], r0[i][1]); return out;
+  }
+  function route0(ax, az, bx, bz) {
     const pts = [[ax, az]], ra = Math.hypot(ax, az), rb = Math.hypot(bx, bz), aa = Math.atan2(az, ax), ab = Math.atan2(bz, bx);
     if (Math.abs(ra - RP) > 0.4) pts.push([Math.cos(aa) * RP, Math.sin(aa) * RP]);
     let da = ab - aa; while (da > Math.PI) da -= 6.2831853; while (da < -Math.PI) da += 6.2831853;
@@ -510,23 +533,30 @@ export function createVillage(engine, u, opts) {
 
   // ── golums ──
   const mats = (() => { try { return makeMaterials(T, { flex: false }); } catch (e) { return null; } })();
-  function golumMesh(rg, r, spec) {
-    const rec = { part: spec.part, params: spec.params, offset: spec.offset, rot: spec.rot, children: spec.children, flex: false, lod: 'hi', palette: { base: 0x6C6A7A, panel: 0x4A4658, accent: 0x7A5CD0, glow: 0xB070FF, dark: 0x25212F, metal: 0x8A8798 } };
-    const res = compose(T, rec, rg); const g = mergeLit(T, res, 2.2); const m = new T.Mesh(g, mats.lit); m.frustumCulled = false; if (syncFn) m.onBeforeRender = syncFn; r.add(m); return m;
+  // W3-H A5: a rounded stone figure. Two stacked rounded forms (belly + chest) in the village WALL tone, two rounded legs + two rounded arms in the ROOF tone,
+  // two eyes in the accent. 4.375 m = 2.5 H (H 1.75 m), feet at y 0, forward -Z like the human rig. Limbs pivot at hip / shoulder (rotation.x in stepGolum).
+  const GOLUM_R = 1.5;      // body circle for pushOut + punch reach (was 1.7 for the old 4.7 m wide block figure; torso half width 1.3 + 0.2)
+  const GOLUM_H = 2.5 * 1.75;
+  function golumMesh(r, blobs) {
+    const g = plushGeometry(T, blobs, 'hi'); const m = new T.Mesh(g, mats.lit); m.frustumCulled = false; if (syncFn) m.onBeforeRender = syncFn; r.add(m); return m;
   }
-  function buildGolum(i) {      // ~4.5 m = 2.5 human heights; forward = -Z like the human rig
+  function buildGolum(i) {
     if (!mats) return null;
-    const rg = pmul(seed ^ (0xA110 + i)), root = new T.Group(), G = { root, legL: null, legR: null, armL: null, armR: null };
-    const body = new T.Group(); body.position.y = 1.7; root.add(body);
-    const eye = (x) => ({ part: 'eye', params: { r: 0.2 }, offset: [x, 0.62, -0.66], rot: [-Math.PI / 2, 0, 0] });
-    golumMesh(rg, body, { part: 'block', params: { w: 3.0, h: 1.9, d: 1.9, rows: 2 }, children: [
-      { part: 'block', params: { w: 1.5, h: 0.95, d: 1.4, simple: true }, offset: [0, 1.85, 0], children: [eye(-0.38), eye(0.38)] },
-      { part: 'block', params: { w: 1.1, h: 0.8, d: 1.1, simple: true }, offset: [-1.8, 1.05, 0] }, { part: 'block', params: { w: 1.1, h: 0.8, d: 1.1, simple: true }, offset: [1.8, 1.05, 0] }] });
-    const limb = (x, y, spec) => { const piv = new T.Group(); piv.position.set(x, y, 0); root.add(piv); golumMesh(rg, piv, spec); return piv; };
-    G.legL = limb(-0.8, 1.7, { part: 'block', params: { w: 1.1, h: 1.7, d: 1.2, simple: true }, rot: [Math.PI, 0, 0] });
-    G.legR = limb(0.8, 1.7, { part: 'block', params: { w: 1.1, h: 1.7, d: 1.2, simple: true }, rot: [Math.PI, 0, 0] });
-    G.armL = limb(-1.85, 3.5, { part: 'block', params: { w: 0.95, h: 2.7, d: 0.95, simple: true }, rot: [Math.PI, 0, 0] });
-    G.armR = limb(1.85, 3.5, { part: 'block', params: { w: 0.95, h: 2.7, d: 0.95, simple: true }, rot: [Math.PI, 0, 0] });
+    const root = new T.Group(), G = { root, legL: null, legR: null, armL: null, armR: null };
+    const wallB = [WALL[0] * 0.78, WALL[1] * 0.78, WALL[2] * 0.82], roofT = [ROOF[0] * 1.15, ROOF[1] * 1.15, ROOF[2] * 1.15];
+    const am = col.set(TONES.accent), eyeC = [am.r, am.g, am.b], em = 1.4 / Math.max(eyeC[0], eyeC[1], eyeC[2], 0.05);      // >1.15 = self-lit in the lit shader
+    const eye = [eyeC[0] * em, eyeC[1] * em, eyeC[2] * em];
+    const h = GOLUM_H / 4.375;      // 1 at 2.5 H
+    golumMesh(root, [
+      { c: [0, 1.85 * h, 0], r: [1.05 * h, 0.8 * h, 0.85 * h], n: 2.4, q: 'M', rgb: WALL, rgb2: wallB },                  // belly
+      { c: [0, 3.2 * h, 0], r: [1.3 * h, 1.175 * h, 1.0 * h], n: 2.4, q: 'L', rgb: WALL, rgb2: wallB },                    // chest + head, top = 2.5 H
+      { c: [0.42 * h, 3.4 * h, -0.93 * h], r: [0.17 * h, 0.22 * h, 0.09 * h], n: 2, q: 'T', mir: 1, rgb: eye },            // eyes (accent)
+    ]);
+    const limb = (x, y, blob) => { const piv = new T.Group(); piv.position.set(x * h, y * h, 0); root.add(piv); golumMesh(piv, [blob]); return piv; };
+    G.legL = limb(-0.7, 1.35, { c: [0, -0.65 * h, 0], r: [0.52 * h, 0.7 * h, 0.52 * h], n: 2.2, q: 'S', rgb: roofT });
+    G.legR = limb(0.7, 1.35, { c: [0, -0.65 * h, 0], r: [0.52 * h, 0.7 * h, 0.52 * h], n: 2.2, q: 'S', rgb: roofT });
+    G.armL = limb(-1.55, 3.3, { c: [0, -0.8 * h, 0], r: [0.5 * h, 1.0 * h, 0.5 * h], n: 2.2, q: 'S', rgb: roofT });
+    G.armR = limb(1.55, 3.3, { c: [0, -0.8 * h, 0], r: [0.5 * h, 1.0 * h, 0.5 * h], n: 2.2, q: 'S', rgb: roofT });
     root.visible = false; group.add(root); return G;
   }
   const golums = [];
@@ -546,7 +576,7 @@ export function createVillage(engine, u, opts) {
   const events = [];
   const village = {
     id: pid, name: vname, group, anchor, radius: 44 * BIG, huts: null, walls, well: { pos: [0, wellY, 0], box: wellBoxes }, bell, plots, stall, torches, villagers, golums, threat: null, events,
-    scanColor: 0xFFC060, lastMarket: null, stats: { tris, draws: 2 }, night: 0, near: null,
+    roofMat: roofM, scanColor: 0xFFC060, lastMarket: null, stats: { tris, draws: 3 }, night: 0, near: null,
     toParent, toLocal, groundAt, market, setNight, stockOf: () => stock,
     solid: null, poi: null,
   };
@@ -572,7 +602,9 @@ export function createVillage(engine, u, opts) {
   // reachability is a straight walk from the well centre: the well ring itself is the start, not an obstacle (it surrounds [0,0], so every straight line crossed it and flagged every villager unreachable); inside/badSpawn keep the full wall set
   village.placement = (opts) => {
     const npcs = villagers.map((v) => ({ x: v.x, z: v.z, y: v.y, inside: v.inside })), rep = placementReport(npcs, walls, [0, 0], opts), wl = walls.filter((b) => !/^well-/.test(b.name)), r2 = placementReport(npcs, wl, [0, 0], opts);
-    rep.unreachable = r2.unreachable.filter((i) => rep.inside.indexOf(i) < 0); rep.pass = rep.outsideFrac >= (opts && opts.minOutside != null ? opts.minOutside : 0.7) && !rep.inside.length && !rep.unreachable.length && !rep.badSpawn.length; return rep;
+    // a straight line from the well that the stall counter blocks is still a walk: the villagers go ring -> radial leg, bent round the counter by route() (W4b)
+    const walkable = (i) => { const q = npcs[i], rb = Math.hypot(q.x, q.z), pts = [[Math.cos(Math.atan2(q.z, q.x)) * RP, Math.sin(Math.atan2(q.z, q.x)) * RP]]; if (rb > RP) detour(pts, q.x, q.z); else return false; for (let k = 1; k < pts.length; k++) if (wl.some((b) => segHitsBox(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1], b))) return false; return true; };
+    rep.unreachable = r2.unreachable.filter((i) => rep.inside.indexOf(i) < 0 && !walkable(i)); rep.pass = rep.outsideFrac >= (opts && opts.minOutside != null ? opts.minOutside : 0.7) && !rep.inside.length && !rep.unreachable.length && !rep.badSpawn.length; return rep;
   };
   village.onHit = (vid, aid) => {
     const v = villagers.find((q) => q.id === vid); if (!v) return false;
@@ -585,7 +617,7 @@ export function createVillage(engine, u, opts) {
   village.punchHit = (p, fwd, reach, dmg) => {
     toLocal(p, vLocal); tA.copy(fwd).transformDirection(INV); const rM = reach / u; let best = null, bd = 1e9;
     for (const v of villagers) { if (v.inside) continue; const dx = v.x - vLocal.x, dz = v.z - vLocal.z, d = Math.hypot(dx, dz); if (d < rM + 0.5 && (dx * tA.x + dz * tA.z) / (d || 1) > 0.25 && d < bd) { bd = d; best = { type: 'villager', id: v.id, o: v }; } }
-    for (const g of golums) { if (g.dead || !g.M) continue; const dx = g.x - vLocal.x, dz = g.z - vLocal.z, d = Math.hypot(dx, dz); if (d < rM + 2.0 && (dx * tA.x + dz * tA.z) / (d || 1) > 0.1 && d < bd) { bd = d; best = { type: 'golum', id: g.id, o: g }; } }
+    for (const g of golums) { if (g.dead || !g.M) continue; const dx = g.x - vLocal.x, dz = g.z - vLocal.z, d = Math.hypot(dx, dz); if (d < rM + GOLUM_R + 0.3 && (dx * tA.x + dz * tA.z) / (d || 1) > 0.1 && d < bd) { bd = d; best = { type: 'golum', id: g.id, o: g }; } }
     if (!best) return null;
     if (best.type === 'villager') village.onHit(best.id, 'me');
     else { const g = best.o; g.hp -= dmg || 6; g.flash = 0.25; g.target = 'me'; g.tKind = 'me'; g.anger = 25; if (g.hp <= 0) { g.dead = true; if (g.M) g.M.root.visible = false; } }
@@ -622,11 +654,11 @@ export function createVillage(engine, u, opts) {
         g.pa += 0.9 * dt / 8.4 * 1.0; const tx2 = Math.cos(g.pa) * 8.4, tz2 = Math.sin(g.pa) * 8.4, dx = tx2 - g.x, dz = tz2 - g.z, d = Math.hypot(dx, dz) || 1;
         spd = Math.min(1.5, d * 3); g.x += dx / d * spd * dt; g.z += dz / d * spd * dt;
         let dyaw = Math.atan2(-dx, -dz) - g.yaw; while (dyaw > Math.PI) dyaw -= 6.2831853; while (dyaw < -Math.PI) dyaw += 6.2831853; g.yaw += dyaw * Math.min(1, 3 * dt);
-        if (Math.random() < dt * 0.04) g.pause = 4 + Math.random() * 6;
+        if (!g.rng) g.rng = mulberry(0x60ED); if (g.rng() < dt * 0.04) g.pause = 4 + g.rng() * 6;      // W4: seeded (no Math.random in game code)
       }
     }
     const rr = Math.hypot(g.x, g.z); if (rr > village.radius + 14) { g.x *= (village.radius + 14) / rr; g.z *= (village.radius + 14) / rr; }
-    g.y = groundLive(g.x, g.z); pushOut(g, 1.7); g.y = groundLive(g.x, g.z);
+    g.y = groundLive(g.x, g.z); pushOut(g, GOLUM_R); g.y = groundLive(g.x, g.z);
     g.speedNow += (spd - g.speedNow) * Math.min(1, 6 * dt); g.ph += g.speedNow * dt * 1.15;
     const M = g.M, sw = Math.sin(g.ph) * Math.min(1, g.speedNow / 2) * 0.7;
     M.root.visible = true; M.root.position.set(g.x, g.y, g.z); M.root.rotation.y = g.yaw;
@@ -643,6 +675,8 @@ export function createVillage(engine, u, opts) {
     const tm = ctx.t != null ? ctx.t : Date.now() / 1000, haveP = !!ctx.player;
     let px = 0, pz = 0, py = 0, pd = 1e12;
     if (haveP) { toLocal(ctx.player, vLocal); px = vLocal.x; py = vLocal.y; pz = vLocal.z; pd = anchor.pos.distanceTo(ctx.player); }
+    { let ins = false; if (haveP) for (const h of huts) if (Math.abs(px - h.cx) < h.hx - TW / 2 && Math.abs(pz - h.cz) < h.hz - TW / 2 && py + 1.3 < h.yb + h.tm.h) { ins = true; break; }      // B-A13 cutaway: head (feet + 1.3 m) inside a hut footprint under its ceiling
+      roofStep(roofM, dt, px, haveP ? py + 1.3 : -1e9, pz, ins); }
     bellT += dt; bellG.rotation.x = bellT < 9 ? 0.6 * Math.exp(-bellT * 0.8) * Math.sin(bellT * 8.4) : 0;      // the bell swings out over ~9 s
     stepSplash(dt);
     const act = pd < VILL_ACT_L * Lw + 60 * u;
@@ -783,7 +817,7 @@ export function createVillage(engine, u, opts) {
     for (const v of villagers) if (v.human) { try { v.human.dispose(); } catch (e) { /* ignore */ } }
     for (const g of golums) if (g.M) g.M.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     doorGeo.dispose(); bellG.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); if (splash) { splash.geo.dispose(); splash.mat.dispose(); }
-    litMesh.geometry.dispose(); emiMesh.geometry.dispose(); litMat.dispose(); emiMat.dispose();
+    litMesh.geometry.dispose(); emiMesh.geometry.dispose(); roofGeo.dispose(); litMat.dispose(); emiMat.dispose(); roofM.dispose();
     if (group.parent) group.parent.remove(group);
   };
   return village;

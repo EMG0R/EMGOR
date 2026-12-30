@@ -17,6 +17,15 @@ const LOCAL_URL = 'ws://127.0.0.1:8796';
 const DEFAULT_COLOR = 0x8a5cff;
 const RENDER_DELAY = 150, EXTRAP_MAX = 300, SNAP_DIST = 50000;
 const CONNECT_TIMEOUT = 2000, RETRY_MS = 60000, RETRY_LONG_MS = 300000, FADE_MS = 3000;
+const PAGE_GEN = Date.now();   // B-A18: stamp sent in 'hi'; the relay keeps the newest page per id (a stale socket from a reloaded page is refused with 4005)
+// B-A18: stable per-pilot colour from the id (FNV-1a -> hue). Used when a pilot has not picked a colour (everyone else defaulted to the same purple).
+export function peerColor(id) {
+    var h = 2166136261, s = String(id == null ? '' : id), i, r, g, b, hue, f, q, t;
+    for (i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    hue = (h % 360) / 60; f = hue - Math.floor(hue); q = 1 - f * 0.6; t = 1 - (1 - f) * 0.6;       // HSV s=0.6 v=1
+    switch (Math.floor(hue) % 6) { case 0: r = 1; g = t; b = 0.4; break; case 1: r = q; g = 1; b = 0.4; break; case 2: r = 0.4; g = 1; b = t; break; case 3: r = 0.4; g = q; b = 1; break; case 4: r = t; g = 0.4; b = 1; break; default: r = 1; g = 0.4; b = q; }
+    return (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255);
+}
 const POS_MS = 100, HB_MS = 5000, FIRE_MIN_MS = 100;
 
 const WARN_T = {};
@@ -57,7 +66,7 @@ export function connect(engine, hooks) {
     var id = readId();
     var prefs = (hooks.getPrefs && hooks.getPrefs(id)) || {};
     var myName = prefs.name || ('PILOT-' + id.slice(-4)).toUpperCase();
-    var myColor = prefs.color != null ? prefs.color : DEFAULT_COLOR;
+    var myColor = prefs.color != null ? prefs.color : peerColor(id);
     var myHs = typeof prefs.hs === 'string' ? prefs.hs.slice(0, 40) : '';     // rev 26: hull signature (ship-hull hullSignature) so ghosts rebuild the same upgraded hull
     var myState = 'docked', myMode = 'fly';      // rev 14: myMode fly | landed | foot (sub-state of 'piloting')
 
@@ -147,6 +156,7 @@ export function connect(engine, hooks) {
         }
         if (nm !== g.name) { g.name = nm; g.nameEl.textContent = nm; g.edgeName.textContent = nm; }
         var rc = cleanColor(rec.color);
+        if (rc == null || rc === DEFAULT_COLOR) rc = peerColor(g.id);     // B-A18: unset / default purple -> the id's own colour (ghost hull, glow, label, beacon, edge arrow, HUD marker all read g.color)
         if (rc != null && rc !== g.color) {
             g.color = rc;
             if (g.hull) { try { hooks.tint(g.hull, g.color); } catch (e) { /* keep default livery */ } }
@@ -329,7 +339,7 @@ export function connect(engine, hooks) {
         if (!open || !ws) return false;
         try { ws.send(JSON.stringify(o)); lastSent = performance.now(); return true; } catch (e) { return false; }
     }
-    function sendHi() { var o = { t: 'hi', v: 1, id: id, name: myName, color: myColor }; if (myHs) o.hs = myHs; send(o); }
+    function sendHi() { var o = { t: 'hi', v: 1, gen: PAGE_GEN, id: id, name: myName, color: myColor }; if (myHs) o.hs = myHs; send(o); }
     function setHullSig(sig) { sig = typeof sig === 'string' ? sig.slice(0, 40) : ''; if (sig === myHs) return; myHs = sig; sendHi(); }
 
     function schedule(ms) {
@@ -344,12 +354,12 @@ export function connect(engine, hooks) {
         function lost(code) {
             if (a.done) return;
             a.done = true; clearTimeout(a.timer);
-            var was = a.wasOpen;
+            var was = a.wasOpen, isLive = ws === a.sock;      // B-A18: only the live socket can kick us; a superseded one is ignored
             if (ws === a.sock) ws = null;
             open = false;
             try { if (a.sock.readyState < 2) a.sock.close(); } catch (e) { /* ignore */ }
             clockOff();
-            if (code === 4000) {                           // same id opened elsewhere: this tab goes single-player for good
+            if (code === 4005 || (code === 4000 && isLive)) {   // same id owned by a newer page: this tab goes single-player (cleared by a fresh page load)
                 kicked = true;
                 if (!infoLogged) { infoLogged = true; console.info('[ship-net] this pilot id is online in another tab; single-player here'); }
             } else {
@@ -387,6 +397,7 @@ export function connect(engine, hooks) {
         var now = performance.now(), g;
         switch (m.t) {
             case 'roster': {
+                kicked = false;                              // a roster only arrives on a socket the relay accepted
                 if (typeof m.epoch === 'number') epoch = m.epoch;
                 var seen = {}, ships = Array.isArray(m.ships) ? m.ships : [];
                 for (var i = 0; i < ships.length; i++) {
@@ -442,7 +453,7 @@ export function connect(engine, hooks) {
                     hooks.onKill(g ? g.name : 'PILOT', m.by === id);
                 }
                 break;
-            case 'pl.host': case 'pl.snap': case 'pl.ev': if (hooks.onPl) { try { hooks.onPl(m); } catch (e) { /* ignore */ } } break;      // mashup: planet rooms (host election, mob snapshots, guest hit events)
+            case 'pl.host': case 'pl.snap': case 'pl.ev': if (hooks.onPl) { try { hooks.onPl(m); } catch (e) { /* ignore */ } } break;      // planet rooms (host election, mob snapshots, guest hit events)
             case 'prof.ok': if (hooks.onProf) hooks.onProf({ ok: true, name: m.name }); break;
             case 'prof.err': if (hooks.onProf) hooks.onProf({ ok: false, why: String(m.why || 'bad') }); break;
             case 'prof': if (hooks.onProf && m.data && typeof m.data === 'object') hooks.onProf({ ok: true, loaded: true, name: m.name, data: m.data }); break;
@@ -489,7 +500,7 @@ export function connect(engine, hooks) {
         lastFire = now;
         send({ t: 'fire', id: id, w: w | 0, x: r2(ox), y: r2(oy), z: r2(oz), dx: r4(dx), dy: r4(dy), dz: r4(dz) });
     }
-    // mashup: planet rooms (server README: pl.enter / pl.leave / pl.snap host-only <=10/s <=4KB / pl.ev <=5/s <=512B). All return false when offline.
+    // planet rooms (server README: pl.enter / pl.leave / pl.snap host-only <=10/s <=4KB / pl.ev <=5/s <=512B). All return false when offline.
     function plEnter(planet) { return send({ t: 'pl.enter', planet: roomKey(planet) }); }
     function plLeave() { return send({ t: 'pl.leave' }); }
     function plSnap(planet, data) { return send({ t: 'pl.snap', planet: roomKey(planet), data: data }); }

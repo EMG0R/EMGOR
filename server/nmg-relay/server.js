@@ -46,7 +46,7 @@ function send(ws, obj) {
   if (ws.readyState === 1) { try { ws.send(JSON.stringify(obj)); } catch (e) { /* gone */ } }
 }
 function shipRec(p) {
-  const o = { id: p.id, name: p.name, color: p.color, s: p.s, hs: p.hs || '', style: p.style || '', pet: p.pet | 0, crew: p.crew | 0 };
+  const o = { id: p.id, name: p.name, color: p.color, s: p.s, hs: p.hs || '', pet: p.pet | 0 };
   if (p.pos) Object.assign(o, p.pos);
   return o;
 }
@@ -235,14 +235,16 @@ function handle(ws, c, m, now) {
     if (c.id && c.id !== m.id) return false;
     let p = players.get(m.id);
     if (!c.id) {
+      const gen = num(m.gen, 1e15) ? m.gen : 0;       // B-A18: page-load stamp; the NEWEST page owns an id, a stale socket (reload race) never evicts it
+      if (p && p.ws !== ws && gen > 0 && p.gen > 0 && gen < p.gen) { try { ws.close(4005, 'stale'); } catch (e) { /* gone */ } return true; }
       if (p && p.ws !== ws) { const old = p.ws; dropPlayer(p); players.delete(m.id); try { old.close(4000, 'replaced'); } catch (e) { /* gone */ } p = null; }
       c.id = m.id;
-      p = { ws: ws, id: m.id, name: cleanName(m.name, m.id), color: cleanColor(m.color), s: 'docked', last: now, pos: null, hs: (typeof m.hs === 'string' ? m.hs.slice(0, 32) : ''), style: cleanText(m.style, 16), pet: cnt(m.pet), crew: cnt(m.crew), room: null, planet: null };
+      p = { gen: gen, ws: ws, id: m.id, name: cleanName(m.name, m.id), color: cleanColor(m.color), s: 'docked', last: now, pos: null, hs: (typeof m.hs === 'string' ? m.hs.slice(0, 32) : ''), pet: cnt(m.pet), room: null, planet: null };
       players.set(m.id, p);
     } else {
       p = players.get(c.id);
       if (!p || p.ws !== ws) return false;
-      p.name = cleanName(m.name, c.id); p.color = cleanColor(m.color); p.last = now; p.style = cleanText(m.style, 16); p.pet = cnt(m.pet); p.crew = cnt(m.crew);
+      p.name = cleanName(m.name, c.id); p.color = cleanColor(m.color); p.last = now; p.pet = cnt(m.pet);
     }
     broadcastRoster();
     return true;

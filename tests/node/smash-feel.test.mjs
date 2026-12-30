@@ -107,13 +107,14 @@ test('ledge grab has intangibility, hanging is capped', () => {
   S.fighters[1].x = 200; f.x = L0.x - 10; f.y = L0.y + 30; f.vy = 0.5; f.grounded = false; f.landed = false; f.state = 'air'; f.jumps = 0;
   for (let i = 0; i < 20 && f.state !== 'ledge'; i++) S.step([0, 0]); run(S, 5); assert.ok(f.inv > 0, 'ledge invuln'); run(S, 140); assert.notEqual(f.state, 'ledge', 'forced drop');
 });
-test('stage contract: main platform 12 H, soft platforms at 2.2 H, blast +-16 H / +14 H up / -7 H down', () => {
+test('stage contract: main platform 11 H (9.7 fighter heights, the stand-alone band), soft platforms at 2.2 H, blast +-9.5 H / 7.5 H up / 4.7 H down', () => {
   const st = ringStage(SAMPLES, 'k'), s = st.solids[0];
-  assert.equal(s.x1 - s.x0, 12 * H); assert.equal(st.thin.length, 2);
+  assert.equal(s.x1 - s.x0, 11 * H); assert.ok((s.x1 - s.x0) / 41 <= 10, 'deck <= 10 fighter heights (41 px)'); assert.equal(st.thin.length, 2);
   for (const t of st.thin) { assert.ok(Math.abs(t.y + 2.2 * H) < 0.01); assert.ok(t.x1 - t.x0 >= 2 * H); }
-  assert.deepEqual([st.blast.l, st.blast.r, st.blast.t, st.blast.b], [-16 * H, 16 * H, -14 * H, 7 * H]);
+  assert.deepEqual([st.blast.l, st.blast.r, st.blast.t, st.blast.b], [-9.5 * H, 9.5 * H, -7.5 * H, 4.7 * H]);
+  assert.ok((st.blast.r - st.blast.l) / 41 <= 17, 'blast width in the stand-alone band (15-17 fighter heights)');
   const S = createMatch({ players: [{ fid: 'pilot', ctrl: 'net' }, { fid: 'swift', ctrl: 'net' }], stageDef: st, seed: 1 });
-  assert.equal(S.stage.blast.b, 7 * H);
+  assert.equal(S.stage.blast.b, 4.7 * H);
 });
 test('camera: frames both fighters with 1.5 H margin, width clamps 7..20 H, gentle zoom', () => {
   const S = mk(); const settle = (a, b) => { const v = newView(); S.fighters[0].x = a; S.fighters[1].x = b; for (let i = 0; i < 400; i++) updateView(v, S); return v; };
@@ -134,9 +135,9 @@ test('hitstop-synced particles, screen shake scaled by knockback, KO flash + 20 
 });
 test('hit sound pitch falls with damage', () => { assert.ok(hitPitch(2) > hitPitch(8) && hitPitch(8) > hitPitch(25)); });
 test('knockback launches heavier fighters less far (same hit, same percent)', () => {
-  const dist = (fid) => { const { S, f, v } = duel(30, {}, { fid }); v.pct = 80; S.step([B.CR, 0]); for (let i = 0; i < 160; i++) S.step([0, 0]); return Math.abs(v.x - 30); };
+  const dist = (fid) => { const { S, f, v } = duel(30, {}, { fid }); v.pct = 80; S.step([B.CR, 0]); let mx = 0; for (let i = 0; i < 160; i++) { S.step([0, 0]); if (v.stocks === 3) mx = Math.max(mx, Math.abs(v.x - 30)); } return mx; };      // furthest point reached before any blast-zone KO respawn (the ring blast is now stand-alone sized)
   assert.ok(dist('hum') > dist('hauler') + 20, 'light ' + dist('hum') + ' heavy ' + dist('hauler'));
 });
 test('KO: leaving the blast zone costs a stock and respawns on the pad', () => {
-  const { S, f, v } = duel(300); const st = v.stocks; v.x = 600; run(S, 2); assert.equal(v.stocks, st - 1); assert.equal(v.state, 'dead'); run(S, 60); assert.equal(v.state, 'respawn');
+  const { S, f, v } = duel(300); const st = v.stocks; v.x = 900; run(S, 2); assert.equal(v.stocks, st - 1); assert.equal(v.state, 'dead'); run(S, 60); assert.equal(v.state, 'respawn');
 });

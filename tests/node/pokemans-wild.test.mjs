@@ -70,3 +70,23 @@ test('species variety: six plans, sizes log-normal about 1 H, ~5 % rare giants, 
   assert.ok(hs[1500] > 0.85 && hs[1500] < 1.2, 'median ' + hs[1500]); assert.ok(rare / 3000 > 0.03 && rare / 3000 < 0.08, 'rare ' + rare / 3000);
   assert.equal(JSON.stringify(G.species('v7', 'grazer')), JSON.stringify(G.species('v7', 'grazer')));
 });
+
+test('B-A07: chance monotone in lower HP and higher ball tier; >= 0.5 at 15 % HP; low at full HP', () => {
+  for (let t = 1; t <= 3; t++) for (let h = 1; h > 0.05; h -= 0.05) assert.ok(W.liveCatchChance(t, h - 0.05, 1, 0) >= W.liveCatchChance(t, h, 1, 0));
+  for (let h = 0; h <= 1; h += 0.1) { assert.ok(W.liveCatchChance(2, h, 1, 0) >= W.liveCatchChance(1, h, 1, 0)); assert.ok(W.liveCatchChance(3, h, 1, 0) >= W.liveCatchChance(2, h, 1, 0)); }
+  assert.ok(W.liveCatchChance(1, 0.15, 1, 0) >= 0.5);
+  assert.ok(W.liveCatchChance(1, 1, 1, 0) < W.liveCatchChance(1, 0.15, 1, 0));
+});
+test('B-A07: a ball lined up / thrown keeps a < 10 % wild from fleeing for ballGrace s; BREAK OUT anger is the caller\'s', () => {
+  const w = { hp: 5, max: 100, aggro: false, flee: false, fleeT: 0, since: 99, cd: 1, hits: 0, ball: 99 };
+  w.hp = 5; w.flee = true; w.fleeT = 8; W.wildBall(w);
+  W.wildStep(w, 0.1, 5, 'melee', 1); assert.equal(w.flee, false);
+  w.aggro = true; W.wildStep(w, W.WILD.ballGrace + 0.1, 5, 'melee', 1);
+  const hit = W.wildHit(w, 0, false); assert.ok(hit >= 0);
+  assert.ok(W.WILD.holdH >= 10 && W.WILD.holdH <= 20);
+});
+test('B-A07: a partner never takes a wild below the assist floor', () => {
+  const w = { hp: 20, max: 100 };
+  assert.equal(W.partnerClamp(w, 50), 20 - Math.ceil(100 * W.WILD.assistFloor));
+  assert.equal(W.partnerClamp({ hp: 5, max: 100 }, 50), 0);
+});

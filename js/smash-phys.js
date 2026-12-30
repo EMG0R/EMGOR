@@ -33,7 +33,7 @@ const CLASSIC = {
   camMin: 7 * H, camMax: 20 * H, camPos: 0.08, camZoom: 0.04,                         // camera width clamp (px) + lerp rates
 };
 const FAST = Object.assign({}, CLASSIC, {
-  grav: 0.14 * REF, fallCap: 2.4 * REF, fastFall: 1.7,
+  grav: 0.14 * REF, fallCap: 2.4 * REF, fastFall: 1.6,
   airAccel: 0.13 * REF, airSpeed: 1.3 * REF, airDrag: 0.04 * REF,
   runMin: 1.7 * REF, runMax: 2.4 * REF, traction: 0.15, brake: 4,
   buffer: 8, launch: 0.065, kbDecay: 0.11,
@@ -42,7 +42,7 @@ const FAST = Object.assign({}, CLASSIC, {
   hitstunMul: 0.36, hitlagKb: 1.3, koLag: 14,
   startScale: 0.9, endScale: 0.8, landScale: 0.75,
   ffSnap: 1, ffHeld: 1, perFighter: 1, count: 90, speed: 1.15,
-  camMin: 5 * H, camMax: 12 * H, camPos: 0.1, camZoom: 0.12,
+  camMin: 8.9 * H, camMax: 21 * H, camPos: 0.1, camZoom: 0.12,      // 8.9 H wide = fighters 1/5 of the 270 px screen height; 21 H = the 18 H main platform + 1.5 H margins
 });
 export const PRESETS = { classic: CLASSIC, fast: FAST };
 export const PHYS = Object.assign({ H, REF, preset: 'fast', epoch: 0 }, FAST);

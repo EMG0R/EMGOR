@@ -10,13 +10,14 @@
 //   station.length (world)  station.lenL (in L)  station.unit = L   station.rescale()  re-read refR (call after boarding) and rebuild if it changed
 //   station.mouth  { pos, dir (out of the bay), halfW, halfH (world), trigger(shipPos)->bool }   pos = centre of the opening
 //   station.pads   [{ pos (world, ship-origin height), quat (nose into the bay), free:true }] x4
-//   station.dockPath(i) / launchPath(i)   [Vector3 world] 48 arc-length-spaced points (dock: 60 L outside the mouth -> pad; launch: pad -> 120 L out)
+//   station.dockPath(i) / launchPath(i)   [Vector3 world] spaced points (dock: 60 L outside the mouth -> pad; launch: pad -> mouth + 24 L, then a straight lane out to 3 station half-lengths from the centre)
 //   station.deck   { floorAt(worldPos,out?) -> { point, normal, height, inside }, walls:[{min,max,name,field?}] (station-local, L), bounds:{min,max} }
 //   station.interior { stores:[storeLike], npcs:[{human,name,lines[3],pos,localPos}], mapPedestal:{pos,radius}, windows:[{pos,w,h}] }
 //   station.interior.trade { pos, radius, buys:[stackKey], buyPrices:{key:gorCoin}, sells:[{id,item,n,price}], day }  TRADE terminal on the right wall (market seeded per UTC day; refresh(day?) rebuilds)
 //   station.interior.shipyard { pos, radius, ships:[{kind,name,price,stats:{cruise,boost,cargo,guns,hp} (pct deltas vs hauler; guns absolute),blurb}] }  hangar-back alcove, 2 turntable display pads (fighter, explorer)
 //   station.interior.questBoard { pos, radius, quests, setQuests([{title,reward,kind}]) }  'BOUNTIES' screen;  .landingFee (0)  .greetingLine(seed?) seeded PA line on dock
 //   station.interior.cvs { id, name, pos, reviveWin, healWin (world), radius }  Q14b POKEMANS CVS on the right wall 
+//   station.shelves  B-A25 deck shelves: the planet world's shelf API on the deck: { shelves:[{id,item,n,nMax,taken,pos(local)}], cart, heat, nearShelf(worldPos, worldR), grabShelf(id)->item, cartTotal(), checkout()->total, bust()->{items,total,fine,line}, restock() }
 //   station.toLocal(v)/toWorld(v)  (local in L units)   station.setVisible(b)   station.stats {tris, meshes}   station.dispose()
 import { STORE_NAME, STORE_DIMS, createStandaloneStore, createCvsProp, transformBoxes, fillStoreRecord } from './ship-world.js';
 import * as lingo from './ship-lingo.js';
@@ -25,14 +26,15 @@ import { weaponSetFor, generateWeapon } from './ship-weapons.js';
 import { makeMarket } from './ship-space.js';
 import { buildHull } from './ship-hull.js';
 import { fmt } from './ship-craft.js';
+import { GORBALL_TIERS, FRIES_TIERS, partsMenu } from './ship-items.js';
 import { softMat, glowMat, unlitMat, bevelTemplate, TONES, mixHex } from './ship-look.js';
 
 const HW = 4.5, HH = 4.8, HD = 26;          // hangar inner half-width, height, depth (L)
 const MOUTH_HW = 4.5, MOUTH_HH = 2.4;       // mouth half extents (opening is 9 x 4.8 L; centre y = 2.4)
 const HUMAN_H = 0.09;                 // station deck is its own space, modelled at the old human size (ship-scale.js H_RATIO governs planets)
 
-// ship-look.js ramp (dusk-lav) + the accent: the hangar is hull tones + two light colours (pale lavender, warm accent), the 7/11 violet keeps its brand
-const C = { hull: mixHex(TONES.dark, TONES.shelfD, 0.55), hull2: mixHex(TONES.dark, TONES.shelfD, 0.3), hull3: TONES.dark, panel: mixHex(TONES.shelfD, TONES.floor, 0.3), violet: TONES.mid, cyan: TONES.sky, mag: TONES.accent, amber: TONES.glow, white: TONES.wall, floor: mixHex(TONES.floor, TONES.mid, 0.3), wall: mixHex(TONES.shelfD, TONES.mid, 0.3), dark: mixHex(TONES.dark, 0x000000, 0.4) };
+// ship-look.js ramp (dusk-lav) + the accent: the hangar is hull tones + ONE accent (W2-W A3: the old cyan / violet / amber light colours are the accent and its light tone now)
+const C = { hull: mixHex(TONES.dark, TONES.shelfD, 0.55), hull2: mixHex(TONES.dark, TONES.shelfD, 0.3), hull3: TONES.dark, panel: mixHex(TONES.shelfD, TONES.floor, 0.3), violet: TONES.accent, cyan: TONES.glow, mag: TONES.accent, amber: TONES.glow, white: TONES.wall, floor: mixHex(TONES.floor, TONES.mid, 0.3), wall: mixHex(TONES.shelfD, TONES.mid, 0.3), dark: mixHex(TONES.dark, 0x000000, 0.4) };
 
 function mul(seed) { let a = seed | 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
@@ -70,7 +72,28 @@ void main(){
 
 // ── merged vertex-coloured soup (positions + colours + normals) ──
 // Boxes go through ship-look.js bevelTemplate (rounded, smooth normals, cached by dims + radius) when every side is >= BEVEL_MIN L; thinner strips / panels stay plain boxes (flat normals).
-const BEVEL_MIN = 0.4, BEVEL_MAX = 0.06;      // L (the station is modelled in ship lengths)
+const FLAT = 0.0015;      // W4d-W: top of every painted deck line / disc (L)
+const BEVEL_MIN = 0.4, BEVEL_MAX = 0.06, BEVEL_BIG = 0.18;      // BEVEL_BIG (W4d-W): slabs / walls / bezels >= 1 L thick get a visible round edge      // L (the station is modelled in ship lengths)
+// W4d-W: ship-look.js rboxEmit (m = 1) spans each corner octant from the face's far corner to the flat region's NEAR corner, so on a long slab the top / wall faces became a hip roof (deck 0.005-0.021 L under the flat y = 0,
+// hangar walls bulging). This builds the rounded box with a real flat middle: 4 (m = 1) or 6 (m = 2) lines per axis, welded smooth normals on the arcs, cached by dims + radius + seg.
+const FULLBOX = new Map();
+function fullBox(w, h, d, r, seg) {
+  const key = [w, h, d, r, seg].map((v) => Math.round(v * 1000)).join('|'); let tp = FULLBOX.get(key); if (tp) return tp;
+  const hs = [w / 2, h / 2, d / 2], pos = [], nrm = [], rr = Math.min(r, hs[0] * 0.999, hs[1] * 0.999, hs[2] * 0.999);
+  const line = (hh) => { const lo = []; for (let k = seg; k >= 0; k--) lo.push(-(hh - rr) - rr * Math.tan(Math.PI / 4 * k / seg)); return lo.concat(lo.map((x) => -x).reverse()); };
+  const pt = (ax, sg, iu, iv, U, V) => {
+    const P = [0, 0, 0]; P[ax] = sg * hs[ax]; P[(ax + 1) % 3] = U[iu]; P[(ax + 2) % 3] = V[iv];
+    const n = [0, 0, 0], q = [0, 0, 0]; for (let i = 0; i < 3; i++) { const e = hs[i] - rr, c = Math.max(-e, Math.min(e, P[i])); n[i] = P[i] - c; q[i] = c; }
+    const l = Math.hypot(n[0], n[1], n[2]) || 1; for (let i = 0; i < 3; i++) { n[i] /= l; q[i] += rr * n[i]; }
+    return [q, n];
+  };
+  for (let ax = 0; ax < 3; ax++) { const U = line(hs[(ax + 1) % 3]), V = line(hs[(ax + 2) % 3]);
+    for (const sg of [-1, 1]) for (let iu = 0; iu + 1 < U.length; iu++) for (let iv = 0; iv + 1 < V.length; iv++) {
+      const A = pt(ax, sg, iu, iv, U, V), B = pt(ax, sg, iu + 1, iv, U, V), C = pt(ax, sg, iu + 1, iv + 1, U, V), D = pt(ax, sg, iu, iv + 1, U, V);
+      for (const t of (sg > 0 ? [[A, B, C], [A, C, D]] : [[A, C, B], [A, D, C]])) for (const v of t) { pos.push(...v[0]); nrm.push(...v[1]); }
+    } }
+  tp = { pos: new Float32Array(pos), nrm: new Float32Array(nrm) }; FULLBOX.set(key, tp); return tp;
+}
 function makeSoup(T) {
   const pos = [], col = [], nrm = [], c = new T.Color(), v = new T.Vector3(), m = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler(), s = new T.Vector3(), p = new T.Vector3(), nv = new T.Vector3(), ones = new T.Vector3(1, 1, 1);
   const unit = new T.BoxGeometry(1, 1, 1).toNonIndexed().attributes.position.array;
@@ -82,11 +105,14 @@ function makeSoup(T) {
         nv.subVectors(t[1], t[0]).cross(v.subVectors(t[2], t[0])).normalize(); for (let k = 0; k < 3; k++) nrm.push(nv.x, nv.y, nv.z);
       }
     },
+    smooth(P, N, hex, br = 1) {                  // B-A13: raw triangles with the caller's smooth normals (fillets / coves)
+      c.set(hex); for (let i = 0; i < P.length; i += 3) { pos.push(P[i], P[i + 1], P[i + 2]); nrm.push(N[i], N[i + 1], N[i + 2]); col.push(c.r * br, c.g * br, c.b * br); }
+    },
     // centre box with optional Euler rotation
     cbox(w, h, d, cx, cy, cz, hex, br = 1, rx = 0, ry = 0, rz = 0) {
       e.set(rx, ry, rz); q.setFromEuler(e); p.set(cx, cy, cz);
       if (Math.min(w, h, d) >= BEVEL_MIN) {
-        const tp = bevelTemplate(w, h, d, Math.min(BEVEL_MAX, 0.3 * Math.min(w, h, d)), 1), P = tp.pos, N = tp.nrm; m.compose(p, q, ones); c.set(hex);
+        const rr0 = Math.min(Math.min(w, h, d) >= 1 ? BEVEL_BIG : BEVEL_MAX, 0.3 * Math.min(w, h, d)), tp = soup.full && (Math.max(w, h, d) > 6 || Math.min(w, h, d) >= 1) ? fullBox(w, h, d, rr0, 1) : bevelTemplate(w, h, d, rr0, 1), P = tp.pos, N = tp.nrm; m.compose(p, q, ones); c.set(hex);
         for (let i = 0; i < P.length; i += 3) { v.set(P[i], P[i + 1], P[i + 2]).applyMatrix4(m); pos.push(v.x, v.y, v.z); nv.set(N[i], N[i + 1], N[i + 2]).applyQuaternion(q); nrm.push(nv.x, nv.y, nv.z); col.push(c.r * br, c.g * br, c.b * br); }
         return;
       }
@@ -226,6 +252,65 @@ export function createStation(engine, L, opts) {
   const STORE_S = 1.5 * HUMAN_H / 1.75;           // L per metre
   const lay = { counter: new T.Vector3(), clerk: new T.Vector3(), ped: new T.Vector3(), yard: [new T.Vector3(), new T.Vector3()], quest: new T.Vector3(), trade: new T.Vector3(), npc: [] };
 
+  // ── B-A25 deck shelves: the 7/11's stock racks on the hangar deck, left wall beside the store. One mechanism with the planet store: the object has the same
+  // shape as world.nearShelf / grabShelf / cart / cartTotal / checkout / heat, so ship.js r28Grab / r28Checkout run on either. 8 bays: GOR BALL 1-3, 2 fries, 3 parts. ──
+  const SH = { n: 8, bay: 0.15, x0: -4.47, x1: -4.31, cx: -4.38, base: 0.05, box: 0.028 };
+  const STOCK_TONES = [TONES.accent, mixHex(TONES.accent, TONES.floor, 0.5), mixHex(TONES.accent, 0xFFFFFF, 0.5), TONES.wall, mixHex(TONES.floor, TONES.dark, 0.4)];      // A6: 3 accent tones + 2 neutrals (same palette as the planet 7/11 stock)
+  const rUnitBox = () => { const tp = bevelTemplate(1, 1, 1, 0.2, 1), g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(tp.pos.slice(), 3)); g.setAttribute('normal', new T.BufferAttribute(tp.nrm.slice(), 3)); g.computeBoundingSphere(); return g; };      // rounded stock block (48 tris)
+  const shelfBank = { shelves: [], cart: [], heat: 0, heatStore: null, lastCheckout: [], z0: 0, z1: 0 };
+  let shelfMesh = null; const SH_ZERO = new T.Matrix4().makeScale(0, 0, 0), _sv = new T.Vector3();
+  function shelfShow(sh, k, on) { if (shelfMesh) { shelfMesh.setMatrixAt(sh._base + k, on ? sh._slots[k] : SH_ZERO); shelfMesh.instanceMatrix.needsUpdate = true; } }
+  (function initShelves() {
+    const items = GORBALL_TIERS.concat([FRIES_TIERS[0], FRIES_TIERS[2]], partsMenu('station-711', 3));
+    items.slice(0, SH.n).forEach((item, i) => shelfBank.shelves.push({ id: 'station-711-shelf' + i, storeId: 'station-711', item, n: 5, nMax: 5, taken: false, pos: new T.Vector3(), world: new T.Vector3(), _base: i * 7 + 1, _slots: [] }));
+  })();
+  shelfBank.layout = (zc) => {      // station-local; zc = deck z of the rack centre. Builds the instanced mesh once, re-poses it after every rebuild (the hangar z moves with the station length)
+    const q = new T.Quaternion(), sc = new T.Vector3(), ps = new T.Vector3(), col = new T.Color(), m = new T.Matrix4();
+    if (!shelfMesh) {
+      shelfMesh = new T.InstancedMesh(rUnitBox(), new T.MeshBasicMaterial({ color: 0xffffff }), SH.n * 7); shelfMesh.name = 'station-shelves'; shelfMesh.frustumCulled = false;
+      for (let i = 0; i < SH.n * 7; i++) shelfMesh.setColorAt(i, col.set(C.panel));
+      group.add(shelfMesh);
+    }
+    shelfBank.z0 = zc - SH.n * SH.bay / 2; shelfBank.z1 = zc + SH.n * SH.bay / 2;
+    shelfBank.shelves.forEach((sh, i) => {
+      const zb = zc + (i - (SH.n - 1) / 2) * SH.bay;
+      sh.pos.set(SH.cx, SH.base + 0.02, zb);
+      m.compose(ps.set(SH.cx, SH.base / 2, zb), q, sc.set(SH.x1 - SH.x0, SH.base, SH.bay * 0.94)); shelfMesh.setMatrixAt(i * 7, m);
+      shelfMesh.setColorAt(i * 7, col.set(C.panel));
+      sh._slots.length = 0;
+      for (let k = 0; k < 6; k++) {
+        const mm = new T.Matrix4().compose(ps.set(SH.cx + (Math.floor(k / 3) - 0.5) * 0.065, SH.base + SH.box * 0.55, zb + (k % 3 - 1) * 0.042), q, sc.set(SH.box * 0.9, SH.box, SH.box * 0.9));
+        sh._slots.push(mm); shelfMesh.setColorAt(sh._base + k, col.set(STOCK_TONES[(i + k) % 5]).multiplyScalar(1.15));
+        shelfMesh.setMatrixAt(sh._base + k, k < sh.n ? mm : SH_ZERO);
+      }
+    });
+    shelfMesh.instanceMatrix.needsUpdate = true; if (shelfMesh.instanceColor) shelfMesh.instanceColor.needsUpdate = true;
+  };
+  shelfBank.nearShelf = (wp, r) => {      // wp world position, r world radius; horizontal distance on the deck
+    if (!wp) return null;
+    const l = st.toLocal(wp, _sv), rl = r / L; let best = null, bd = rl * rl;
+    if (Math.abs(l.y) > 0.4) return null;
+    for (const sh of shelfBank.shelves) { if (sh.taken || sh.n <= 0) continue; const dx = l.x - sh.pos.x, dz = l.z - sh.pos.z, d2 = dx * dx + dz * dz; if (d2 < bd) { bd = d2; best = sh; } }
+    return best;
+  };
+  shelfBank.grabShelf = (id) => {
+    const sh = shelfBank.shelves.find((q) => q.id === id);
+    if (!sh || sh.taken || sh.n <= 0) return null;
+    sh.n--; shelfShow(sh, sh.n, false); if (sh.n <= 0) sh.taken = true;
+    shelfBank.cart.push({ item: sh.item, shelfId: sh.id, storeId: sh.storeId });
+    return sh.item;
+  };
+  shelfBank.cartTotal = () => shelfBank.cart.reduce((a, c) => a + ((c.item && c.item.price) || 0), 0);
+  shelfBank.checkout = () => { const total = shelfBank.cartTotal(); shelfBank.lastCheckout = shelfBank.cart.map((c) => c.item); shelfBank.cart = []; shelfBank.heat = 0; return total; };
+  shelfBank.bust = () => {      // left the deck with an unpaid cart: the stock goes back on the shelves, the fine is 1.5 x
+    const items = shelfBank.cart.map((c) => c.item), total = shelfBank.cartTotal();
+    for (const c of shelfBank.cart) { const sh = shelfBank.shelves.find((q) => q.id === c.shelfId); if (sh && sh.n < sh.nMax) { shelfShow(sh, sh.n, true); sh.n++; sh.taken = false; } }
+    shelfBank.cart = []; shelfBank.heat = 0;
+    return { store: st.interior.stores[0] || null, items, total, fine: Math.max(25, Math.round(total * 1.5)), line: 'STATION SECURITY · THAT CART WAS NOT PAID FOR.' };
+  };
+  shelfBank.restock = () => { if (shelfBank.cart.length) return; shelfBank.shelves.forEach((sh) => { for (let k = 0; k < sh.nMax; k++) shelfShow(sh, k, true); sh.n = sh.nMax; sh.taken = false; }); };
+  st.shelves = shelfBank;
+
   function build(newLenL) {
     lenL = newLenL; st.lenL = lenL; st.length = lenL * L;
     zF = lenL / 2; zR = zF - HD;
@@ -235,33 +320,43 @@ export function createStation(engine, L, opts) {
     const k = Math.max(1, lenL / 300), kw = Math.pow(k, 0.95);
     const cy = 2.4, WO = HW + 1.0;                 // spine centre height, hangar outer half width
     // ── hangar shell ──
+    B.full = true;                                                                // W4d-W: hangar shell + bezel use true flat-middle rounded boxes (the hip-roof template only suits small boxes)
     B.bx(-WO, WO, -1.0, 0, zR - 1, zF, C.floor, 0.8);                           // floor slab (walkable top)
     B.bx(-WO, -HW, 0, HH + 1, zR - 1, zF, C.wall); B.bx(HW, WO, 0, HH + 1, zR - 1, zF, C.wall);
-    B.bx(-WO, WO, HH, HH + 1, zR - 1, zF, C.hull2);                              // ceiling
+    B.bx(-WO, WO, HH, HH + 1, zR - 1, zF, C.wall, 0.8);                              // ceiling (B-A13: the hangar is two tones, wall + floor, plus the accent)
     B.bx(-HW, HW, 0, HH, zR - 1, zR, C.wall, 0.9);                               // back wall
+    // B-A13 rounded shell: a concave R 0.6 L cove where each side wall and the back wall meet the ceiling (smooth normals, 8 segments). Walls / floor rects unchanged (visual only).
+    { const R = 0.6, SG = 8, P = [], N = [], arc = (i) => i / SG * Math.PI / 2;
+      for (const sx of [-1, 1]) for (let i = 0; i < SG; i++) { const a0 = arc(i), a1 = arc(i + 1), q = (a, z) => [[sx * (HW - R + R * Math.cos(a)), HH - R + R * Math.sin(a), z], [-sx * Math.cos(a), -Math.sin(a), 0]];
+        const A = q(a0, zR), Bq = q(a0, zF), Cq = q(a1, zF), Dq = q(a1, zR); for (const t of [[A, Bq, Cq], [A, Cq, Dq]]) for (const v of t) { P.push(...v[0]); N.push(...v[1]); } }
+      for (let i = 0; i < SG; i++) { const a0 = arc(i), a1 = arc(i + 1), q = (a, x) => [[x, HH - R + R * Math.sin(a), zR + R - R * Math.cos(a)], [0, -Math.sin(a), Math.cos(a)]];
+        const A = q(a0, -HW + R), Bq = q(a0, HW - R), Cq = q(a1, HW - R), Dq = q(a1, -HW + R); for (const t of [[A, Bq, Cq], [A, Cq, Dq]]) for (const v of t) { P.push(...v[0]); N.push(...v[1]); } }
+      B.smooth(P, N, C.wall, 0.8); }
     // mouth bezel: heavy frame
     B.bx(-WO - 0.6, -HW, -1.4, HH + 1.4, zF - 1.2, zF + 0.4, C.hull3); B.bx(HW, WO + 0.6, -1.4, HH + 1.4, zF - 1.2, zF + 0.4, C.hull3);
     B.bx(-WO - 0.6, WO + 0.6, HH, HH + 1.4, zF - 1.2, zF + 0.4, C.hull3);
     B.bx(-WO - 0.6, WO + 0.6, -1.4, -1.0, zF - 1.2, zF + 0.4, C.hull3);
-    E.bx(-HW - 0.12, -HW + 0.02, 0, HH, zF + 0.41, zF + 0.5, C.violet); E.bx(HW - 0.02, HW + 0.12, 0, HH, zF + 0.41, zF + 0.5, C.violet);
-    E.bx(-HW, HW, HH - 0.14, HH, zF + 0.41, zF + 0.5, C.violet); E.bx(-HW, HW, 0, 0.14, zF + 0.41, zF + 0.5, C.cyan);
+    E.bx(-HW - 0.12, -HW + 0.02, 0, HH, zF + 0.41, zF + 0.5, C.mag); E.bx(HW - 0.02, HW + 0.12, 0, HH, zF + 0.41, zF + 0.5, C.mag);
+    E.bx(-HW, HW, HH - 0.14, HH, zF + 0.41, zF + 0.5, C.mag); E.bx(-HW, HW, 0, 0.14, zF + 0.41, zF + 0.5, C.mag);
+    B.full = false;
     // apron lip + landing guide beams
     B.bx(-HW - 0.4, HW + 0.4, -0.5, 0, zF + 0.4, zF + 8, C.hull2);
-    E.bx(-HW, -HW + 0.18, 0.0, 0.05, zF + 0.4, zF + 8, C.cyan); E.bx(HW - 0.18, HW, 0.0, 0.05, zF + 0.4, zF + 8, C.cyan);
-    E.bx(-0.08, 0.08, 0.0, 0.05, zF + 0.4, zF + 8, C.mag);
+    E.bx(-HW, -HW + 0.18, 0.0, FLAT, zF + 0.4, zF + 8, C.mag); E.bx(HW - 0.18, HW, 0.0, FLAT, zF + 0.4, zF + 8, C.mag);
+    E.bx(-0.08, 0.08, 0.0, FLAT, zF + 0.4, zF + 8, C.mag);
     // ceiling light panels, floor lane lines, pad rings
-    for (let z = zR + 2; z < zF - 1; z += 4.2) { E.bx(-1.1, 1.1, HH - 0.06, HH, z, z + 1.6, C.white, 0.9); E.bx(-3.5, -2.4, HH - 0.06, HH, z, z + 1.0, C.cyan, 0.5); E.bx(2.4, 3.5, HH - 0.06, HH, z, z + 1.0, C.cyan, 0.5); }
-    E.bx(-HW + 0.3, -HW + 0.38, 0.0, 0.04, zR + 0.5, zF - 0.3, C.violet, 0.8); E.bx(HW - 0.38, HW - 0.3, 0.0, 0.04, zR + 0.5, zF - 0.3, C.violet, 0.8);
-    E.bx(-0.06, 0.06, 0.0, 0.04, zR + 0.5, zF - 0.3, C.mag, 0.6);
-    for (let z = zR + 1; z < zF; z += 2.2) { E.bx(-HW + 0.05, -HW + 0.16, 0.4, 0.5, z, z + 0.9, C.cyan, 0.5); E.bx(HW - 0.16, HW - 0.05, 0.4, 0.5, z, z + 0.9, C.cyan, 0.5); }
+    for (let z = zR + 2; z < zF - 1; z += 4.2) { E.bx(-1.1, 1.1, HH - 0.06, HH, z, z + 1.6, C.white, 0.9); }      // one white panel row (the cyan side panels are gone)
+    // W4d-W: painted lines are flat on the deck (top 0.0015 L = 0.017 H, inside the 0.02 H B3 limit); they were 0.04 L (0.44 H) ridges the walker stood inside
+    E.bx(-HW + 0.3, -HW + 0.38, 0.0, FLAT, zR + 0.5, zF - 0.3, C.mag, 0.8); E.bx(HW - 0.38, HW - 0.3, 0.0, FLAT, zR + 0.5, zF - 0.3, C.mag, 0.8);
+    E.bx(-0.06, 0.06, 0.0, FLAT, zR + 0.5, zF - 0.3, C.mag, 0.6);
+    
     // pads
     padLocal = [new T.Vector3(-1.7, 0.25, zF - 8), new T.Vector3(1.7, 0.25, zF - 8), new T.Vector3(-1.7, 0.25, zF - 16), new T.Vector3(1.7, 0.25, zF - 16)];
     padLocal.forEach((p) => {
-      B.shape(new T.CylinderGeometry(1.15, 1.25, 0.12, 18), C.hull2, new T.Matrix4().makeTranslation(p.x, 0.06, p.z));
-      const tm = new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(p.x, 0.14, p.z));
-      E.shape(new T.TorusGeometry(1.0, 0.05, 5, 24), C.cyan, tm);
-      E.bx(p.x - 0.5, p.x + 0.5, 0.12, 0.15, p.z - 0.03, p.z + 0.03, C.mag, 0.8); E.bx(p.x - 0.03, p.x + 0.03, 0.12, 0.15, p.z - 0.5, p.z + 0.5, C.mag, 0.8);
-      for (let k = 0; k < 8; k++) { const a = k / 8 * 6.2832 + 0.39; lt(p.x + Math.cos(a) * 1.1, 0.22, p.z + Math.sin(a) * 1.1, 0.07, k % 2 ? C.violet : C.cyan, 4, k / 8, 0.5); }
+      B.shape(new T.CylinderGeometry(1.15, 1.25, 0.002, 28), C.wall,  new T.Matrix4().makeTranslation(p.x, -0.0006, p.z));      // W4d-W: flush painted disc (was a 0.12 L = 1.3 H drum the walker stood inside)
+      const tm = new T.Matrix4().makeScale(1, 1, 0.03).premultiply(new T.Matrix4().makeRotationX(Math.PI / 2)).premultiply(new T.Matrix4().makeTranslation(p.x, 0, p.z));
+      E.shape(new T.TorusGeometry(1.0, 0.05, 6, 40), C.mag, tm);
+      E.bx(p.x - 0.5, p.x + 0.5, 0.0, FLAT, p.z - 0.03, p.z + 0.03, C.mag, 0.8); E.bx(p.x - 0.03, p.x + 0.03, 0.0, FLAT, p.z - 0.5, p.z + 0.5, C.mag, 0.8);
+      for (let k = 0; k < 8; k++) { const a = k / 8 * 6.2832 + 0.39; lt(p.x + Math.cos(a) * 1.1, 0.22, p.z + Math.sin(a) * 1.1, 0.07, C.mag, 4, k / 8, 0.5); }
     });
     // ── store zone (left wall), map pedestal (right wall), clerk ──
     const cz = zF - 11;
@@ -273,6 +368,7 @@ export function createStation(engine, L, opts) {
     E.bx(HW - 0.14, HW - 0.1, 0.8, 1.8, cz + 3.6 - 0.6, cz + 3.6 + 0.6, C.amber, 0.9);
     E.bx(HW - 0.15, HW - 0.1, 1.85, 1.9, cz + 3.6 - 0.7, cz + 3.6 + 0.7, C.cyan, 0.9);
     lt(HW - 0.3, 1.3, cz + 3.6, 0.1, C.amber, 4, 0.3, 0.6);
+    { const sz0 = cz - 2.8 - SH.n * SH.bay / 2, sz1 = cz - 2.8 + SH.n * SH.bay / 2; E.bx(SH.x1 - 0.012, SH.x1, SH.base - 0.004, SH.base + 0.004, sz0, sz1, C.cyan, 0.9); E.bx(SH.x0, SH.x0 + 0.012, 0.0, 0.1, sz0 - 0.02, sz0, C.violet, 0.8); E.bx(SH.x0, SH.x0 + 0.012, 0.0, 0.1, sz1, sz1 + 0.02, C.violet, 0.8); }      // B-A25: shelf rack accent edge + end posts
     B.shape(new T.CylinderGeometry(0.1, 0.13, 0.05, 10), C.hull2, new T.Matrix4().makeTranslation(3.7, 0.025, cz));
     B.shape(new T.CylinderGeometry(0.05, 0.08, 0.04, 10), C.violet, new T.Matrix4().makeTranslation(3.7, 0.07, cz), 0.8);
     E.shape(new T.TorusGeometry(0.08, 0.006, 4, 16), C.cyan, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(3.7, 0.12, cz)));
@@ -281,14 +377,14 @@ export function createStation(engine, L, opts) {
     // ── shipyard alcove (back wall): two display pads + sign; bounties screen ──
     const yx = [-2.8, 2.8], yz = zR + 3.2;
     yx.forEach((px, i) => {
-      B.shape(new T.CylinderGeometry(1.5, 1.6, 0.18, 20), C.hull2, new T.Matrix4().makeTranslation(px, 0.09, yz));
-      E.shape(new T.TorusGeometry(1.35, 0.05, 5, 28), i ? C.violet : C.cyan, new T.Matrix4().makeRotationX(Math.PI / 2).premultiply(new T.Matrix4().makeTranslation(px, 0.2, yz)));
+      B.shape(new T.CylinderGeometry(1.5, 1.6, 0.002, 32), C.wall, new T.Matrix4().makeTranslation(px, -0.0006, yz));
+      E.shape(new T.TorusGeometry(1.35, 0.05, 6, 44), C.mag, new T.Matrix4().makeScale(1, 1, 0.03).premultiply(new T.Matrix4().makeRotationX(Math.PI / 2)).premultiply(new T.Matrix4().makeTranslation(px, 0, yz)));
       B.bx(px - 1.5, px + 1.5, 0, 3.2, zR + 0.01, zR + 0.06, C.hull3);
       E.bx(px - 1.5, px + 1.5, 3.2, 3.26, zR + 0.06, zR + 0.1, C.cyan, 0.8);
-      lt(px, 0.24, yz + 1.4, 0.09, i ? C.violet : C.cyan, 4, i * 0.5, 0.5);
+      lt(px, 0.24, yz + 1.4, 0.09, C.mag, 4, i * 0.5, 0.5);
       lay.yard[i].set(px, 1.6, yz); yardHulls[i].position.copy(lay.yard[i]);
     });
-    yardSign.scale.set(5, 0.78, 1); yardSign.position.set(0, 4.4, zR + 0.12);
+    yardSign.scale.set(5, 0.78, 1); yardSign.position.set(0, 3.9, zR + 0.12);      // B-A13: clear of the back cove (starts at y 4.2)
     const qz = cz - 8;
     B.bx(HW - 0.1, HW - 0.04, 0.5, 2.5, qz - 0.95, qz + 0.95, C.hull3); E.bx(HW - 0.14, HW - 0.1, 2.5, 2.56, qz - 0.95, qz + 0.95, C.mag, 0.9);
     questMesh.scale.set(1.8, 2.0, 1); questMesh.position.set(HW - 0.16, 1.5, qz); lay.quest.set(HW - 0.16, 1.5, qz);
@@ -408,8 +504,8 @@ export function createStation(engine, L, opts) {
     // window frames (emissive)
     st.interior.windows.forEach((w) => {
       const t = 0.07;
-      if (w.nx !== 0) { const x0 = w.pos.x - (w.nx > 0 ? 0 : 0.08), x1 = x0 + 0.08; E.bx(x0, x1, w.pos.y + w.h / 2, w.pos.y + w.h / 2 + t, w.pos.z - w.w / 2 - t, w.pos.z + w.w / 2 + t, C.violet, 0.8); E.bx(x0, x1, w.pos.y - w.h / 2 - t, w.pos.y - w.h / 2, w.pos.z - w.w / 2 - t, w.pos.z + w.w / 2 + t, C.violet, 0.8); }
-      else { E.bx(-w.w / 2 - t, w.w / 2 + t, w.pos.y + w.h / 2, w.pos.y + w.h / 2 + t, zR + 0.02, zR + 0.1, C.violet, 0.8); E.bx(-w.w / 2 - t, w.w / 2 + t, w.pos.y - w.h / 2 - t, w.pos.y - w.h / 2, zR + 0.02, zR + 0.1, C.violet, 0.8); }
+      if (w.nx !== 0) { const x0 = w.pos.x - (w.nx > 0 ? 0 : 0.08), x1 = x0 + 0.08; E.bx(x0, x1, w.pos.y + w.h / 2, w.pos.y + w.h / 2 + t, w.pos.z - w.w / 2 - t, w.pos.z + w.w / 2 + t, C.mag, 0.8); E.bx(x0, x1, w.pos.y - w.h / 2 - t, w.pos.y - w.h / 2, w.pos.z - w.w / 2 - t, w.pos.z + w.w / 2 + t, C.mag, 0.8); }
+      else { E.bx(-w.w / 2 - t, w.w / 2 + t, w.pos.y + w.h / 2, w.pos.y + w.h / 2 + t, zR + 0.02, zR + 0.1, C.mag, 0.8); E.bx(-w.w / 2 - t, w.w / 2 + t, w.pos.y - w.h / 2 - t, w.pos.y - w.h / 2, zR + 0.02, zR + 0.1, C.mag, 0.8); }
     });
     const sg = new T.BufferGeometry(); sg.setAttribute('position', new T.Float32BufferAttribute(sp, 3)); sg.setAttribute('uv', new T.Float32BufferAttribute(su, 2)); sg.computeBoundingSphere();
     // sign backlight halo lights
@@ -459,7 +555,7 @@ export function createStation(engine, L, opts) {
     }
     // place the store against the left wall, glass front facing +x
     ss.group.scale.setScalar(STORE_S); ss.group.rotation.set(0, Math.PI / 2, 0);
-    ss.group.position.set(-HW + (STORE_DIMS.compact.halfD + 0.8) * STORE_S, 0, cz); ss.group.updateMatrix(); ss.group.updateMatrixWorld(true);
+    ss.group.position.set(-HW + (STORE_DIMS.compact.halfD + 0.8) * STORE_S, -STORE_DIMS.floorY * STORE_S, cz); ss.group.updateMatrix(); ss.group.updateMatrixWorld(true);      // W4d-W: the store floor top (floorY units) sits ON the deck, it stood 0.19 H above it
     ss.interior.setMatrix(ss.group.matrix, STORE_S);
     ss.crowd.frame = ss.group.matrixWorld;                       // NPC .pos come out in WORLD space
     // push the store's walls / shelves into the deck colliders (station-local L, axis aligned: the yaw is 90 degrees)
@@ -468,7 +564,7 @@ export function createStation(engine, L, opts) {
     // Q14b POKEMANS CVS: right wall beside the trade terminal, windows facing -x into the hangar
     if (!cvp) { cvp = createCvsProp(T, ss.assets); group.add(cvp.group); st.interior.cvs = { id: 'station-cvs', name: 'POKEMANS CVS', pos: new T.Vector3(), reviveWin: new T.Vector3(), healWin: new T.Vector3(), radius: 0, localRevive: new T.Vector3(), localHeal: new T.Vector3() }; }
     cvp.group.scale.setScalar(STORE_S); cvp.group.rotation.set(0, -Math.PI / 2, 0);
-    cvp.group.position.set(HW - 0.08 - 2.85 * STORE_S, 0, cz - 2.0); cvp.group.updateMatrix(); cvp.group.updateMatrixWorld(true);
+    cvp.group.position.set(HW - 0.08 - 2.85 * STORE_S, -0.2 * STORE_S, cz - 2.0); cvp.group.updateMatrix(); cvp.group.updateMatrixWorld(true);
     transformBoxes(T, cvp.walls.filter((w) => w.name !== 'floorInside'), cvp.group.matrix).forEach((w) => st.deck.walls.push({ name: 'cvs-' + w.name, min: w.min, max: w.max, field: false }));
     st.interior.cvs.localRevive.copy(cvp.reviveLocal).applyMatrix4(cvp.group.matrix); st.interior.cvs.localRevive.y = 0;
     st.interior.cvs.localHeal.copy(cvp.healLocal).applyMatrix4(cvp.group.matrix); st.interior.cvs.localHeal.y = 0;
@@ -503,6 +599,8 @@ export function createStation(engine, L, opts) {
     const spots = [[3.9, zF - 4.5, -1, 0.3], [-1.2, zF - 18, 1, 0.2], [0.9, zR + 3.5, 0, 1]];
     st.interior.npcs.forEach((n, i) => { n.localPos.set(spots[i][0], 0, spots[i][1]); placeHuman(n.human, spots[i][0], spots[i][1], spots[i][2], spots[i][3]); });
     lay.ped.set(3.2, 0, cz);
+    shelfBank.layout(cz - 2.8);      // B-A25: rack against the left wall just aft of the store (clear of the pads at x +-1.7 r 1.25)
+    st.deck.walls.push({ name: 'shelf-rack', min: new T.Vector3(SH.x0, 0, shelfBank.z0), max: new T.Vector3(SH.x1, SH.base + SH.box, shelfBank.z1), field: false });
   }
 
   // push local layout to world-space live objects
@@ -557,9 +655,11 @@ export function createStation(engine, L, opts) {
     const p = padLocal[Math.max(0, Math.min(3, i | 0))] || padLocal[0], px = p.x, pz = p.z, c = MOUTH_HH;
     const pts = dock
       ? [[0, c, zF + 60], [0, c, zF + 36], [0, c, zF + 16], [0, c, zF + 4], [0, c - 0.1, zF - 3], [px * 0.5, c - 0.4, pz + 7], [px, 1.5, pz + 3], [px, 0.7, pz + 0.3], [px, p.y, pz]]
-      : [[px, p.y, pz], [px, 0.7, pz + 0.1], [px, 1.5, pz + 2.5], [px * 0.5, c - 0.4, pz + 7], [0, c - 0.1, zF - 3], [0, c, zF + 4], [0, c, zF + 24], [0, c, zF + 60], [0, c, zF + 120]];
+      : [[px, p.y, pz], [px, 0.7, pz + 0.1], [px, 1.5, pz + 2.5], [px * 0.5, c - 0.4, pz + 7], [0, c - 0.1, zF - 3], [0, c, zF + 4], [0, c, zF + 24]];
     const curve = new T.CatmullRomCurve3(pts.map((q) => new T.Vector3(q[0], q[1], q[2])), false, 'centripetal');
-    return curve.getSpacedPoints(dock ? 56 : 64).map((q) => q.applyMatrix4(group.matrixWorld));
+    const out = curve.getSpacedPoints(dock ? 56 : 64);
+    if (!dock) { const zEnd = Math.max(3 * zF, zF + 120); for (let k = 1; k <= 12; k++) out.push(new T.Vector3(0, c, zF + 24 + (zEnd - zF - 24) * k / 12)); }      // B-A25: straight lane out to 3 station half-lengths from the centre (zF = the half-length)
+    return out.map((q) => q.applyMatrix4(group.matrixWorld));
   };
   st.dockPath = (i) => { group.updateMatrixWorld(true); return padPts(i, true); };
   st.launchPath = (i) => { group.updateMatrixWorld(true); return padPts(i, false); };

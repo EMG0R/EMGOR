@@ -95,3 +95,30 @@ export function iconGrid(rec) {
   }
   return fin;
 }
+
+// ── P03 per-planet completion ──
+// pf.dex.rosters[planetLabel] = { n, ids[] } is written when a wild of that planet is first met (roster = pokemans-gen planetRoster); pf.dexDone = [planetLabel] once the 100 % reward was paid.
+export const DEX_REWARD = 300;
+export function noteRoster(pf, planet, roster) {
+  if (!pf.dex || typeof pf.dex !== 'object') pf.dex = { seen: {} };
+  if (!pf.dex.rosters || typeof pf.dex.rosters !== 'object') pf.dex.rosters = {};
+  const k = String(planet); if (pf.dex.rosters[k] && pf.dex.rosters[k].n === roster.length) return false;
+  pf.dex.rosters[k] = { n: roster.length, ids: roster.map((s) => s.id) }; return true;
+}
+// pure: ids = the planet's roster ids, caughtIds = every caught species id -> { caught, total, pct (0..100), done }
+export function completion(ids, caughtIds) {
+  const have = new Set(caughtIds || []), total = (ids || []).length; let caught = 0;
+  for (let i = 0; i < total; i++) if (have.has(ids[i])) caught++;
+  return { caught, total, pct: total ? Math.floor(caught * 100 / total) : 0, done: total > 0 && caught === total };
+}
+export const caughtIds = (pf) => (pf.pokemans || []).filter((m) => m && m.sp).map((m) => m.sp.id);
+export function planetProgress(pf, planet) {
+  const ro = pf.dex && pf.dex.rosters && pf.dex.rosters[String(planet)]; return ro ? completion(ro.ids, caughtIds(pf)) : null;
+}
+// planets that reached 100 % and were not paid yet; marks them in pf.dexDone (default []), so a planet pays exactly once
+export function claimDone(pf) {
+  if (!Array.isArray(pf.dexDone)) pf.dexDone = [];
+  const out = [], ro = (pf.dex && pf.dex.rosters) || {}, have = caughtIds(pf);
+  for (const k in ro) { if (pf.dexDone.indexOf(k) >= 0) continue; if (completion(ro[k].ids, have).done) { pf.dexDone.push(k); out.push(k); } }
+  return out;
+}

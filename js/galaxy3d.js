@@ -13,6 +13,7 @@
 
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import * as GL from './galaxy-layout.js';
+import * as PAL from './galaxy-pal.js';
 
 (function () {
     'use strict';
@@ -71,18 +72,7 @@ import * as GL from './galaxy-layout.js';
     // table values verbatim. The accent is reserved for bioluminescence,
     // signs, creature markings. A node rolls its family from its id (uniform
     // over ten, same roll as before cdcc583); children inherit the family.
-    var PALETTES = [
-        { name: 'coral-sea',   ramp: [0x70271A, 0xD96D5A, 0xE78873, 0xF4A28C, 0xFDECE8], sea: 0x2E8C8C, atmo: 0x7DE8F0, acc: 0xFFE3C8 },
-        { name: 'gilded',      ramp: [0x523C15, 0xB7852F, 0xD09F3D, 0xE8B84B, 0xF6E5BC], sea: 0x6D4FA3, atmo: 0xF26BD8, acc: 0xFFE9A8 },
-        { name: 'mint-rose',   ramp: [0x255C47, 0x5FBF9A, 0x7FD3B0, 0x9FE6C5, 0xEBFAF3], sea: 0xB5496B, atmo: 0xFFA7C4, acc: 0xEAFFF2 },
-        { name: 'tide-fire',   ramp: [0x502917, 0xB25A33, 0xC97241, 0xE08B4F, 0xF3D2BB], sea: 0x2FB3A8, atmo: 0x63F2DC, acc: 0xFFC894 },
-        { name: 'lav-heath',   ramp: [0x3C2960, 0x8B6FC2, 0xA28AD3, 0xB9A5E3, 0xF0ECF9], sea: 0x7FA893, atmo: 0xD9B8FF, acc: 0xF2E8FF },
-        { name: 'ember-ice',   ramp: [0x49131F, 0xA32B44, 0xBD3850, 0xD6455C, 0xEDADB8], sea: 0x3E6C99, atmo: 0xA8D8FF, acc: 0xFF9AA8 },
-        { name: 'absinthe',    ramp: [0x404F1A, 0x8FB03A, 0xAAC84D, 0xC4E060, 0xECF5CB], sea: 0x7A4A8C, atmo: 0xE0A8F2, acc: 0xF4FFB8 },
-        { name: 'orchard',     ramp: [0x743B1B, 0xDB8E63, 0xE6A379, 0xF2B98F, 0xFCF1E8], sea: 0x2F8C66, atmo: 0x8FF2C2, acc: 0xFFE0C2 },
-        { name: 'dune-sky',    ramp: [0x5C4321, 0xC29455, 0xD3AA72, 0xE3C08F, 0xFAF4EB], sea: 0x3573B5, atmo: 0x7FB8FF, acc: 0xFFEFC4 },
-        { name: 'rose-quartz', ramp: [0x672A3E, 0xC97A94, 0xD991A6, 0xE8A8B8, 0xFAEBEF], sea: 0x5C6FA8, atmo: 0x93A8F2, acc: 0xFFD8E8 }
-    ];
+    var PALETTES = PAL.PALETTES;
 
     // one consistent, fixed world-space light direction for every planet
     // shader — stylized in-shader lighting, deliberately NOT physical.
@@ -100,6 +90,7 @@ import * as GL from './galaxy-layout.js';
     var W = 0, H = 0, DPR = 1;
     // perf rev 17 (ship-perf.js quality manager hooks)
     var dprCap = 2;                      // renderer pixel-ratio cap, set via engine.setPixelRatioCap
+    var probe = null;   // H03 perf probe (tools/test-browser.mjs --perf): { gpu: [ms per composer.render], passes: [{name, calls, tris}] } while on, else null
     var dynRes = 1, gpuExt = null, gpuPend = [], gpuRing = [], gpuFrames = 0, gpuUp = 0, lastLookOn = false;   // F7 governor state
     var bloomOn = true, bloomScale = 1;  // engine.setBloom
     var starN = 0, dustN = 0, starDust = null;
@@ -163,13 +154,11 @@ import * as GL from './galaxy-layout.js';
     // ─── locked color + identity seeding ───────────────────────
     // Palette selection is deterministic but fully independent per node —
     // every body (top-level or deeply nested) rolls its own palette family
-    // from its own id, completely decoupled from its parent's. Per Emory's
-    // note: max variety, no family relationship between a system and its
-    // sub-bodies.
+    // from its own id; a child of a planet INHERITS the parent's family and
+    // re-rolls hue/lightness inside it (D2, 2026-12-27, pending owner eye).
     function familyIndexFor(node) {
         if (node._famIdx !== undefined) return node._famIdx;
-        var rng = mulberry32(hash32(node.id + '::family'));
-        var idx = Math.floor(rng() * PALETTES.length);
+        var idx = node.parentNode && node.parentNode.parentNode ? PAL.identityFor(node).famIdx : PAL.familyIndexForId(node.id);      // D2: a child inherits its parent's family; a top-level planet rolls its own
         node._famIdx = idx;
         return idx;
     }
@@ -195,7 +184,8 @@ import * as GL from './galaxy-layout.js';
         // per-node tint stream (own id) — inherits the FAMILY, re-rolls
         // the exact hues, per the coherent-but-distinct subsystem rule.
         var crng = mulberry32(hash32(node.id + '::tint'));
-        var dh = (crng() - 0.5) * 0.05, dl = (crng() - 0.5) * 0.08, ramp = [], ri, ro = { h: 0, s: 0, l: 0 };
+        var idn = PAL.identityFor(node), dh = idn.dh, dl = idn.dl, ramp = [], ri, ro = { h: 0, s: 0, l: 0 };      // D2: top-level = the old own-id wobble; child = parent's wobble re-rolled >= 9 deg
+        crng(); crng();      // keep the stream position (the sea / atmo / acc jitters below read on from the old two draws)
         for (ri = 0; ri < 5; ri++) {      // one shared hue / lightness wobble so the ramp stays one ramp
             var rc = new THREE.Color(fam.ramp[ri]); rc.getHSL(ro);
             rc.setHSL(((ro.h + dh) % 1 + 1) % 1, ro.s, clamp(ro.l + dl, 0.05, 0.95)); ramp.push(rc);
@@ -2038,7 +2028,7 @@ import * as GL from './galaxy-layout.js';
 
     // F7 frame governor (landed look only): GPU time of composer.render() via EXT_disjoint_timer_query_webgl2; every 90 frames, p95 > 7 ms drops the
     // resolution one 0.125 step (floor: DPR 1), p95 comfortably low raises it again. Cost scales ~ with pixels, so the up-step is predicted from the measurement.
-    function govRender() {
+    function govRender(gov) {
         if (gpuExt === null) { var _g = renderer.getContext(); gpuExt = (_g.getExtension && _g.getExtension('EXT_disjoint_timer_query_webgl2')) || false; }
         if (!gpuExt) { composer.render(); return; }
         var gl = renderer.getContext(), q = gl.createQuery();
@@ -2047,10 +2037,10 @@ import * as GL from './galaxy-layout.js';
             var qq = gpuPend[0];
             if (gl.getParameter(gpuExt.GPU_DISJOINT_EXT)) { gpuPend.forEach(function (x) { gl.deleteQuery(x); }); gpuPend.length = 0; break; }
             if (!gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE)) break;
-            gpuRing.push(gl.getQueryParameter(qq, gl.QUERY_RESULT) / 1e6); gl.deleteQuery(qq); gpuPend.shift();
+            var _ms = gl.getQueryParameter(qq, gl.QUERY_RESULT) / 1e6; if (gov) gpuRing.push(_ms); if (probe) probe.gpu.push(_ms); gl.deleteQuery(qq); gpuPend.shift();
         }
         if (gpuPend.length > 8) { gl.deleteQuery(gpuPend.shift()); }
-        if (gpuRing.length >= 90) {
+        if (gov && gpuRing.length >= 90) {
             var a = gpuRing.slice().sort(function (x, y) { return x - y; }), p95 = a[Math.floor(a.length * 0.95)]; gpuRing.length = 0;
             var base = Math.max(1, Math.min(window.devicePixelRatio || 1, 2, dprCap)), dmin = 1 / base, nd = dynRes;
             if (p95 > 7 && dynRes > dmin + 1e-3) { nd = Math.max(dmin, dynRes - 0.125); gpuUp = 0; }
@@ -2291,8 +2281,9 @@ import * as GL from './galaxy-layout.js';
         if (_tm !== lookTm) { lookTm = _tm; renderer.toneMapping = _tm ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = _tm ? 1.0 : 1.15; }
         if (lookTm) renderer.toneMappingExposure = 1.0 - 0.4 * lookNight * lookAmt;   // A14: night reads as night
         var _lon = lookAmt > 0.02; if (_lon !== lastLookOn) { lastLookOn = _lon; applyBloomSize(); if (!_lon && dynRes !== 1) { dynRes = 1; gpuRing.length = 0; resize(); } }
-        if (composer && bloomOn) {
-            if (_lon) govRender(); else composer.render();
+        if (window.EMGOR_NORENDER) { /* headless tests (tools/test-browser.mjs): sim runs, draw skipped */ }
+        else if (composer && bloomOn) {
+            if (_lon || probe) govRender(_lon); else composer.render();   // H03: probe = measurement-only GPU timer outside the landed look (no governor)
         }
         else renderer.render(scene, camera);
         if (_fo) {
@@ -2632,6 +2623,7 @@ import * as GL from './galaxy-layout.js';
             disposeBody: disposeBody,
             setPilot: setPilot,
             setClock: function (fn) { clockFn = typeof fn === 'function' ? fn : null; },
+            spinLag: function (v) { if (v !== undefined) spinLag = +v || 0; return spinLag; },      // harness (ship-subplanet-tests): the terrain spin lag a piloting session accrues (intended); read before a visit, write back after it to compare the galaxy view at an equal spin phase
             focusNode: focusNode,
             openOverlay: function (node) { openOverlay(node); },
             nearestSystem: nearestSystem,
@@ -2654,6 +2646,19 @@ import * as GL from './galaxy-layout.js';
                 applyBloomSize();
             },
             get bloom() { return { on: bloomOn, scale: bloomScale }; },
+            // H03: measurement only. perfProbe(true) starts the GPU timer around composer.render() in every look (the governor still only acts landed) and wraps each
+            // composer pass to record its draw calls / triangles; perfProbe(false) restores the passes. Returns the live probe object (null when off or no composer).
+            perfProbe: function (on) {
+                if (!on) { if (probe) probe.passes.forEach(function (p) { p.pass.render = p.orig; }); probe = null; return null; }
+                if (probe || !composer) return probe;
+                var inf = renderer.info; probe = { gpu: [], ext: false, passes: [] };
+                composer.passes.forEach(function (ps) {
+                    var rec = { name: (ps.constructor && ps.constructor.name) || 'pass', enabled: false, calls: 0, tris: 0, pass: ps, orig: ps.render }; probe.passes.push(rec);
+                    ps.render = function () { var c0 = inf.render.calls, t0 = inf.render.triangles; rec.orig.apply(ps, arguments); rec.calls = inf.render.calls - c0; rec.tris = inf.render.triangles - t0; rec.enabled = ps.enabled; };
+                });
+                return probe;
+            },
+            get probeExt() { return gpuExt === null ? null : !!gpuExt; },
             get dynRes() { return dynRes; }, set dynRes(v) { dynRes = Math.max(0.5, Math.min(1, +v || 1)); resize(); },
             setLook: function (a, focus, night) { lookAmt = Math.max(0, Math.min(1, +a || 0)); lookStamp = performance.now(); if (focus > 0) lookFocus = focus; lookNight = Math.max(0, Math.min(1, +night || 0)); },
             get look() { return lookAmt; },

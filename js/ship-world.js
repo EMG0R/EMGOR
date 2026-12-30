@@ -60,7 +60,7 @@ const WT = 0.5, FY = 0.22;              // wall thickness, floor standing height
 function hashStr(s) { let h = 2166136261; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 function mulberry(a) { a |= 0; return function () { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-import { softMat, glowMat, unlitMat, mixHex, rboxEmit, TONES, bevelTemplate, bevelRadius, boxKind, softNormal } from './ship-look.js';
+import { softMat, roofMat, roofAttrs, roofStep, glowMat, unlitMat, mixHex, rboxEmit, TONES, bevelTemplate, bevelRadius, boxKind, softNormal } from './ship-look.js';
 export { rboxEmit };      // the one rounded-box generator lives in ship-look.js; ship-village imports it from here
 
 // ── non-indexed box soup with vertex colours + normals (flat boxes, rounded boxes, cylinders / capsules) ──
@@ -151,6 +151,7 @@ function makeSoup(T, geoMin) {
 export function makeLitMaterial(T, ps) { return softMat(T, ps); }      // ship-look.js: the one lit material (planet light rig + soft toon ramp)
 
 // ── layout plan for a store of W x D x H metres (all store-local metres, front +Z). Planet stores are PD (64x40x15, ~2.5x the old floor area); the station store is CD (the old 40x26 footprint, same look). ──
+const DOOR_H_STATION = 2.4 * 1.75;      // D3: the compact (station) store door + glass front is 2.4 H tall (was H/2 = 6 m = 3.4 H)
 function makeDims(W, D, H) {
   const HW = W / 2, HD = D / 2, P = 5.6;                     // P = lane pitch: 1.6 m gondola + 4 m aisle (2.3 human heights)
   const xs = -HW + 3.2, nL = Math.floor((HW - 5.5 - xs) / P) + 1, lanes = [], gondolas = [];
@@ -159,11 +160,12 @@ function makeDims(W, D, H) {
   const gz0 = -HD + 5.8, gz1 = HD - 12.5, zN = -HD + 4.0, zS = gz1 + 2.4, cX = W * 0.1625, cZ = HD - 4.2;
   const la = lanes[1], lb = lanes[Math.min(3, nL - 2)];
   const racks = []; for (let i = 0; i < 6; i++) racks.push([lanes[1 + (i >> 1)] - 1.3, gz0 + (gz1 - gz0) * (i % 2 ? 0.75 : 0.25)]);
-  return { W, D, H, HW, HD, P, lanes, gondolas, gz0, gz1, zN, zS, cX, cZ, qx: lanes[nL - 1], racks, guard: [{ x: la, z: zS }, { x: la, z: zN }, { x: lb, z: zN }, { x: lb, z: zS }], gh: Math.min(7, H * 0.5), signW: Math.round(W * 0.5), signH: Math.round(W * 0.5) / 4.57,
+  return { W, D, H, HW, HD, P, lanes, gondolas, gz0, gz1, zN, zS, cX, cZ, qx: lanes[nL - 1], racks, guard: [{ x: la, z: zS }, { x: la, z: zN }, { x: lb, z: zN }, { x: lb, z: zS }], gh: DOOR_H_STATION, signW: Math.round(W * 0.5), signH: Math.round(W * 0.5) / 4.57,
     sg: { sY: H + 1.0 + Math.round(W * 0.5) / 4.57 / 2, sZ: HD + 0.5, tx: -HW + 3.5, tz: HD + 4.4, tcy: H + 6, tw: 7.0, th: 5.6 }, gl: { DW: 2.9, pier: 1.4, y0: 1.1 }, clerkDz: -2.4, custDz: 2.1, queueDz: 1.9, counterR: 4.5 };
 }
 // Q60 human-scaled planet store (store-local unit = 1 m, a 1.75 m human = 1 H). 2026-11-25 plush pass: door 1.0 H wide x 1.6 H tall, ceiling 2.8 H inside / 3.1 H roof, counter 0.6 H, shelves 0.6-1.2 H in 3 tiers, aisles 1.0 H, sign board 0.6 H.
 const HM = 1.75;
+const ROOF_T = 0.9, ROOF_OH = 0.5, ROOF_OH_C = 0.3, CORNER_R = 0.55;      // A3 (W2-W): soft roof slab 0.9 m (0.5 H) thick, R 0.45 m; overhang 0.5 m each side (7/11, Burger: ship-foot CONTAIN_EDGE is tuned to it; CVS 0.3 m); wall corners are R 0.55 m (0.31 H) columns
 function makeDimsH(W, D) {
   // 2026-11-27 (world3): ceiling 4.2 H, door 1.4 x 2.4 H, aisle 1.6 H (lane pitch = aisle + 1 m gondola), at most 4 lanes (3 gondolas)
   const H = 4.2 * HM, HW = W / 2, HD = D / 2, P = 1.6 * HM + 1.0, xs = -HW + 2.4, lanes = [], gondolas = [];
@@ -175,7 +177,7 @@ function makeDimsH(W, D) {
   const la = lanes[1], lb = lanes[Math.min(3, nL - 2)], sw = 8.0, sh = sw / 4.57;
   return { human: true, W, D, H, HW, HD, P, lanes, gondolas, gz0, gz1, zN, zS, cX, cZ, qx: lanes[nL - 1], racks, guard: [{ x: la, z: zS }, { x: la, z: zN }, { x: lb, z: zN }, { x: lb, z: zS }],
     gh: 2.4 * HM, DW: 0.7 * HM, signW: sw, signH: sh, apronZ1: HD + 4.4, parkZ1: HD + 10.9,      // apronZ1 / parkZ1: where the apron and the parking slabs end (store-local), the pad offset (storeMatrix) reads parkZ1
-    sg: { sY: H + 0.2 + 0.5 + 0.25 + sh / 2, sZ: HD + 0.42, tx: 0, tz: 0, tcy: 0, tw: 0, th: 0 }, gl: { DW: 0.7 * HM, pier: 1.0, y0: 0.8 }, clerkDz: -0.95, custDz: 1.3, queueDz: 1.3, counterR: 3.2 };
+    sg: { sY: H + 0.2 + ROOF_T + 0.25 + sh / 2, sZ: HD + 0.42, tx: 0, tz: 0, tcy: 0, tw: 0, th: 0 }, gl: { DW: 0.7 * HM, pier: 1.0, y0: 0.8 }, clerkDz: -0.95, custDz: 1.3, queueDz: 1.3, counterR: 3.2 };
 }
 const PD = makeDimsH(20, 18), CD = makeDims(40, 26, 12);
 const ITEM_COLORS = TONES.stock;      // ship-look.js: stock on the shelves is the ramp + the accent, nothing else
@@ -187,23 +189,25 @@ function buildStoreGeoms(T, opts) {
   opts = opts || {};
   const d = opts.dims || PD, { W, D, H, HW, HD } = d;
   const B = makeSoup(T, 0.6), E = makeSoup(T, 0.6), walls = [], aisles = [];      // the compact (station) store is modelled at ~2.3x the planet store: bevel geometry only on its big pieces
-  const { wall: WALL, trim: TRIM, dark: DARK, floor: FLOOR, shelf: SHELF, shelfD: SHELFD, chrome: CHROME } = TONES, RED = SEVEN.RED;
+  // 2026-12-27 (W2-W, A3): the station 7/11 is two materials + ONE accent too: wall tone, floor tone, the palette accent. Every older tone name aliases one of the three (shadowing the module constants).
+  const WALL = TONES.wall, MB = TONES.floor, ACC = TONES.accent, TRIM = WALL, DARK = MB, FLOOR = MB, SHELF = MB, SHELFD = MB, CHROME = MB, RED = ACC;
+  const PLUM = MB, ASPHALT = MB, ASPHALT2 = MB, TILE = MB, CRATE = ACC, SEVEN = { ORANGE: ACC, GREEN: ACC, RED: ACC }, pal = stockPalette();
   const rec = (list, name, w, h, dd, cx, y0, cz) => list.push({ name, min: [cx - w / 2, y0, cz - dd / 2], max: [cx + w / 2, y0 + h, cz + dd / 2] });
   const wall = (name, w, h, dd, cx, y0, cz, hex, rad) => { if (rad) B.rbox(w, h, dd, cx, y0, cz, hex, rad); else B.box(w, h, dd, cx, y0, cz, hex); rec(walls, name, w, h, dd, cx, y0, cz); };
   const aisle = (name, w, h, dd, cx, y0, cz) => rec(aisles, name, w, h, dd, cx, y0, cz);
-  let ci = 0; const nextCol = () => ITEM_COLORS[(ci++ * 7 + 3) % ITEM_COLORS.length];
+  let ci = 0; const nextCol = () => pal[(ci++ * 7 + 3) % pal.length];
   const gh = d.gh, top = H + 0.2;
 
   // slab + foundation + tile floor (+ two lit strips along the cross aisles)
   B.rbox(W + 1.6, 3.2, D + 1.6, 0, -3.0, 0, ASPHALT, 0.9, 0, 1, 1); B.rbox(W + 1.6, 0.5, D + 1.6, 0, -0.3, 0, FLOOR, 0.24, 0, 1, 1); B.box(W - 1, 0.02, D - 1, 0, 0.2, 0, TILE);
-  E.box(W - 4, 0.02, 0.2, 0, 0.22, d.zS, TONES.trim, 0, 0.7); E.box(W - 4, 0.02, 0.2, 0, 0.22, d.zN, TONES.trim, 0, 0.7);
+  E.box(W - 4, 0.02, 0.2, 0, 0.22, d.zS, WALL, 0, 0.7); E.box(W - 4, 0.02, 0.2, 0, 0.22, d.zN, WALL, 0, 0.7);
   // white shell
   wall('back', W, H, WT, 0, 0.2, -HD + WT / 2, WALL);
   wall('wallL', WT, H, D, -HW + WT / 2, 0.2, 0, WALL); wall('wallR', WT, H, D, HW - WT / 2, 0.2, 0, WALL);
   wall('roof', W + 1.2, 0.8, D + 1.2, 0, top, 0, TRIM, 0.39);                                    // roof, rounded eaves
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.pillar(0.85, H + 0.5, sx * (HW + 0.02), 0.2, sz * (HD + 0.02), WALL, null, 16);   // round corner columns: no 90 degree outer corners
   // stripe band under the roofline, all four sides: orange / green / red
-  const bh = H * 0.07, bands = [SEVEN.ORANGE, SEVEN.GREEN, SEVEN.RED];
+  const bh = H * 0.07, bands = [ACC];      // ONE accent band
   bands.forEach((c, i) => { const y0 = top - bh * (i + 1);
     B.box(W + 0.2, bh, 0.2, 0, y0, HD, c); B.box(W + 0.2, bh, 0.2, 0, y0, -HD, c); B.box(0.2, bh, D + 0.2, -HW, y0, 0, c); B.box(0.2, bh, D + 0.2, HW, y0, 0, c); });
   // front: piers | glass (sill + mullions) | centre door | glass | lintel
@@ -215,7 +219,7 @@ function buildStoreGeoms(T, opts) {
   for (const sg of [-1, 1]) for (let i = 0; i <= nm; i++) B.box(0.22, gh - 0.9, 0.4, sg * (DW + gw * i / nm), 1.1, HD - 0.25, CHROME);
   rec(walls, 'glass', gw, gh - 0.9, 0.2, -(DW + gw / 2), 1.1, HD - 0.2); rec(walls, 'glassR', gw, gh - 0.9, 0.2, DW + gw / 2, 1.1, HD - 0.2);
   for (const sg of [-1, 1]) B.box(0.3, gh, 0.5, sg * DW, 0.2, HD - 0.25, CHROME);                  // door posts
-  E.box(4.4, 0.04, 2.0, 0, 0.22, HD - 1.3, TONES.glow, 0, 0.5);                                       // lit door mat
+  E.box(4.4, 0.04, 2.0, 0, 0.22, HD - 1.3, ACC, 0, 0.5);                                       // lit door mat
   E.box(1.4, 0.4, 0.1, 0, gh - 0.5, HD - 0.05, RED, 0, 0.9);                                    // OPEN light over the door
   // facade sign on the roof (white board, red neon frame; the lettering plane is A.signGeo) + roof gear
   const sw = d.signW, sh = d.signH, sy = H + 1.0;
@@ -230,19 +234,19 @@ function buildStoreGeoms(T, opts) {
   E.box(7.6, 0.2, 0.2, tx, th + 2.9, tz + 0.5, RED); E.box(7.6, 0.2, 0.2, tx, th - 3.1, tz + 0.5, RED);
   rec(walls, 'tower', 1.2, th, 1.2, tx, 0.2, tz);
   // ceiling: panels + 4 long beams
-  for (let x = -W / 2 + 4; x < W / 2 - 2; x += 8) for (let z = -D / 2 + 4; z < D / 2 - 2; z += 8) E.box(3.6, 0.1, 2.6, x, top - 0.12, z, TONES.glow, 0, 0.95, 4 | 3 | 48);
+  for (let x = -W / 2 + 4; x < W / 2 - 2; x += 8) for (let z = -D / 2 + 4; z < D / 2 - 2; z += 8) E.box(3.6, 0.1, 2.6, x, top - 0.12, z, ACC, 0, 0.95, 4 | 3 | 48);
   for (let k = -1.5; k <= 1.5; k++) B.box(0.5, 0.6, D - 1, k * W / 4, top - 0.6, 0, SHELFD);
   // back wall: fridge doors (glass, lit, 2 rows of colourful stock)
   const nF = Math.floor((W - 6) / 4);
   for (let f = 0; f < nF; f++) {
     const fx = (f - (nF - 1) / 2) * 4.0, fzc = -HD + WT + 0.8;
     B.box(3.85, 5.4, 1.6, fx, 0.2, fzc, PLUM);
-    E.box(3.4, 4.6, 0.08, fx, 0.55, fzc + 0.82, TONES.sky, 0, 0.4);
+    E.box(3.4, 4.6, 0.08, fx, 0.55, fzc + 0.82, ACC, 0, 0.4);
     for (let r = 0; r < 2; r++) E.box(3.0, 1.0, 0.12, fx, 1.0 + r * 2.0, fzc + 0.9, nextCol(), 0, 0.85);
-    E.box(3.4, 0.14, 0.1, fx, 5.3, fzc + 0.86, TONES.glow);
+    E.box(3.4, 0.14, 0.1, fx, 5.3, fzc + 0.86, ACC);
   }
   aisle('fridges', nF * 4 - 0.15, 5.4, 1.6, 0, 0.2, -HD + WT + 0.8);
-  E.box(W - 3, 6.0, 0.08, 0, 6.2, -HD + WT + 0.05, TONES.glow, 0, 0.3);                                 // glow above the fridges
+  E.box(W - 3, 6.0, 0.08, 0, 6.2, -HD + WT + 0.05, ACC, 0, 0.3);                                 // glow above the fridges
   // wall shelves along the left wall: 3 levels of stock
   const wl = HD - 8 - (-HD + 4), wz = (HD - 8 + -HD + 4) / 2, nb = Math.floor(wl / 3);
   for (let l = 0; l < 3; l++) {
@@ -252,7 +256,7 @@ function buildStoreGeoms(T, opts) {
   B.box(0.2, 2.4, wl, -HW + WT + 0.1, 0.2, wz, SHELFD); aisle('shelvesL', 1.2, 2.4, wl, -HW + WT + 0.6, 0.2, wz);
   // gondolas: double-sided, 3 levels, stock blocks per side; aisles between them are 4 m (2.3 humans)
   const len = d.gz1 - d.gz0, gzc = (d.gz0 + d.gz1) / 2, nBlk = Math.max(2, Math.floor(len / 3.4)), bl = len / nBlk - 0.4;
-  const tints = [TONES.trim, TONES.accent, TONES.accent];
+  const tints = [WALL, ACC, ACC];
   d.gondolas.forEach((gx, gi) => {
     B.box(0.12, 2.2, len, gx, 0.2, gzc, SHELFD); B.box(1.7, 0.2, len, gx, 0.2, gzc, SHELFD);
     for (let l = 0; l < 3; l++) {
@@ -266,32 +270,32 @@ function buildStoreGeoms(T, opts) {
   // cashier counter (customer side z+) with till, candy rack, hot-dog roller; stock wall behind the clerk
   const cX = d.cX, cZ = d.cZ;
   B.box(6.0, 1.3, 1.8, cX, 0.2, cZ, WALL); B.box(6.0, 0.3, 1.82, cX, 0.7, cZ + 0.005, SEVEN.ORANGE); B.box(6.6, 0.12, 2.2, cX, 1.5, cZ, DARK);
-  B.box(0.9, 0.4, 0.7, cX - 2.1, 1.62, cZ - 0.2, PLUM); E.box(0.7, 0.04, 0.5, cX - 2.1, 2.02, cZ - 0.25, TONES.glow); B.box(1.4, 0.4, 0.8, cX + 0.1, 1.62, cZ, PLUM);
+  B.box(0.9, 0.4, 0.7, cX - 2.1, 1.62, cZ - 0.2, PLUM); E.box(0.7, 0.04, 0.5, cX - 2.1, 2.02, cZ - 0.25, ACC); B.box(1.4, 0.4, 0.8, cX + 0.1, 1.62, cZ, PLUM);
   for (let k = 0; k < 4; k++) E.box(0.5, 0.7, 0.4, cX + 1.4 + k * 0.4, 1.62, cZ + 0.2, nextCol(), 0, 0.85);
-  for (let k = 0; k < 3; k++) E.box(1.0, 0.16, 0.16, cX - 0.9, 1.9 + k * 0.2, cZ + 0.6, TONES.accent, 0, 0.8);
+  for (let k = 0; k < 3; k++) E.box(1.0, 0.16, 0.16, cX - 0.9, 1.9 + k * 0.2, cZ + 0.6, ACC, 0, 0.8);
   aisle('counter', 6.6, 1.6, 2.2, cX, 0.2, cZ);
   B.box(6.0, 2.6, 0.4, cX, 0.2, cZ - 4.1, SHELFD); for (let k = 0; k < 6; k++) E.box(0.8, 0.5, 0.1, cX - 2.4 + k * 0.95, 0.9 + (k % 3) * 0.6, cZ - 3.85, nextCol(), 0, 0.85);
   // slurpee machine (4 swirling tanks) and coffee station on the right wall
   const sz = d.zS - 3, cz2 = d.gz0 + 2.4, rx = HW - WT - 1.3;
   B.box(2.2, 1.6, 4.2, rx, 0.2, sz, PLUM);
-  [TONES.sky, TONES.accent, TONES.hi, TONES.glow].forEach((c, k) => { E.box(0.8, 1.0, 0.7, rx, 1.9, sz - 1.5 + k * 1.0, c, 0, 0.9); B.box(0.3, 0.4, 0.3, rx - 0.9, 1.4, sz - 1.5 + k * 1.0, DARK); });
-  E.box(0.1, 0.3, 3.6, rx - 1.12, 1.2, sz, TONES.accent); aisle('slurpee', 2.2, 2.9, 4.2, rx, 0.2, sz);
+  [ACC, ACC, ACC, ACC].forEach((c, k) => { E.box(0.8, 1.0, 0.7, rx, 1.9, sz - 1.5 + k * 1.0, c, 0, 0.9); B.box(0.3, 0.4, 0.3, rx - 0.9, 1.4, sz - 1.5 + k * 1.0, DARK); });
+  E.box(0.1, 0.3, 3.6, rx - 1.12, 1.2, sz, ACC); aisle('slurpee', 2.2, 2.9, 4.2, rx, 0.2, sz);
   B.box(2.2, 1.1, 4.4, rx, 0.2, cz2, PLUM); B.box(2.4, 0.1, 4.6, rx, 1.3, cz2, DARK);
-  [TONES.accent, TONES.accent, CRATE].forEach((c, k) => E.box(0.5, 0.6, 0.5, rx, 1.4, cz2 - 1.2 + k * 1.2, c, 0, 0.9));
+  [ACC, ACC, CRATE].forEach((c, k) => E.box(0.5, 0.6, 0.5, rx, 1.4, cz2 - 1.2 + k * 1.2, c, 0, 0.9));
   for (let k = 0; k < 3; k++) E.box(0.4, 0.3, 0.4, rx - 0.7, 1.4, cz2 + 0.2 + k * 0.5, WALL, 0, 0.9);
   aisle('coffee', 2.4, 2.0, 4.6, rx, 0.2, cz2);
   // hanging giant slurpee over the cross aisle
   for (const [dx, dz] of [[-1.0, -1.0], [1.0, 1.0]]) B.box(0.08, 3.4, 0.08, d.lanes[2] + dx, H - 3.4, d.zS + dz, DARK);
-  E.box(2.4, 2.6, 2.4, d.lanes[2], H - 6.0 + 0.2, d.zS, TONES.sky, 0, 0.85); E.box(2.6, 0.4, 2.6, d.lanes[2], H - 3.4 + 0.2, d.zS, WALL, 0, 0.9);
+  E.box(2.4, 2.6, 2.4, d.lanes[2], H - 6.0 + 0.2, d.zS, ACC, 0, 0.85); E.box(2.6, 0.4, 2.6, d.lanes[2], H - 3.4 + 0.2, d.zS, WALL, 0, 0.9);
   // apron + parking pads outside
   // 2026-11-05: the apron + parking pads are rigid tangent slabs: on a sphere their far edge (47 su from the centre) sits s^2/2R above the ground (1.0 su at R = 320 L), so they carry the
   // same 3 su foundation skirt as the main slab (top 0.2 = the slab: no sill step) and no edge floats down to R ~ 110 L
   B.rbox(W + 4, 3.1, 7, 0, -2.9, HD + 3.5, ASPHALT, 0.6, 0, 1, 1);
   if (opts.pads !== false) for (const f of [-0.25, 0.05, 0.3625]) { const px = f * W;
     B.rbox(8, 3.1, 10, px, -2.9, HD + 11, ASPHALT2, 0.6, 0, 1, 1);
-    E.box(8, 0.02, 0.2, px, 0.2, HD + 6.2, TONES.trim); E.box(0.2, 0.02, 10, px - 3.9, 0.2, HD + 11, TONES.trim); E.box(0.2, 0.02, 10, px + 3.9, 0.2, HD + 11, TONES.trim); E.box(2.4, 0.02, 0.4, px, 0.2, HD + 11, TONES.accent);
+    E.box(8, 0.02, 0.2, px, 0.2, HD + 6.2, WALL); E.box(0.2, 0.02, 10, px - 3.9, 0.2, HD + 11, WALL); E.box(0.2, 0.02, 10, px + 3.9, 0.2, HD + 11, WALL); E.box(2.4, 0.02, 0.4, px, 0.2, HD + 11, ACC);
   }
-  B.box(1.2, 0.9, 1.2, -0.17 * W, 0.2, HD + 3.2, CRATE); B.box(0.8, 1.0, 0.8, HW + 1, 0.2, HD + 2.4, PLUM); E.box(0.82, 0.12, 0.82, HW + 1, 1.2, HD + 2.4, TONES.accent);
+  B.box(1.2, 0.9, 1.2, -0.17 * W, 0.2, HD + 3.2, CRATE); B.box(0.8, 1.0, 0.8, HW + 1, 0.2, HD + 2.4, PLUM); E.box(0.82, 0.12, 0.82, HW + 1, 1.2, HD + 2.4, ACC);
   // 2026-11-05: the WALKABLE floor, store-local metres, one source for the visible tops above and the foot collision (ship.js objBegin/mFloor): main tile floor top 0.22,
   // apron + parking pads top 0.2 (0.02 su under the tile: no sill step), all in the same tangent plane.
   const floors = [{ x0: -(W - 1) / 2, x1: (W - 1) / 2, z0: -(D - 1) / 2, z1: (D - 1) / 2, top: 0.22 }, { x0: -(W + 1.6) / 2, x1: (W + 1.6) / 2, z0: -(D + 1.6) / 2, z1: (D + 1.6) / 2, top: 0.2 },
@@ -304,62 +308,70 @@ function buildStoreGeoms(T, opts) {
 const SL_T = 0.21, SL_B = 0.52;     // Q55 slab: <= 0.12 H thick, 0.3 H bevelled lip
 function slabFloor(cx, cz, w, d, top) { return { x0: cx - w / 2 + SL_B, x1: cx + w / 2 - SL_B, z0: cz - d / 2 + SL_B, z1: cz + d / 2 - SL_B, top }; }
 function buildStoreGeomsH(T, opts) {
-  // 2026-11-27 (world3): minimalist redesign. Two materials + one accent: WALL (pale shell), FLOOR (mid violet: floor, shelves, counter top, apron) + ACCENT (stock, band, lights). Ceiling 4.2 H,
+  // 2026-11-27 (world3): minimalist redesign. Two materials + one accent: WALL (pale shell), FLOOR (mid violet: floor, shelves, counter top) + ACCENT (stock, band, lights). Ceiling 4.2 H,
   // door 1.4 x 2.4 H, aisles 1.6 H, counter 0.9 H. Props kept: shelves (wall + gondolas), counter, one sign. Everything else (fridges, slurpee, coffee, beams, crates, pole sign) is gone.
-  const d = opts.dims, { W, D, H, HW, HD } = d, WK = 0.3;
-  const B = makeSoup(T), E = makeSoup(T), walls = [], aisles = [];
-  const MAT_A = TONES.wall, MAT_B = TONES.floor, ACC = TONES.accent;
+  // 2026-12-27 (W2-W, A3/A6/B2): wall corners are R 0.55 m (0.31 H) columns, roof is a 0.9 m pillow slab (R 0.45 m) with a 0.5 m overhang, ONE accent band under the eaves (rounded at the corners), the
+  // sign board is wall tone; the shelf stock is NOT baked any more (stockRows -> instanced rounded blocks in createWorld); the apron slab is NOT baked (a terrain-following skin per site, apronSpec).
+  const d = opts.dims, { W, D, H, HW, HD } = d, WK = 0.3, CR = CORNER_R;
+  const B = makeSoup(T), E = makeSoup(T), R = makeSoup(T), walls = [], aisles = [], stockRows = [];      // R = the roof group (B-A13 cutaway: ship-look roofMat fades it while the head is inside)
+  const mt = tonesFor(opts.mat), MAT_A = mt.wall, MAT_B = mt.floor, ACC = mt.accent;      // W3-L: planet spec materials (opts.mat), else the static roles
   const rec = (list, name, w, h, dd, cx, y0, cz) => list.push({ name, min: [cx - w / 2, y0, cz - dd / 2], max: [cx + w / 2, y0 + h, cz + dd / 2] });
-  const wall = (name, w, h, dd, cx, y0, cz, hex) => { B.box(w, h, dd, cx, y0, cz, hex); rec(walls, name, w, h, dd, cx, y0, cz); };
+  // collision box = the full extent; rd = [w, dd, cx, cz] draws the piece shorter (its ends stop at the corner columns)
+  const wall = (name, w, h, dd, cx, y0, cz, hex, rd) => { if (rd) B.box(rd[0], h, rd[1], rd[2], y0, rd[3], hex); else B.box(w, h, dd, cx, y0, cz, hex); rec(walls, name, w, h, dd, cx, y0, cz); };
   const aisle = (name, w, h, dd, cx, y0, cz) => rec(aisles, name, w, h, dd, cx, y0, cz);
-  const gh = d.gh, top = H + 0.2, DW = d.DW, roofT = top + 0.5;
+  const gh = d.gh, top = H + 0.2, DW = d.DW, bw = W - 2 * CR, bd = D - 2 * CR;
   // slab (pill), tile floor, one lit strip per cross aisle
   B.slab(0, 0, W + 1.6, D + 1.6, 0.2, SL_T, SL_B, 1.6, MAT_B, 1.6, 0.8); B.box(W - 1, 0.02, D - 1, 0, 0.2, 0, MAT_B);
   E.box(W - 3, 0.02, 0.12, 0, 0.22, d.zS, ACC, 0, 0.6);
-  // shell: back, two sides, roof slab; one accent band under the roof edge
-  wall('back', W, H, WK, 0, 0.2, -HD + WK / 2, MAT_A); wall('wallL', WK, H, D, -HW + WK / 2, 0.2, 0, MAT_A); wall('wallR', WK, H, D, HW - WK / 2, 0.2, 0, MAT_A);
-  B.rbox(W + 1.0, 0.5, D + 1.0, 0, top, 0, MAT_A, 0.2); rec(walls, 'roof', W + 1.0, 0.5, D + 1.0, 0, top, 0);
-  const bh = 0.3, by = top - bh;
-  B.box(W + 0.2, bh, 0.16, 0, by, HD, ACC); B.box(W + 0.2, bh, 0.16, 0, by, -HD, ACC); B.box(0.16, bh, D + 0.2, -HW, by, 0, ACC); B.box(0.16, bh, D + 0.2, HW, by, 0, ACC);
+  // shell: back + two sides stop at the four round corner columns; the roof is a rounded pillow slab; one accent band under the eaves
+  wall('back', W, H, WK, 0, 0.2, -HD + WK / 2, MAT_A, [bw, WK, 0, -HD + WK / 2]);
+  wall('wallL', WK, H, D, -HW + WK / 2, 0.2, 0, MAT_A, [WK, bd, -HW + WK / 2, 0]); wall('wallR', WK, H, D, HW - WK / 2, 0.2, 0, MAT_A, [WK, bd, HW - WK / 2, 0]);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) { B.pillar(CR, H, sx * (HW - CR), 0.2, sz * (HD - CR), MAT_A, null, 18); rec(walls, 'col' + (sx < 0 ? 'L' : 'R') + (sz < 0 ? 'B' : 'F'), 2 * CR, H, 2 * CR, sx * (HW - CR), 0.2, sz * (HD - CR)); }
+  const rW = W + 2 * ROOF_OH, rD = D + 2 * ROOF_OH;
+  R.rbox(rW, ROOF_T, rD, 0, top, 0, MAT_A, 0.45, 0, 1, 2); rec(walls, 'roof', rW, ROOF_T, rD, 0, top, 0);
+  const bh = 0.35, by = top - bh;
+  B.box(bw, bh, 0.2, 0, by, HD, ACC); B.box(bw, bh, 0.2, 0, by, -HD, ACC); B.box(0.2, bh, bd, -HW, by, 0, ACC); B.box(0.2, bh, bd, HW, by, 0, ACC);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.pillar(CR + 0.1, bh, sx * (HW - CR), by, sz * (HD - CR), ACC, null, 18);
   // front: piers | glass | centre door (1.4 H wide x 2.4 H tall) | glass | lintel
-  const fz = HD - WK / 2, gw = HW - d.gl.pier - DW;
-  wall('pierL', d.gl.pier, H, WK, -HW + d.gl.pier / 2, 0.2, fz, MAT_A); wall('pierR', d.gl.pier, H, WK, HW - d.gl.pier / 2, 0.2, fz, MAT_A);
+  const fz = HD - WK / 2, gw = HW - d.gl.pier - DW, pw = d.gl.pier - CR;
+  wall('pierL', d.gl.pier, H, WK, -HW + d.gl.pier / 2, 0.2, fz, MAT_A, [pw, WK, -HW + CR + pw / 2, fz]); wall('pierR', d.gl.pier, H, WK, HW - d.gl.pier / 2, 0.2, fz, MAT_A, [pw, WK, HW - CR - pw / 2, fz]);
   wall('sillL', gw, d.gl.y0 - 0.2, WK, -(DW + gw / 2), 0.2, fz, MAT_A); wall('sillR', gw, d.gl.y0 - 0.2, WK, DW + gw / 2, 0.2, fz, MAT_A);
   wall('lintelW', W - 2 * d.gl.pier, H - gh, WK, 0, 0.2 + gh, fz, MAT_A);
   for (const sg of [-1, 1]) for (let i = 0; i <= 2; i++) B.box(0.1, gh - d.gl.y0 + 0.2, 0.2, sg * (DW + gw * i / 2), d.gl.y0, HD - 0.1, MAT_B);      // 3 mullions per side
   rec(walls, 'glass', gw, gh - d.gl.y0 + 0.2, 0.1, -(DW + gw / 2), d.gl.y0, HD - 0.1); rec(walls, 'glassR', gw, gh - d.gl.y0 + 0.2, 0.1, DW + gw / 2, d.gl.y0, HD - 0.1);
   for (const sg of [-1, 1]) B.box(0.12, gh, 0.3, sg * DW, 0.2, HD - 0.1, MAT_B);
-  E.box(2.6, 0.03, 1.2, 0, 0.22, HD - 0.6, TONES.glow, 0, 0.5);        // threshold glow
-  // the ONE sign: facade board on the front above the lintel
+  E.box(2.6, 0.03, 1.2, 0, 0.22, HD - 0.6, ACC, 0, 0.5);        // threshold glow
+  // the ONE sign: facade board on the front above the lintel (wall tone; the lettering plane is signGeo)
   const sw = d.signW, sh = d.signH, sy = d.sg.sY - sh / 2;
-  B.rbox(sw + 0.4, sh + 0.3, 0.3, 0, sy - 0.15, HD + 0.2, 0xFFFFFF, 0.12);
+  B.rbox(sw + 0.4, sh + 0.3, 0.3, 0, sy - 0.15, HD + 0.2, MAT_A, 0.12);
   // ceiling: one glow row of panels (no beams, no hanging props)
-  for (let x = -HW + 3.2; x < HW - 1; x += 3.8) for (let z = -HD + 3.5; z < HD - 1; z += 5) E.box(1.6, 0.06, 0.9, x, top - 0.08, z, TONES.glow, 0, 0.95, 4 | 3 | 48);
-  // wall shelves: 3 tiers on both side walls; gondolas: double sided, 3 tiers, top 1.2 H, aisles 1.6 H
-  const wl = d.gz1 - d.gz0, wz = (d.gz1 + d.gz0) / 2, nb = Math.max(2, Math.floor(wl / 2.2));
+  for (let x = -HW + 3.2; x < HW - 1; x += 3.8) for (let z = -HD + 3.5; z < HD - 1; z += 5) E.box(1.6, 0.06, 0.9, x, top - 0.08, z, ACC, 0, 0.95, 4 | 3 | 48);
+  // wall shelves: 3 tiers on both side walls; gondolas: double sided, 3 tiers, top 1.2 H, aisles 1.6 H. The stock on them is instanced (stockRows), not baked.
+  const wl = d.gz1 - d.gz0, wz = (d.gz1 + d.gz0) / 2;
   for (const sx of [-1, 1]) { const wx = sx * (HW - WK - 0.25);
-    for (let l = 0; l < 3; l++) { B.box(0.5, 0.06, wl, wx, 0.5 + l * 0.62, wz, MAT_B);
-      for (let k = 0; k < nb; k++) E.box(0.36, 0.4, wl / nb - 0.45, wx - sx * 0.03, 0.56 + l * 0.62, wz - wl / 2 + (k + 0.5) * wl / nb, ACC, 0, 0.82); }
+    for (let l = 0; l < 3; l++) { B.box(0.5, 0.06, wl, wx, 0.5 + l * 0.62, wz, MAT_B); stockRows.push({ x: wx - sx * 0.03, y: 0.56 + l * 0.62, z0: d.gz0, z1: d.gz1, depth: 0.34, kind: 'wall' + (sx < 0 ? 'L' : 'R'), tier: l }); }
     B.box(0.08, 1.9, wl, sx * (HW - WK - 0.04), 0.2, wz, MAT_B); aisle(sx < 0 ? 'shelvesL' : 'shelvesR', 0.55, 1.9, wl, wx, 0.2, wz); }
-  const len = wl, gzc = wz, nBlk = Math.max(2, Math.floor(len / 2.2)), bl = len / nBlk - 0.45;
+  const len = wl, gzc = wz;
   d.gondolas.forEach((gx, gi) => {
     B.box(0.08, 1.9, len, gx, 0.2, gzc, MAT_B); B.box(1.0, 0.14, len, gx, 0.2, gzc, MAT_B);
     for (let l = 0; l < 3; l++) { B.box(0.96, 0.05, len, gx, 0.5 + l * 0.62, gzc, MAT_B);
-      for (const sd of [-1, 1]) for (let k = 0; k < nBlk; k++) E.box(0.34, 0.4, bl, gx + sd * 0.3, 0.57 + l * 0.62, gzc - len / 2 + (k + 0.5) * len / nBlk, ACC, 0, 0.82, (sd > 0 ? 2 : 1) | 48); }
+      for (const sd of [-1, 1]) stockRows.push({ x: gx + sd * 0.3, y: 0.55 + l * 0.62, z0: d.gz0, z1: d.gz1, depth: 0.34, kind: 'gondola' + gi + (sd < 0 ? 'a' : 'b'), tier: l }); }
     aisle('gondola' + gi, 1.0, 2.1, len + 0.1, gx, 0.2, gzc); });
+  // the grabbable racks (back wall, one per lane): an accent glow pad under each one marks the row you can take from
+  d.racks.forEach((rk) => E.box(1.9, 0.03, 1.3, rk[0], 0.22, rk[1], ACC, 0, 0.9));
   // cashier counter 0.9 H (1.575 m above the floor) + clerk's back shelf
   const cX = d.cX, cZ = d.cZ, CH = 0.9 * HM;
   B.box(3.2, CH - 0.075, 0.9, cX, 0.2, cZ, MAT_A); B.box(3.5, 0.075, 1.15, cX, 0.2 + CH - 0.075, cZ, MAT_B); B.box(3.22, 0.1, 0.92, cX, 0.6, cZ + 0.005, ACC);
   aisle('counter', 3.5, CH, 1.15, cX, 0.2, cZ);
-  // apron (1 slab strip) + 3 parking slabs, each >= 1 ship length: pill slabs, top 0.2, 0.3 H lip
+  // apron: NOT baked (B2: apronSpec -> a terrain-following skin per site); 3 parking slabs, each >= 1 ship length: pill slabs, top 0.2, 0.3 H lip
   const AW = W + 4, AZ0 = HD - 0.3, AZ1 = d.apronZ1, PW = 7.5, PZ0 = HD + 3.2, PZ1 = d.parkZ1, PX = [-8.5, 0, 8.5];
-  B.slab(0, (AZ0 + AZ1) / 2, AW, AZ1 - AZ0, 0.2, SL_T, SL_B, 1.5, MAT_B, 1.6, 0.8);
   if (opts.pads !== false) for (const px of PX) { B.slab(px, (PZ0 + PZ1) / 2, PW, PZ1 - PZ0, 0.2, SL_T, SL_B, 1.8, MAT_B, 1.6, 0.65);
     E.box(1.2, 0.02, 0.3, px, 0.22, (PZ0 + PZ1) / 2, ACC); }
   // walkable floors (store-local): tile 0.22, slab 0.2, apron 0.2, pads 0.2: the FLAT top of each slab = the registered rect (inset by the bevel)
   const floors = [{ x0: -(W - 1) / 2, x1: (W - 1) / 2, z0: -(D - 1) / 2, z1: (D - 1) / 2, top: 0.22 }, slabFloor(0, 0, W + 1.6, D + 1.6, 0.2), slabFloor(0, (AZ0 + AZ1) / 2, AW, AZ1 - AZ0, 0.2)];
   if (opts.pads !== false) for (const px of PX) floors.push(slabFloor(px, (PZ0 + PZ1) / 2, PW, PZ1 - PZ0, 0.2));
-  return { body: B.geometry(), emi: E.geometry(), tris: B.tris() + E.tris(), walls, aisles, floors };
+  const apron = { cx: 0, cz: (AZ0 + AZ1) / 2, w: AW, d: AZ1 - AZ0, top: 0.2, rc: 1.5, bevel: SL_B };
+  return { body: B.geometry(), emi: E.geometry(), roof: roofAttrs(T, R.geometry(), 0, 0, HW, HD, top), tris: B.tris() + E.tris() + R.tris(), walls, aisles, floors, stockRows, apron };
 }
 
 // glass front (two translucent planes either side of the door) + sign planes: facade sign (top strip of the canvas) and the tower board (front and back, lower-left of the canvas)
@@ -405,60 +417,60 @@ function signTexture(T) {
 // ── Q61 Burger House: ENTERABLE, a small 1950s Dallas burger stand (homage to the Burger House on E Mockingbird Lane; no photo source was reachable, so built from the description: single-storey
 //    white stucco box, low flat roof, red base band + red fascia, red striped awning over a walk-up order window, door, long counter with stools, 4 red vinyl booths, black-and-white checker
 //    floor, menu board over the counter, roof sign in big red block letters, neon in the window). Local metres (1 = 1 m, H = 1.75), front +Z. Door 1.25 H x 0.9 H, ceiling 1.8 H, roof 2.1 H, counter 0.55 H. ──
-const BH = { WX: 4.5, WZ: 3.5, WIN_X: -2.6, DOOR_X: 2.6, CLERK: [-1.9, 1.6], WINDOW_POS: [-1.5, 3.2], H: 2.8 * HM };      // 2026-11-25: ceiling 2.8 H, door 1.0 H x 1.6 H, sill 0.6 H
+const BH = { WX: 4.5, WZ: 3.5, WIN_X: -2.5, DOOR_X: 2.1, CLERK: [-1.9, 1.6], WINDOW_POS: [-1.5, 3.2], H: 2.8 * HM };      // 2026-11-25: ceiling 2.8 H, door 1.0 H x 1.6 H, sill 0.6 H
 BH.BOOTHS = [[1.5, -2.0, 'x'], [3.1, -2.0, 'x'], [3.15, 0.4, 'z'], [3.15, 1.65, 'z']];      // [cx, cz, axis]: benches either side of a table
 BH.STOOLS = [0, 1, 2, 3, 4].map((k) => -2.4 + k);      // counter stools at x 0.05, one per z
 // every place to sit (Burger-local metres): p = the seat top, f = the way you face. Stools face the counter (-x), bench seats face the table.
 BH.SEATS = [];
 for (const z of BH.STOOLS) BH.SEATS.push({ p: [0.05, 0.84, z], f: [-1, 0, 0] });
 for (const [bx, bz, ax] of BH.BOOTHS) for (const sg of [-1, 1]) BH.SEATS.push(ax === 'x' ? { p: [bx, 0.65, bz + sg * 0.95], f: [0, 0, -sg] } : { p: [bx + sg * 0.8, 0.65, bz], f: [-sg, 0, 0] });
-function buildBurgerGeoms(T) {
-  const B = makeSoup(T), E = makeSoup(T), walls = [];
-  const WH = TONES.wall, RED = 0xD8312F, DARK = TONES.dark, CHROME = TONES.chrome, CREAM = mixHex(TONES.wall, TONES.accent, 0.35), VINYL = mixHex(RED, TONES.dark, 0.12), TAB = TONES.shelf;      // brand red + the ramp
-  const H = BH.H, top = H + 0.2, WX = BH.WX, WZ = BH.WZ, K = 0.3, DWW = 1.0 * HM, DH = 1.6 * HM, SILL = 1.05, WY0 = 0.2 + SILL, WY1 = 2.6;
+function buildBurgerGeoms(T, mat) {
+  const B = makeSoup(T), E = makeSoup(T), R = makeSoup(T), walls = [];
+  const mt = tonesFor(mat), WH = mt.wall, MB = mt.floor, RED = mt.accent, DARK = MB, CHROME = MB, CREAM = WH, VINYL = RED, TAB = MB, CR = CORNER_R;      // W2-W A3: two materials (wall tone WH, floor tone MB) + ONE accent (the brand red); every older tone name aliases one of the three
+  const H = BH.H, top = H + 0.2, WX = BH.WX, WZ = BH.WZ, K = 0.3, DWW = 1.2 * HM, DH = 2.2 * HM, SILL = 1.05, WY0 = 0.2 + SILL, WY1 = 2.6;
   const rec = (name, w, h, d, cx, y0, cz) => walls.push({ name, min: [cx - w / 2, y0, cz - d / 2], max: [cx + w / 2, y0 + h, cz + d / 2] });
   const wall = (name, w, h, d, cx, y0, cz, hex) => { B.box(w, h, d, cx, y0, cz, hex); rec(name, w, h, d, cx, y0, cz); };
   const solid = (name, w, h, d, cx, y0, cz, hex) => { B.box(w, h, d, cx, y0, cz, hex); rec(name, w, h, d, cx, y0, cz); };
   // lot: pill slab (top 0.2, 0.3 H lip) under everything
-  const LOT = { cx: 0, cz: 1.5, w: 13, d: 11.5 }; B.slab(LOT.cx, LOT.cz, LOT.w, LOT.d, 0.2, SL_T, SL_B, 2.0, mixHex(TONES.floor, TONES.wall, 0.3), 1.6);
+  const LOT = { cx: 0, cz: 1.5, w: 13, d: 11.5 }; B.slab(LOT.cx, LOT.cz, LOT.w, LOT.d, 0.2, SL_T, SL_B, 2.0, MB, 1.6);
   E.box(11.6, 0.02, 0.14, 0, 0.22, 6.6, RED, 0, 0.7);                                    // painted kerb line
   // checker floor 0.7 m tiles (vertex colours, top face only)
   const nx = 12, nz = 9, tx0 = -4.2, tz0 = -3.15, ts = 0.7;
-  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) B.quadY(tx0 + i * ts, tz0 + j * ts, tx0 + (i + 1) * ts, tz0 + (j + 1) * ts, 0.22, (i + j) & 1 ? TONES.dark : TONES.wall);
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) B.quadY(tx0 + i * ts, tz0 + j * ts, tx0 + (i + 1) * ts, tz0 + (j + 1) * ts, 0.22, (i + j) & 1 ? MB : WH);
   // shell: back, sides, front (pier | window | pier | door | pier)
   const fz = WZ - K / 2;
-  wall('back', 2 * WX, H, K, 0, 0.2, -WZ + K / 2, WH); wall('sideL', K, H, 2 * WZ, -WX + K / 2, 0.2, 0, WH); wall('sideR', K, H, 2 * WZ, WX - K / 2, 0.2, 0, WH);
+  wall('back', 2 * WX, H, K, 0, 0.2, -WZ + K / 2, WH, [2 * WX - 2 * CR, K, 0, -WZ + K / 2]); wall('sideL', K, H, 2 * WZ, -WX + K / 2, 0.2, 0, WH, [K, 2 * WZ - 2 * CR, -WX + K / 2, 0]); wall('sideR', K, H, 2 * WZ, WX - K / 2, 0.2, 0, WH, [K, 2 * WZ - 2 * CR, WX - K / 2, 0]);
   const wx0 = BH.WIN_X - 0.9, wx1 = BH.WIN_X + 0.9, dx0 = BH.DOOR_X - DWW / 2, dx1 = BH.DOOR_X + DWW / 2;
-  wall('pierL', wx0 + WX, H, K, (wx0 - WX) / 2, 0.2, fz, WH); wall('pierM', dx0 - wx1, H, K, (dx0 + wx1) / 2, 0.2, fz, WH); wall('pierR', WX - dx1, H, K, (WX + dx1) / 2, 0.2, fz, WH);
+  wall('pierL', wx0 + WX, H, K, (wx0 - WX) / 2, 0.2, fz, WH, [wx0 + WX - CR, K, (wx0 - WX) / 2 + CR / 2, fz]); wall('pierM', dx0 - wx1, H, K, (dx0 + wx1) / 2, 0.2, fz, WH); wall('pierR', WX - dx1, H, K, (WX + dx1) / 2, 0.2, fz, WH, [WX - dx1 - CR, K, (WX + dx1) / 2 - CR / 2, fz]);
   wall('winSill', 1.8, SILL, K, BH.WIN_X, 0.2, fz, WH); wall('winHead', 1.8, top - WY1, K, BH.WIN_X, WY1, fz, WH); wall('lintel', DWW, top - (0.2 + DH), K, BH.DOOR_X, 0.2 + DH, fz, WH);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.pillar(0.3, H + 0.1, sx * WX, 0.2, sz * WZ, WH, null, 12);
-  // red base band (not across the door) + red stripe under the roof + roof (2.1 H) with red cap
-  B.box(2 * WX + 0.15, 0.5, 0.1, 0, 0.2, -WZ - 0.02, RED); B.box(0.1, 0.5, 2 * WZ + 0.15, -WX - 0.02, 0.2, 0, RED); B.box(0.1, 0.5, 2 * WZ + 0.15, WX + 0.02, 0.2, 0, RED);
-  B.box(dx0 + WX + 0.1, 0.5, 0.1, (dx0 - WX) / 2, 0.2, WZ + 0.02, RED); B.box(WX - dx1 + 0.1, 0.5, 0.1, (WX + dx1) / 2, 0.2, WZ + 0.02, RED);
-  B.box(2 * WX + 0.2, 0.25, 2 * WZ + 0.2, 0, top - 0.32, 0, RED);
-  B.rbox(2 * WX + 1.0, 0.5, 2 * WZ + 1.0, 0, top, 0, WH, 0.2); B.rbox(2 * WX + 1.2, 0.1, 2 * WZ + 1.2, 0, top + 0.5, 0, RED, 0.05, 0, 1, 1);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) { B.pillar(CR, H, sx * (WX - CR), 0.2, sz * (WZ - CR), WH, null, 16); walls.push({ name: 'col' + (sx < 0 ? 'L' : 'R') + (sz < 0 ? 'B' : 'F'), min: [sx * (WX - CR) - CR, 0.2, sz * (WZ - CR) - CR], max: [sx * (WX - CR) + CR, 0.2 + H, sz * (WZ - CR) + CR] }); }
+  // ONE accent trim band under the eaves (rounded at the corners) + a soft pillow roof (R 0.45 m, 0.5 m overhang, 0.9 m thick, no cap)
+  const bhh = 0.3, bby = top - bhh;
+  B.box(2 * WX - 2 * CR, bhh, 0.2, 0, bby, WZ, RED); B.box(2 * WX - 2 * CR, bhh, 0.2, 0, bby, -WZ, RED); B.box(0.2, bhh, 2 * WZ - 2 * CR, -WX, bby, 0, RED); B.box(0.2, bhh, 2 * WZ - 2 * CR, WX, bby, 0, RED);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.pillar(CR + 0.1, bhh, sx * (WX - CR), bby, sz * (WZ - CR), RED, null, 16);
+  R.rbox(2 * WX + 2 * ROOF_OH, ROOF_T, 2 * WZ + 2 * ROOF_OH, 0, top, 0, WH, 0.45, 0, 1, 2);
   // window: chrome trim + neon outline + OPEN (plane in bGeo) + service ledge
   B.box(1.9, 0.07, 0.1, BH.WIN_X, WY0, WZ + 0.02, CHROME); B.box(1.9, 0.07, 0.1, BH.WIN_X, WY1 - 0.07, WZ + 0.02, CHROME); B.box(0.08, WY1 - WY0, 0.1, wx0, WY0, WZ + 0.02, CHROME); B.box(0.08, WY1 - WY0, 0.1, wx1, WY0, WZ + 0.02, CHROME);
-  E.box(1.7, 0.05, 0.05, BH.WIN_X, WY1 - 0.14, WZ + 0.1, 0xFF4A4A); E.box(0.05, WY1 - WY0 - 0.2, 0.05, wx0 + 0.1, WY0 + 0.1, WZ + 0.1, 0xFF4A4A); E.box(0.05, WY1 - WY0 - 0.2, 0.05, wx1 - 0.1, WY0 + 0.1, WZ + 0.1, 0xFF4A4A);
+  E.box(1.7, 0.05, 0.05, BH.WIN_X, WY1 - 0.14, WZ + 0.1, RED); E.box(0.05, WY1 - WY0 - 0.2, 0.05, wx0 + 0.1, WY0 + 0.1, WZ + 0.1, RED); E.box(0.05, WY1 - WY0 - 0.2, 0.05, wx1 - 0.1, WY0 + 0.1, WZ + 0.1, RED);
   B.box(2.0, 0.05, 0.5, BH.WIN_X, WY0, WZ + 0.3, RED); B.box(2.1, 0.03, 0.55, BH.WIN_X, WY0 + 0.05, WZ + 0.3, WH);
-  E.box(1.0, 0.6, 0.05, mid(dx0, wx1), 1.5, WZ + 0.04, TONES.glow, 0, 0.6);              // lit menu panel by the door
+  E.box(1.0, 0.6, 0.05, mid(dx0, wx1), 1.5, WZ + 0.04, RED, 0, 0.6);              // lit menu panel by the door
   for (let k = 0; k < 4; k++) E.box(0.8, 0.07, 0.04, mid(dx0, wx1), 1.75 + k * 0.1 - 0.15, WZ + 0.08, k % 2 ? RED : DARK);
   function mid(a, b) { return (a + b) / 2; }
-  // striped awning over the window + door: 10 tilted slats, red fascia, posts, bulbs
-  for (let i = 0; i < 10; i++) { const w = (2 * WX + 0.6) / 10; B.rbox(w, 0.08, 1.5, -WX - 0.3 + w * (i + 0.5), 3.55, WZ + 0.85, i % 2 ? WH : RED, 0.03, 0.2, 1, 1); }
-  B.box(2 * WX + 0.6, 0.3, 0.08, 0, 3.15, WZ + 1.55, RED); for (const sx of [-1, 1]) B.box(0.08, 3.3, 0.08, sx * (WX + 0.2), 0.2, WZ + 1.5, CHROME);
-  for (let k = 0; k < 12; k++) E.box(0.08, 0.08, 0.08, -WX + 0.4 + k * 0.75, 3.05, WZ + 1.6, k % 2 ? TONES.glow : TONES.accent);
+  // awning over the window + door, raised above the 2.2 H door (lintel top 4.05 m): 10 tilted slats, accent fascia, two posts, bulbs
+  for (let i = 0; i < 10; i++) { const w = (2 * WX + 0.6) / 10; B.rbox(w, 0.1, 1.5, -WX - 0.3 + w * (i + 0.5), 4.5, WZ + 0.85, i % 2 ? WH : RED, 0.04, 0.2, 1, 1); }
+  B.rbox(2 * WX + 0.6, 0.3, 0.16, 0, 4.0, WZ + 1.55, RED, 0.06, 0, 1, 1); for (const sx of [-1, 1]) B.pillar(0.07, 3.8, sx * (WX + 0.2), 0.2, WZ + 1.5, CHROME, null, 8);
+  for (let k = 0; k < 12; k++) E.box(0.08, 0.08, 0.08, -WX + 0.4 + k * 0.75, 3.9, WZ + 1.6, RED, 0, 0.8);
   // roof sign: backing + red neon frame (block-letter plane = bGeo); pylon with FRIES
-  B.rbox(8.6, 1.7, 0.25, 0, top + 0.6, WZ - 0.5, DARK, 0.1); for (const sx of [-1, 1]) B.box(0.12, 0.2, 0.12, sx * 3.2, top + 0.5, WZ - 0.5, CHROME);
-  E.box(8.7, 0.06, 0.06, 0, top + 0.6, WZ - 0.34, 0xFF4A4A); E.box(8.7, 0.06, 0.06, 0, top + 2.3, WZ - 0.34, 0xFF4A4A); E.box(0.06, 1.7, 0.06, -4.3, top + 0.6, WZ - 0.34, 0xFF4A4A); E.box(0.06, 1.7, 0.06, 4.3, top + 0.6, WZ - 0.34, 0xFF4A4A);
-  B.pillar(0.1, 3.0, 5.3, 0.2, 5.6, RED, 'dome', 10); B.rbox(1.7, 0.9, 0.2, 5.3, 3.4, 5.6, DARK, 0.08, 0, 1, 1); E.box(1.75, 0.05, 0.05, 5.3, 3.4, 5.72, 0xFF4A6A); E.box(1.75, 0.05, 0.05, 5.3, 4.3, 5.72, 0xFF4A6A);
+  B.rbox(8.6, 1.7, 0.25, 0, top + 0.9, WZ - 0.5, MB, 0.1); for (const sx of [-1, 1]) B.box(0.12, 0.4, 0.12, sx * 3.2, top + 0.5, WZ - 0.5, MB);
+  E.box(8.7, 0.06, 0.06, 0, top + 0.9, WZ - 0.34, RED); E.box(8.7, 0.06, 0.06, 0, top + 2.6, WZ - 0.34, RED); E.box(0.06, 1.7, 0.06, -4.3, top + 0.9, WZ - 0.34, RED); E.box(0.06, 1.7, 0.06, 4.3, top + 0.9, WZ - 0.34, RED);
+  B.pillar(0.1, 3.0, 5.3, 0.2, 5.6, RED, 'dome', 10); B.rbox(1.7, 0.9, 0.2, 5.3, 3.4, 5.6, DARK, 0.08, 0, 1, 1); E.box(1.75, 0.05, 0.05, 5.3, 3.4, 5.72, RED); E.box(1.75, 0.05, 0.05, 5.3, 4.3, 5.72, RED);
   // interior: kitchen glow, grill, fryer; long counter (0.55 H) with 5 stools; menu board over the counter; fries baskets, Dr Pepper
-  B.box(3.4, 1.0, 0.06, -2.7, 0.9, -WZ + K + 0.03, DARK); E.box(3.0, 0.8, 0.04, -2.7, 1.0, -WZ + K + 0.07, TONES.glow, 0, 0.7);
-  B.box(1.4, 0.8, 0.7, -3.6, 0.2, -2.7, DARK); E.box(1.2, 0.04, 0.5, -3.6, 1.0, -2.7, TONES.accent, 0, 0.8); B.box(0.7, 0.85, 0.6, -2.4, 0.2, -2.8, CHROME); E.box(0.5, 0.03, 0.4, -2.4, 1.05, -2.8, TONES.glow, 0, 0.8);
+  B.box(3.4, 1.0, 0.06, -2.7, 0.9, -WZ + K + 0.03, DARK); E.box(3.0, 0.8, 0.04, -2.7, 1.0, -WZ + K + 0.07, RED, 0, 0.7);
+  B.box(1.4, 0.8, 0.7, -3.6, 0.2, -2.7, DARK); E.box(1.2, 0.04, 0.5, -3.6, 1.0, -2.7, RED, 0, 0.8); B.box(0.7, 0.85, 0.6, -2.4, 0.2, -2.8, CHROME); E.box(0.5, 0.03, 0.4, -2.4, 1.05, -2.8, RED, 0, 0.8);
   const CX = -0.9;
   solid('counter', 0.8, 1.05, 5.4, CX, 0.2, -0.45, WH); B.box(0.8, 0.14, 5.42, CX, 0.55, -0.45, RED); B.box(1.1, 0.06, 5.6, CX + 0.05, 1.25, -0.45, DARK);      // counter top 1.11 m = 0.63 H
   for (const sz of BH.STOOLS) { B.pillar(0.04, 0.56, 0.05, 0.2, sz, CHROME, null, 8); B.pillar(0.2, 0.08, 0.05, 0.76, sz, VINYL, null, 10); }
-  for (let k = 0; k < 3; k++) { E.box(0.2, 0.1, 0.2, CX + 0.1, 1.31, -1.8 + k * 1.5, TONES.glow, 0, 0.9); B.box(0.22, 0.04, 0.22, CX + 0.1, 1.31, -1.8 + k * 1.5, CHROME); E.box(0.07, 0.22, 0.07, CX - 0.1, 1.31, -1.1 + k * 1.5, mixHex(RED, TONES.dark, 0.5), 0, 0.9); }
+  for (let k = 0; k < 3; k++) { E.box(0.2, 0.1, 0.2, CX + 0.1, 1.31, -1.8 + k * 1.5, RED, 0, 0.9); B.box(0.22, 0.04, 0.22, CX + 0.1, 1.31, -1.8 + k * 1.5, CHROME); E.box(0.07, 0.22, 0.07, CX - 0.1, 1.31, -1.1 + k * 1.5, mixHex(RED, MB, 0.5), 0, 0.9); }
   B.box(0.1, 0.95, 3.8, CX, 3.0, -0.45, DARK); E.box(0.05, 0.8, 3.6, CX + 0.07, 3.07, -0.45, CREAM, 0, 0.95);
   for (let k = 0; k < 4; k++) { E.box(0.05, 0.08, 1.4, CX + 0.1, 3.7 - k * 0.15, -1.3, k % 2 ? RED : DARK); E.box(0.05, 0.08, 0.6, CX + 0.1, 3.7 - k * 0.15, 0.7, RED); }
   for (const z of [-2.3, 1.4]) B.box(0.03, top - 3.95, 0.03, CX, 3.95, z, CHROME);      // rods from the ceiling to the menu board
@@ -476,7 +488,7 @@ function buildBurgerGeoms(T) {
   // outside: one picnic table with two stools
   B.rbox(1.6, 0.08, 0.9, -5.2, 0.2 + 0.7, 5.4, WH, 0.04, 0, 1, 1); B.box(0.1, 0.7, 0.1, -5.2, 0.2, 5.4, CHROME); for (const s of [-1, 1]) B.pillar(0.2, 0.06, -5.2 + s * 0.7, 0.2 + 0.4, 5.4 + 0.0, VINYL, null, 8);
   const flat = slabFloor(LOT.cx, LOT.cz, LOT.w, LOT.d, 0.2);
-  return { body: B.geometry(), emi: E.geometry(), tris: B.tris() + E.tris(), walls, floors: [flat, { x0: -4.2, x1: 4.2, z0: -3.15, z1: 3.15, top: 0.22 }] };
+  return { body: B.geometry(), emi: E.geometry(), roof: roofAttrs(T, R.geometry(), 0, 0, WX, WZ, top), tris: B.tris() + E.tris() + R.tris(), walls, floors: [flat, { x0: -4.2, x1: 4.2, z0: -3.15, z1: 3.15, top: 0.22 }] };
 }
 function burgerSignTexture(T) {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
@@ -498,7 +510,7 @@ function burgerSignGeometry(T) {
   const p = [], u = [];
   const quad = (cx, cy, cz, w, h, u0, u1, v0, v1) => { p.push(cx - w / 2, cy - h / 2, cz, cx + w / 2, cy - h / 2, cz, cx + w / 2, cy + h / 2, cz, cx - w / 2, cy - h / 2, cz, cx + w / 2, cy + h / 2, cz, cx - w / 2, cy + h / 2, cz); u.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1); };
   const top = BH.H + 0.2;
-  quad(0, top + 1.45, BH.WZ - 0.34, 8.4, 1.5, 0.01, 0.99, 0.625, 0.995);      // roof sign: block letters (letters ~0.6 H)
+  quad(0, top + 1.75, BH.WZ - 0.34, 8.4, 1.5, 0.01, 0.99, 0.625, 0.995);      // roof sign: block letters (letters ~0.6 H)
   quad(5.3, 3.85, 5.72, 1.6, 0.8, 0.02, 0.48, 0.03, 0.48);                  // pylon: FRIES
   quad(BH.WIN_X, 2.95, BH.WZ + 0.07, 1.2, 0.5, 0.52, 0.98, 0.03, 0.48);      // OPEN neon over the window
   const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(u, 2)); g.computeBoundingSphere();
@@ -509,40 +521,45 @@ function burgerSignGeometry(T) {
 // ── POKEMANS CVS (Q14): a pharmacy walk-up, red and white, same build pattern as the Burger House. Two counter windows on the +Z front: left REVIVE (x -2.8),
 //    right HEAL (x +2.8). Local metres, windows at z=+3. ──
 const CVS_WX = 2.8;
-function buildCvsGeoms(T) {
-  const B = makeSoup(T), E = makeSoup(T), walls = [];
-  const WH = TONES.wall, RED = 0xD21F2E, DARK = TONES.dark, CONC = mixHex(TONES.floor, TONES.wall, 0.3), CHROME = TONES.chrome, GRN = 0x39E58C;      // brand red / green + the ramp
-  const wall = (name, w, h, d, cx, y0, cz, hex) => { B.box(w, h, d, cx, y0, cz, hex); walls.push({ name, min: [cx - w / 2, y0, cz - d / 2], max: [cx + w / 2, y0 + h, cz + d / 2] }); };
-  B.rbox(17, 2.4, 15, 0, -2.2, 2.6, ASPHALT, 0.7); B.rbox(16, 0.3, 14, 0, -0.1, 2.6, CONC, 0.14, 0, 1, 1);                    // foundation + concrete lot
+function buildCvsGeoms(T, mat) {
+  // 2026-12-27 (W2-W, A3): two materials (WH wall tone, MB floor tone) + ONE accent (the CVS red; the neon outlines of both windows use it, the REVIVE / HEAL colours live only in the sign texture).
+  // Corner columns R 0.55 m, a 0.9 m pillow roof (R 0.45 m, 0.3 m overhang) with a SOLID registered for the camera (roof box), the service ledges are solid counters (g29: they were drawn 0.65 H up and not in `walls`).
+  const B = makeSoup(T), E = makeSoup(T), R = makeSoup(T), walls = [];
+  const mt = tonesFor(mat), WH = mt.wall, MB = mt.floor, RED = mt.accent, CR = CORNER_R, RT = 0.9, RS = 3.6 + RT - 3.9;      // RS: how far everything that stood on the old roof cap (y 3.9) moves up
+  const rec = (name, w, h, d, cx, y0, cz) => walls.push({ name, min: [cx - w / 2, y0, cz - d / 2], max: [cx + w / 2, y0 + h, cz + d / 2] });
+  const wall = (name, w, h, d, cx, y0, cz, hex, rd) => { if (rd === false) { /* hidden inside a corner column: collision only */ } else if (rd) B.box(rd[0], h, rd[1], rd[2], y0, rd[3], hex); else B.box(w, h, d, cx, y0, cz, hex); rec(name, w, h, d, cx, y0, cz); };
+  B.rbox(17, 2.3, 15, 0, -2.2, 2.6, MB, 0.7, 0, 1, 1); B.slab(0, 2.6, 16 + 2 * SL_B, 14 + 2 * SL_B, 0.2, SL_T, SL_B, 1.6, MB, 1.6, 0.8);                    // foundation (top 0.1, hidden) + lot as a Q55 pill slab: its flat top (outline inset by SL_B) = the registered floor rect -8..8 x -4.4..9.6 at 0.2 (B-A14)
   E.box(15.6, 0.02, 0.25, 0, 0.2, 9.2, RED, 0, 0.7);                                                       // painted kerb line
-  wall('back', 10, 3.4, 0.3, 0, 0.2, -2.85, WH); wall('sideL', 0.3, 3.4, 6, -4.85, 0.2, 0, WH); wall('sideR', 0.3, 3.4, 6, 4.85, 0.2, 0, WH);
-  wall('frontEdgeL', 0.85, 3.4, 0.3, -4.425, 0.2, 2.85, WH); wall('frontMid', 3.2, 3.4, 0.3, 0, 0.2, 2.85, WH); wall('frontEdgeR', 0.85, 3.4, 0.3, 4.425, 0.2, 2.85, WH);
+  wall('back', 10, 3.4, 0.3, 0, 0.2, -2.85, WH, [10 - 2 * CR, 0.3, 0, -2.85]); wall('sideL', 0.3, 3.4, 6, -4.85, 0.2, 0, WH, [0.3, 6 - 2 * CR, -4.85, 0]); wall('sideR', 0.3, 3.4, 6, 4.85, 0.2, 0, WH, [0.3, 6 - 2 * CR, 4.85, 0]);
+  wall('frontEdgeL', 0.85, 3.4, 0.3, -4.425, 0.2, 2.85, WH, false); wall('frontMid', 3.2, 3.4, 0.3, 0, 0.2, 2.85, WH); wall('frontEdgeR', 0.85, 3.4, 0.3, 4.425, 0.2, 2.85, WH, false);      // the edge piers sit inside the round corner columns
   for (const s of [-1, 1]) { wall('low' + s, 2.4, 1.05, 0.3, s * CVS_WX, 0.2, 2.85, WH); wall('high' + s, 2.4, 0.75, 0.3, s * CVS_WX, 2.6, 2.85, WH); }
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.pillar(0.55, 3.45, sx * 4.98, 0.2, sz * 2.98, WH, null, 14);   // look rev 28: round corner columns
-  B.rbox(10.2, 0.5, 6.2, 0, 0.2, 0, RED, 0.22);                  // red base band
-  B.box(10.3, 0.22, 6.3, 0, 2.98, 0, RED);                // red stripe under the roof
-  B.rbox(10.6, 0.3, 6.6, 0, 3.6, 0, WH, 0.14); B.rbox(10.8, 0.12, 6.8, 0, 3.9, 0, RED, 0.058, 0, 1, 1);                          // flat roof + red cap
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.pillar(CR, 3.4, sx * (5 - CR), 0.2, sz * (3 - CR), WH, null, 16);   // round corner columns (R 0.31 H)
+  const rW = 10 + 2 * ROOF_OH_C, rD = 6 + 2 * ROOF_OH_C;
+  R.rbox(rW, RT, rD, 0, 3.6, 0, WH, 0.45, 0, 1, 2); rec('roof', rW, RT, rD, 0, 3.6, 0);                  // soft roof slab, 0.3 m overhang; the camera needs it as a solid (W1-C OPEN 4)
+  B.box(10 - 2 * CR, 0.22, 0.2, 0, 2.98, -3.0, RED); B.box(10 - 2 * CR, 0.22, 0.2, 0, 2.98, 3.0, RED); B.box(0.2, 0.22, 6 - 2 * CR, -5.0, 2.98, 0, RED); B.box(0.2, 0.22, 6 - 2 * CR, 5.0, 2.98, 0, RED);      // ONE trim band under the eaves (accent), rounded at the corners
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.pillar(CR + 0.1, 0.22, sx * (5 - CR), 2.98, sz * (3 - CR), RED, null, 16);
   for (const s of [-1, 1]) {
     const x = s * CVS_WX;
-    B.box(2.6, 0.14, 0.1, x, 2.5, 3.04, CHROME); B.box(2.6, 0.14, 0.1, x, 1.25, 3.04, CHROME);          // chrome window trim
-    B.box(0.14, 1.39, 0.1, x - 1.25, 1.25, 3.04, CHROME); B.box(0.14, 1.39, 0.1, x + 1.25, 1.25, 3.04, CHROME);
-    B.box(2.6, 0.12, 1.0, x, 1.17, 3.55, RED); B.box(2.8, 0.05, 1.1, x, 1.29, 3.55, WH);                  // service ledge
-    E.box(2.4, 0.08, 0.08, x, 2.75, 3.12, s < 0 ? 0xFF4A5A : GRN); E.box(2.4, 0.08, 0.08, x, 1.42, 3.12, s < 0 ? 0xFF4A5A : GRN);   // neon outline: red = REVIVE, green = HEAL
-    E.box(0.08, 1.38, 0.08, x - 1.2, 1.42, 3.12, s < 0 ? 0xFF4A5A : GRN); E.box(0.08, 1.38, 0.08, x + 1.2, 1.42, 3.12, s < 0 ? 0xFF4A5A : GRN);
-    E.box(2.0, 1.1, 0.06, x, 1.4, -2.58, TONES.glow, 0, 0.7);                                               // lit shelf glow behind each window
+    B.box(2.6, 0.14, 0.1, x, 2.5, 3.04, MB); B.box(2.6, 0.14, 0.1, x, 1.25, 3.04, MB);          // window trim
+    B.box(0.14, 1.39, 0.1, x - 1.25, 1.25, 3.04, MB); B.box(0.14, 1.39, 0.1, x + 1.25, 1.25, 3.04, MB);
+    // service counter: a SOLID block from the lot to 1.34 m (it was a 0.12 m ledge floating 0.65 H up, rendered but not in `walls`: feet walked through it)
+    B.rbox(2.7, 1.0, 1.0, x, 0.2, 3.55, MB, 0.2, 0, 1, 1); B.rbox(2.9, 0.16, 1.2, x, 1.18, 3.55, WH, 0.07, 0, 1, 1); rec('ledge' + (s < 0 ? 'L' : 'R'), 2.9, 1.14, 1.2, x, 0.2, 3.55);
+    E.box(2.4, 0.08, 0.08, x, 2.75, 3.12, RED); E.box(2.4, 0.08, 0.08, x, 1.42, 3.12, RED);   // neon outline (accent)
+    E.box(0.08, 1.38, 0.08, x - 1.2, 1.42, 3.12, RED); E.box(0.08, 1.38, 0.08, x + 1.2, 1.42, 3.12, RED);
+    E.box(2.0, 1.1, 0.06, x, 1.4, -2.58, RED, 0, 0.55);                                               // lit shelf glow behind each window
   }
-  B.box(8.6, 1.5, 0.1, 0, 1.0, -2.65, DARK);
-  wall('floorInside', 9.4, 0.1, 5.4, 0, 0.2, 0, DARK);
-  // flat awning over both windows, red fascia, posts, bulbs
-  B.rbox(10.8, 0.16, 2.6, 0, 3.15, 4.3, WH, 0.07, 0.14, 1, 1); B.box(10.8, 0.5, 0.14, 0, 2.6, 5.6, RED); B.box(0.14, 2.4, 0.14, -4.9, 0.2, 5.5, CHROME); B.box(0.14, 2.4, 0.14, 4.9, 0.2, 5.5, CHROME);
-  for (let k = 0; k < 14; k++) E.box(0.14, 0.14, 0.14, -5.2 + k * 0.8, 2.35, 5.65, k % 2 ? 0xFFFFFF : 0xFF8A94);
-  // roof sign: backing + red neon frame; the script plane is cGeo. Pylon with the cross.
-  B.rbox(8.0, 2.8, 0.35, 0, 4.0, 0, DARK, 0.17); B.pillar(0.15, 0.7, -3.0, 4.0, 0, CHROME, null, 8); B.pillar(0.15, 0.7, 3.0, 4.0, 0, CHROME, null, 8);
-  E.box(8.3, 0.14, 0.14, 0, 4.0, 0.2, 0xFF4A5A); E.box(8.3, 0.14, 0.14, 0, 6.7, 0.2, 0xFF4A5A); E.box(0.14, 2.8, 0.14, -4.1, 4.0, 0.2, 0xFF4A5A); E.box(0.14, 2.8, 0.14, 4.1, 4.0, 0.2, 0xFF4A5A);
-  B.pillar(0.17, 6.2, 7.2, 0.2, 5.5, RED, 'dome', 10); B.rbox(2.0, 2.0, 0.3, 7.2, 5.9, 5.5, DARK, 0.14, 0, 1, 1);
-  E.box(1.5, 0.45, 0.1, 7.2, 6.9, 5.68, 0xFF3A4A); E.box(0.45, 1.5, 0.1, 7.2, 6.4, 5.68, 0xFF3A4A);          // lit red cross on the pylon (vertical + horizontal arm)
-  for (const [tx, tz] of [[-5.5, 7.6], [4.6, 8.2]]) { B.rbox(1.1, 0.1, 1.1, tx, 0.55, tz, WH, 0.05, 0, 1, 1); B.box(0.16, 0.35, 0.16, tx, 0.2, tz, CHROME); }   // two waiting benches' tops
-  return { body: B.geometry(), emi: E.geometry(), tris: B.tris() + E.tris(), walls, floors: [{ x0: -8, x1: 8, z0: -4.4, z1: 9.6, top: 0.2 }] };
+  B.box(8.6, 1.5, 0.1, 0, 1.0, -2.65, MB);
+  wall('floorInside', 9.4, 0.1, 5.4, 0, 0.2, 0, MB);
+  // flat awning over both windows: a soft slab, the accent fascia, two posts, bulbs
+  B.rbox(10.8, 0.4, 2.8, 0, 3.0, 4.3, WH, 0.18, 0.1, 1, 1); B.rbox(10.8, 0.5, 0.3, 0, 2.6, 5.6, RED, 0.12, 0, 1, 1); B.pillar(0.1, 2.4, -4.9, 0.2, 5.5, MB, null, 10); B.pillar(0.1, 2.4, 4.9, 0.2, 5.5, MB, null, 10);
+  for (let k = 0; k < 14; k++) E.box(0.14, 0.14, 0.14, -5.2 + k * 0.8, 2.35, 5.65, RED, 0, 0.8);
+  // roof sign: backing + accent neon frame; the script plane is cGeo. Pylon with the cross. (everything shifted up by RS: the roof is 0.6 m taller than the old cap)
+  B.rbox(8.0, 2.8, 0.35, 0, 4.0 + RS, 0, MB, 0.17); B.pillar(0.15, 0.7 + RS, -3.0, 3.9, 0, MB, null, 8); B.pillar(0.15, 0.7 + RS, 3.0, 3.9, 0, MB, null, 8);
+  E.box(8.3, 0.14, 0.14, 0, 4.0 + RS, 0.2, RED); E.box(8.3, 0.14, 0.14, 0, 6.7 + RS, 0.2, RED); E.box(0.14, 2.8, 0.14, -4.1, 4.0 + RS, 0.2, RED); E.box(0.14, 2.8, 0.14, 4.1, 4.0 + RS, 0.2, RED);
+  B.pillar(0.17, 6.2, 7.2, 0.2, 5.5, RED, 'dome', 10); B.rbox(2.0, 2.0, 0.3, 7.2, 5.9, 5.5, MB, 0.14, 0, 1, 1);
+  E.box(1.5, 0.45, 0.1, 7.2, 6.9, 5.68, RED); E.box(0.45, 1.5, 0.1, 7.2, 6.4, 5.68, RED);          // lit cross on the pylon (vertical + horizontal arm)
+  for (const [tx, tz] of [[-5.5, 7.6], [4.6, 8.2]]) { B.rbox(1.1, 0.14, 1.1, tx, 0.55, tz, WH, 0.06, 0, 1, 1); B.box(0.16, 0.35, 0.16, tx, 0.2, tz, MB); rec('bench' + (tx < 0 ? 'L' : 'R'), 1.1, 0.49, 1.1, tx, 0.2, tz); }   // two waiting benches' tops; W4d-W: registered solids (the feet stood 0.27 H inside the drawn top at structure-local 4.5, 7.8)
+  return { body: B.geometry(), emi: E.geometry(), roof: roofAttrs(T, R.geometry(), 0, 0, 5, 3, 3.6), tris: B.tris() + E.tris() + R.tris(), walls, floors: [{ x0: -8, x1: 8, z0: -4.4, z1: 9.6, top: 0.2 }], signShift: RS };
 }
 function cvsSignTexture(T) {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
@@ -562,7 +579,7 @@ function cvsSignTexture(T) {
 function cvsSignGeometry(T) {
   const p = [], u = [];
   const quad = (cx, cy, cz, w, h, u0, u1, v0, v1) => { p.push(cx - w / 2, cy - h / 2, cz, cx + w / 2, cy - h / 2, cz, cx + w / 2, cy + h / 2, cz, cx - w / 2, cy - h / 2, cz, cx + w / 2, cy + h / 2, cz, cx - w / 2, cy + h / 2, cz); u.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1); };
-  quad(0, 5.4, 0.22, 7.8, 2.6, 0.01, 0.99, 0.52, 0.99);                  // roof sign: cross + POKEMANS (top half)
+  quad(0, 5.4 + 0.6, 0.22, 7.8, 2.6, 0.01, 0.99, 0.52, 0.99);                  // roof sign: cross + POKEMANS (top half); +0.6: the roof is a 0.9 m slab now (buildCvsGeoms RS)
   quad(-CVS_WX, 3.18, 3.1, 2.4, 0.7, 0.02, 0.5, 0.2, 0.46);              // REVIVE above the left window
   quad(CVS_WX, 3.18, 3.1, 2.4, 0.7, 0.5, 0.98, 0.2, 0.46);               // HEAL above the right window
   quad(0, 3.18, 3.1, 2.8, 0.7, 0.2, 0.8, 0.02, 0.18);                    // pharmacy script between them
@@ -603,34 +620,34 @@ const SNACKS = ['Nebula Noodles', 'Meteor Dog', 'Void Slush', 'Comet Cake', 'Pla
 const PRICE = { C: 120, B: 300, A: 700, S: 1500 };
 
 // ── shared assets (one set per world / standalone store) ──
-function makeAssets(T, dims) {
+function makeAssets(T, dims, mat) {
   const dm = dims || PD;
   const uniformsT = { value: 0 };
   const A = {
     uniformsT, geoms: null, burger: null,
-    matBody: softMat(T, null),
+    matBody: softMat(T, null), matRoof: roofMat(T, null), matRoofB: roofMat(T, null), matRoofC: roofMat(T, null),      // roof groups: 7/11 (instanced), Burger, CVS each own a fade state
     matEmi: glowMat(T, uniformsT),
     matGlass: unlitMat(T, { color: 0xA8ECFF, transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide }),
     signTex: null, matSign: null, signGeo: null, glassGeo: null, bTex: null, bMat: null, bGeo: null, cvs: null, cTex: null, cMat: null, cGeo: null,
   };
-  A.geoms = dm.human ? buildStoreGeomsH(T, { dims: dm }) : buildStoreGeoms(T, { dims: dm }); A.dims = dm;
+  A.mat = mat || null; A.geoms = dm.human ? buildStoreGeomsH(T, { dims: dm, mat: A.mat }) : buildStoreGeoms(T, { dims: dm }); A.dims = dm;
   A.signTex = signTexture(T); A.matSign = unlitMat(T, { map: A.signTex, toneMapped: false, side: T.DoubleSide });
   A.signGeo = signGeometry(T, dm);
   A.glassGeo = glassGeometry(T, dm);
   A.burgerGeoms = () => {
     if (A.burger) return A.burger;
-    A.burger = buildBurgerGeoms(T); A.bTex = burgerSignTexture(T); A.bMat = unlitMat(T, { map: A.bTex, toneMapped: false, side: T.DoubleSide }); A.bGeo = burgerSignGeometry(T);
+    A.burger = buildBurgerGeoms(T, A.mat); A.bTex = burgerSignTexture(T); A.bMat = unlitMat(T, { map: A.bTex, toneMapped: false, side: T.DoubleSide }); A.bGeo = burgerSignGeometry(T);
     return A.burger;
   };
   A.cvsGeoms = () => {
     if (A.cvs) return A.cvs;
-    A.cvs = buildCvsGeoms(T); A.cTex = cvsSignTexture(T); A.cMat = unlitMat(T, { map: A.cTex, toneMapped: false, side: T.DoubleSide }); A.cGeo = cvsSignGeometry(T);
+    A.cvs = buildCvsGeoms(T, A.mat); A.cTex = cvsSignTexture(T); A.cMat = unlitMat(T, { map: A.cTex, toneMapped: false, side: T.DoubleSide }); A.cGeo = cvsSignGeometry(T);
     return A.cvs;
   };
   A.dispose = () => {
-    A.geoms.body.dispose(); A.geoms.emi.dispose(); A.matBody.dispose(); A.matEmi.dispose(); A.matGlass.dispose(); A.matSign.dispose(); A.signTex.dispose(); A.signGeo.dispose(); A.glassGeo.dispose();
-    if (A.burger) { A.burger.body.dispose(); A.burger.emi.dispose(); A.bTex.dispose(); A.bMat.dispose(); A.bGeo.dispose(); A.burger = null; }
-    if (A.cvs) { A.cvs.body.dispose(); A.cvs.emi.dispose(); A.cTex.dispose(); A.cMat.dispose(); A.cGeo.dispose(); A.cvs = null; }
+    if (A.geoms.roof) A.geoms.roof.dispose(); A.geoms.body.dispose(); A.geoms.emi.dispose(); A.matBody.dispose(); A.matRoof.dispose(); A.matRoofB.dispose(); A.matRoofC.dispose(); A.matEmi.dispose(); A.matGlass.dispose(); A.matSign.dispose(); A.signTex.dispose(); A.signGeo.dispose(); A.glassGeo.dispose();
+    if (A.burger) { A.burger.roof.dispose(); A.burger.body.dispose(); A.burger.emi.dispose(); A.bTex.dispose(); A.bMat.dispose(); A.bGeo.dispose(); A.burger = null; }
+    if (A.cvs) { A.cvs.roof.dispose(); A.cvs.body.dispose(); A.cvs.emi.dispose(); A.cTex.dispose(); A.cMat.dispose(); A.cGeo.dispose(); A.cvs = null; }
   };
   return A;
 }
@@ -639,13 +656,14 @@ function boxV(T, list) { return list.map((b) => ({ name: b.name, min: new T.Vect
 // ── the crowd: clerk, 3..6 shoppers wandering the aisles, 2 dealers outside. All logic in STORE-LOCAL metres; humans live in `parent` (a group in store-local metres). ──
 const ROLES = ['shopper', 'conspiracy', 'pilot', 'kid', 'cop', 'shopper', 'stationcop', 'tourist'];
 const ROLE_COLOR = { shopper: 0x8FA0FF, conspiracy: 0x66FF99, pilot: 0xFFB05C, kid: 0xFF5CE1, cop: 0x5C7AFF, stationcop: 0x3A5CFF, tourist: 0xFFA0D0, dealer: 0xFFE24A, cashier: STORE_COLOR, fries: 0xD8312F };
+function rngWait(id) { return mulberry(hashStr(id) ^ 0xB0A7)(); }      // D-seed: no Math.random in game code (seeded per NPC id)
 function makeNpc(T, parent, o) {
   let human = null;
   try { human = createHuman(T, { color: o.color }); human.group.traverse((q) => { q.frustumCulled = false; }); parent.add(human.group); } catch (e) { human = null; }
   const npc = {
     id: o.id, name: o.name || lingo.name(hashStr(o.id)), seed: o.lex, role: o.role, known: o.known, human, scale: o.scale || 1, radius: 3.5,
     lx: o.x, lz: o.z, yaw: o.yaw || 0, speed: o.speed || 1.4, pos: new T.Vector3(), local: new T.Vector3(o.x, FY, o.z),
-    state: { route: [], wait: 1 + Math.random() * 3, moving: false, face: o.yaw || 0 },
+    rng: mulberry(hashStr(o.id) ^ 0xA11CE), state: { route: [], wait: 1 + rngWait(o.id) * 3, moving: false, face: o.yaw || 0 },
     say(ctx, item) { return lingo.line(npc, item ? { ctx: ctx, item: item, price: item.price } : ctx); },
   };
   return npc;
@@ -688,7 +706,7 @@ function createCrowd(T, parent, cfg) {
   if (HS !== 1) crowd.npcs.forEach((n) => { n.speed *= HS; });
   crowd.setKnown = (set) => { crowd.known = set; crowd.npcs.forEach((n) => { n.known = set; }); };
   const pickTarget = (n) => {
-    const rr = Math.random;
+    const rr = n.rng;
     if (rr() < 0.14) return { x: dm.cX + (rr() - 0.5) * 3, z: dm.cZ + dm.queueDz, face: Math.PI, counter: true };       // queue at the counter
     const lane = LANES_X[Math.floor(rr() * LANES_X.length)], z = dm.gz0 + rr() * (dm.gz1 - dm.gz0);
     let face = lane === LANES_X[0] ? -Math.PI / 2 : lane === LANES_X[LANES_X.length - 1] ? Math.PI / 2 : lane === LANES_X[3] ? -Math.PI / 2 : (rr() < 0.5 ? Math.PI / 2 : -Math.PI / 2);
@@ -714,9 +732,9 @@ function createCrowd(T, parent, cfg) {
         // slow pacing: walk to a point within 1.8 m of home, wait, face the street (+z) mostly
         if (st.route.length) {
           const p = st.route[0], dx = p.x - n.lx, dz = p.z - n.lz, d = Math.hypot(dx, dz);
-          if (d < 0.1) { st.route.shift(); if (!st.route.length) st.wait = 2 + Math.random() * 5; }
+          if (d < 0.1) { st.route.shift(); if (!st.route.length) st.wait = 2 + n.rng() * 5; }
           else { const s = Math.min(d, n.speed * dt); n.lx += dx / d * s; n.lz += dz / d * s; st.face = Math.atan2(-dx, -dz); moving = true; }
-        } else { st.wait -= dt; st.face = Math.PI * (0.5 + 0.5 * Math.sin(n.lx)); if (st.wait <= 0) st.route.push({ x: n.home.x + (Math.random() - 0.5) * 3.6, z: n.home.z }); }
+        } else { st.wait -= dt; st.face = Math.PI * (0.5 + 0.5 * Math.sin(n.lx)); if (st.wait <= 0) st.route.push({ x: n.home.x + (n.rng() - 0.5) * 3.6, z: n.home.z }); }
       } else if (n.patrol) {
         const ch = crowd.chase;
         if (ch) {   // run at the thief; stop when close
@@ -726,7 +744,7 @@ function createCrowd(T, parent, cfg) {
         } else if (st.wait > 0) { st.wait -= dt; st.face += Math.sin(performance.now() * 0.0007 + n.lx) * 0.004; }
         else {
           const p = GUARD_LOOP[n.wp % GUARD_LOOP.length], dx = p.x - n.lx, dz = p.z - n.lz, d = Math.hypot(dx, dz);
-          if (d < 0.15) { n.wp = (n.wp + 1) % GUARD_LOOP.length; st.wait = Math.random() < 0.5 ? 1 + Math.random() * 2.5 : 0; }
+          if (d < 0.15) { n.wp = (n.wp + 1) % GUARD_LOOP.length; st.wait = n.rng() < 0.5 ? 1 + n.rng() * 2.5 : 0; }
           else { const sp = Math.min(d, n.speed * dt); n.lx += dx / d * sp; n.lz += dz / d * sp; st.face = Math.atan2(-dx, -dz); moving = true; }
         }
       } else if (n.role === 'cashier') {
@@ -736,7 +754,7 @@ function createCrowd(T, parent, cfg) {
       } else {
         if (st.route.length) {
           const p = st.route[0], dx = p.x - n.lx, dz = p.z - n.lz, d = Math.hypot(dx, dz);
-          if (d < 0.12) { st.route.shift(); if (!st.route.length) { st.wait = 2 + Math.random() * 5; st.face = st.target ? st.target.face : st.face; } }
+          if (d < 0.12) { st.route.shift(); if (!st.route.length) { st.wait = 2 + n.rng() * 5; st.face = st.target ? st.target.face : st.face; } }
           else { const s = Math.min(d, n.speed * dt); n.lx += dx / d * s; n.lz += dz / d * s; const want = Math.atan2(-dx, -dz); let df = want - st.face; df = Math.atan2(Math.sin(df), Math.cos(df)); st.face += df * Math.min(1, dt * 8); moving = true; }
         } else {
           st.wait -= dt;
@@ -761,7 +779,7 @@ function makeInterior(T, geoms, dm) {
   dm = dm || PD; const W = dm.W, D = dm.D, H = dm.H, HW = dm.HW, HD = dm.HD;
   const inv = new T.Matrix4(), tmp = new T.Vector3();
   const it = {
-    floorY: FY, floors: geoms.floors || [], walls: boxV(T, geoms.walls), aisles: boxV(T, geoms.aisles), size: { w: W, d: D, h: H }, unit: 1, matrix: new T.Matrix4(), inverse: inv,
+    floorY: FY, floors: geoms.floors || [], walls: boxV(T, geoms.walls), aisles: boxV(T, geoms.aisles), size: { w: W, d: D, h: H, ch: H + 0.2 + ROOF_T }, unit: 1, matrix: new T.Matrix4(), inverse: inv,
     setMatrix(m, unit) { it.matrix.copy(m); inv.copy(m).invert(); if (unit) it.unit = unit; },
     toParent(v, out) { return (out || new T.Vector3()).copy(v).applyMatrix4(it.matrix); },
     toStore(v, out) { return (out || new T.Vector3()).copy(v).applyMatrix4(inv); },
@@ -787,18 +805,40 @@ function roundUnitBox(T) {
   g.setAttribute('position', new T.BufferAttribute(tp.pos.slice(), 3)); g.setAttribute('normal', new T.BufferAttribute(tp.nrm.slice(), 3)); g.computeBoundingSphere();
   return g;
 }
-function makeShelves(T, shared, store, id, dm) {
+// W2-W A6: the shelf stock palette = 3 accent tones (accent, accent into the floor tone, accent into white) + 2 neutrals (wall tone, dark floor tone). Rounded blocks, instanced.
+function stockPalette(mt) { mt = mt || tonesFor(null); const A1 = mt.accent; return [A1, mixHex(A1, mt.floor, 0.5), mixHex(A1, 0xFFFFFF, 0.5), mt.wall, mixHex(mt.floor, mt.dark, 0.4)]; }
+// W3-L (planet spec materials): the three structure roles. spec = planetSpec(...).materials {a, b, accent} (0xRRGGBB) or null = the static DUSK roles (ship-look TONES, station / standalone store).
+// a = the planet ground colour, b = its canopy / hill dark: used as the wall / floor roles lifted toward white (a 60 %, b 30 %) so a building still reads against the ground it stands on; accent is untouched.
+export function tonesFor(spec) {
+  if (!spec || spec.a == null || spec.b == null || spec.accent == null) return { wall: TONES.wall, floor: TONES.floor, accent: TONES.accent, dark: TONES.dark, key: 'dusk' };
+  return { wall: mixHex(spec.a, 0xFFFFFF, 0.6), floor: mixHex(spec.b, 0xFFFFFF, 0.3), accent: spec.accent, dark: mixHex(spec.b, 0x000000, 0.45), key: spec.a + ':' + spec.b + ':' + spec.accent };
+}
+// every stockRow (store-local metres: x, y = shelf board top, z0..z1, depth) -> blocks of 0.45-0.8 m along the row; rng = seeded (no Math.random); ~8 % gaps so a row reads as stock, not a bar
+function stockBlocks(rows, rng, mt) {
+  const pal = stockPalette(mt), out = [];
+  rows.forEach((row, ri) => {
+    const len = row.z1 - row.z0, n = Math.max(2, Math.floor(len / 0.8)), pitch = len / n;
+    for (let k = 0; k < n; k++) {
+      if (rng() < 0.08) continue;
+      const w = pitch * (0.55 + 0.3 * rng()), h = 0.26 + 0.2 * rng(), dp = row.depth * (0.78 + 0.22 * rng()), ci = Math.floor(rng() * 5);
+      out.push({ x: row.x, y: row.y + h / 2, z: row.z0 + (k + 0.5) * pitch, sx: dp, sy: h, sz: w, hex: pal[ci], row: ri, neutral: ci >= 3 });
+    }
+  });
+  return out;
+}
+function makeShelves(T, shared, store, id, dm, mt) {
+  mt = mt || tonesFor(null);
   const RACKS = (dm || PD).racks;   // store-local metres, in the lanes beside the gondolas
   const r = mulberry(hashStr('shelves:' + id)), menu = store.menu, shelves = [];
   const mesh = new T.InstancedMesh(shared.geo, shared.mat, RACKS.length * 7); mesh.name = 'store-shelves'; mesh.frustumCulled = false;
   const m = new T.Matrix4(), q = new T.Quaternion(), sc = new T.Vector3(), ps = new T.Vector3(), col = new T.Color();
   RACKS.forEach((rk, i) => {
     const item = menu[Math.floor(r() * menu.length)], n = 3 + Math.floor(r() * 4);
-    m.compose(ps.set(rk[0], FY + 0.6, rk[1]), q, sc.set(1.3, 1.2, 0.8)); mesh.setMatrixAt(i * 7, m);      // rack 0.69 H tall: the stock on top is at 0.7-0.93 H, within reach mesh.setColorAt(i * 7, col.set(0x4A4256));
+    m.compose(ps.set(rk[0], FY + 0.6, rk[1]), q, sc.set(1.3, 1.2, 0.8)); mesh.setMatrixAt(i * 7, m); mesh.setColorAt(i * 7, col.set(mixHex(mt.floor, mt.dark, 0.2)));      // rack 0.69 H tall: the stock on top is at 0.7-0.93 H, within reach (W2-W: the colour call sat inside this comment, the rack drew black)
     const slots = [];
     for (let k = 0; k < 6; k++) {
       const mm = new T.Matrix4().compose(ps.set(rk[0] + (k % 3 - 1) * 0.38, FY + 1.2 + 0.21, rk[1] + (Math.floor(k / 3) - 0.5) * 0.34), q, sc.set(0.32, 0.42, 0.32));
-      slots.push(mm); mesh.setColorAt(i * 7 + 1 + k, col.set(item.color || 0xFF5CE1).multiplyScalar(1.15));
+      slots.push(mm); mesh.setColorAt(i * 7 + 1 + k, col.set(stockPalette(mt)[hashStr(String(item.id || item.name || i)) % 3]).multiplyScalar(1.15));      // W2-W: rack stock = the accent family (one of 3), not the item's own brand colour
       if (k < n) mesh.setMatrixAt(i * 7 + 1 + k, mm); else mesh.setMatrixAt(i * 7 + 1 + k, shared.zero);
     }
     shelves.push({ id: id + '-shelf' + i, storeId: id, pos: new T.Vector3(rk[0], FY + 1.2, rk[1]), world: new T.Vector3(), item, n, nMax: n, taken: false, _base: i * 7 + 1, _slots: slots });
@@ -848,6 +888,7 @@ export function createStandaloneStore(THREE, opts) {
   const group = new T.Group(); group.name = 'standalone-store';
   const body = new T.Mesh(A.geoms.body, A.matBody), emi = new T.Mesh(A.geoms.emi, A.matEmi), sign = new T.Mesh(A.signGeo, A.matSign), glass = new T.Mesh(A.glassGeo, A.matGlass);
   [body, emi, sign, glass].forEach((m) => { m.frustumCulled = false; group.add(m); });
+  if (A.geoms.roof) { const rf = new T.Mesh(A.geoms.roof, A.matRoof); rf.frustumCulled = false; group.add(rf); }
   glass.renderOrder = 2;
   const humans = new T.Group(); humans.name = 'store-humans'; group.add(humans);
   const crowd = createCrowd(T, humans, { id: opts.id || 'store', lex: opts.lex != null ? opts.lex : hashStr(opts.id || 'store'), shoppers: opts.shoppers, dealers: opts.dealers, known: opts.known, dims: CD });
@@ -866,6 +907,7 @@ export function createCvsProp(THREE, assets) {
   const group = new T.Group(); group.name = 'pokemans-cvs-prop';
   const body = new T.Mesh(cg.body, assets.matBody), emi = new T.Mesh(cg.emi, assets.matEmi), sign = new T.Mesh(assets.cGeo, assets.cMat);
   [body, emi, sign].forEach((m) => { m.frustumCulled = false; group.add(m); });
+  if (cg.roof) { const rf = new T.Mesh(cg.roof, assets.matRoofC); rf.frustumCulled = false; group.add(rf); }
   return { group, walls: boxV(T, cg.walls), reviveLocal: new T.Vector3(-CVS_WX, FY, 5.4), healLocal: new T.Vector3(CVS_WX, FY, 5.4), tris: cg.tris + 12 };
 }
 export const STORE_DIMS = { W: PD.W, D: PD.D, H: PD.H, floorY: FY, halfW: PD.HW, halfD: PD.HD, compact: { W: CD.W, D: CD.D, H: CD.H, halfD: CD.HD, npcSpot: { x: CD.cX, z: CD.cZ - 2.4 }, counter: { x: CD.cX, z: CD.cZ + 2.1 } } };
@@ -1000,6 +1042,20 @@ function resGeometries(T) {
   return out;
 }
 
+// F1: Burger House plaza candidates, pad frame (X across the pad, the 7/11 stands on -Z, its glass door at z = -off, x = doorX). Pure geometry (no terrain): every returned point is 20-40 L from the 7/11 door,
+// on the pad side of the store front (z >= -14 L = the village keep-out line, so never behind the store), >= 6 L off the hex plate and <= 38 L from the pad centre. Sorted by preference (28 L out first, wide angles last).
+// Units: world units (L = one ship length). Returns [{ x, z, r, deg }] in world units.
+export function burgerPlazaCands(L, padR, off, doorX) {
+  const out = [], apo = 0.8660254 * padR, rs = [28, 24, 32, 36, 22, 38], degs = [50, 35, 65, 80, 20];
+  for (const r of rs) for (const dg of degs) for (const sg of [-1, 1]) {
+    const a = dg * Math.PI / 180, x = doorX + sg * r * L * Math.sin(a), z = -off + r * L * Math.cos(a), hx1 = x * 0.8660254;
+    const onPad = Math.abs(z) < apo + 6 * L && Math.abs(hx1 + z * 0.5) < apo + 6 * L && Math.abs(hx1 - z * 0.5) < apo + 6 * L;
+    if (onPad || Math.hypot(x, z) > 38 * L || z < -14 * L) continue;
+    out.push({ x, z, r, deg: sg * dg });
+  }
+  return out;
+}
+
 export function createWorld(THREE, ps, L, mods) {
   const T = THREE, weapons = (mods && mods.weapons) || null, parts = (mods && mods.parts) || null;
   const rngOf = (seed) => (parts && parts.mulberry) ? parts.mulberry(seed) : mulberry(seed);
@@ -1009,8 +1065,8 @@ export function createWorld(THREE, ps, L, mods) {
   const world = { group, stores: [], shards: [], nearStore: null, nearBurger: null, nearCvs: null, nearNpc: null, burgerHouse: null, cvs: null, onShard: null, onBusted: null, onCopSay: null, heat: 0, cart: [], lastCheckout: [], heatStore: null, resources: [], resGas: false, node: null, storeTris: 0, burgerTris: 0, known: new Set() };
 
   let A = null, matShard = null, shardGeo = null;
-  let bodies = null, emis = null, signs = null, glasses = null, shardMesh = null;
-  let shelfShared = null;
+  let bodies = null, roofs = null, emis = null, signs = null, glasses = null, shardMesh = null;
+  let shelfShared = null, stockGeo = null;      // stockGeo: one rounded unit block (vertex colour white) for the instanced shelf stock
   let cvs = null, cvsSite = null;                           // Q14 POKEMANS CVS: { node, matrix }; cvsSite = { id, dir } set by ship.js (setCvsSite)
   let burger = null;                                        // { node, meshes[], matrix, ... }
   let sites = [], taken = new Set();
@@ -1019,14 +1075,25 @@ export function createWorld(THREE, ps, L, mods) {
   const hookRide = (root) => { if (!ps || !ps.sync) return; root.traverse((m) => { if (m.isMesh && !Object.prototype.hasOwnProperty.call(m, 'onBeforeRender')) m.onBeforeRender = ps.sync; }); };
   const _m = new T.Matrix4(), _v = new T.Vector3(), _q = new T.Quaternion(), _q2 = new T.Quaternion(), _s = new T.Vector3(), _up = new T.Vector3(), _yAxis = new T.Vector3(0, 1, 0);
 
+  // W3-L: the planet's spec materials (mods.materialsFor(node) -> {a, b, accent} or null); the shared assets are rebuilt when a new planet's three colours differ from the ones they were built with
+  const matSpec = (nd) => { try { return (nd && mods && mods.materialsFor && mods.materialsFor(nd)) || null; } catch (e) { return null; } };
+  function rethemeAssets(ms) {
+    if (!A || tonesFor(A.mat).key === tonesFor(ms).key) return;
+    if (A.geoms.roof) A.geoms.roof.dispose(); A.geoms.body.dispose(); A.geoms.emi.dispose();
+    if (A.burger) { A.burger.roof.dispose(); A.burger.body.dispose(); A.burger.emi.dispose(); A.bTex.dispose(); A.bMat.dispose(); A.bGeo.dispose(); A.burger = null; }
+    if (A.cvs) { A.cvs.roof.dispose(); A.cvs.body.dispose(); A.cvs.emi.dispose(); A.cTex.dispose(); A.cMat.dispose(); A.cGeo.dispose(); A.cvs = null; }
+    A.mat = ms; A.geoms = buildStoreGeomsH(T, { dims: PD, mat: ms }); world.storeTris = A.geoms.tris;
+  }
+  const curTones = () => tonesFor(A ? A.mat : null);
   function ensureShared() {
     if (A) return;
-    A = makeAssets(T, PD); world.storeTris = A.geoms.tris;
-    if (ps && ps.shared) { const u = A.matBody.uniforms, S = ps.shared; u.uLight = S.uLightDir; u.uUpW = S.uUpW; u.uSky = S.uFogCol; u.uFogK = S.uFogK; u.uNightF = S.uNight; }   // look rev 28: one light model for terrain / props / buildings
+    A = makeAssets(T, PD, matSpec(world.node)); world.storeTris = A.geoms.tris;
+    if (ps && ps.shared) { const u = A.matBody.uniforms, S = ps.shared; u.uLight = S.uLightDir; u.uUpW = S.uUpW; u.uSky = S.uFogCol; u.uFogK = S.uFogK; u.uNightF = S.uNight; for (const rm of [A.matRoof, A.matRoofB, A.matRoofC]) { const v = rm.uniforms; v.uLight = S.uLightDir; v.uUpW = S.uUpW; v.uSky = S.uFogCol; v.uFogK = S.uFogK; v.uNightF = S.uNight; } }   // look rev 28: one light model for terrain / props / buildings
     matShard = glowMat(T, A.uniformsT);
     shardGeo = shardGeometry(T);
     resMat = new T.ShaderMaterial({ vertexShader: RES_VERT, fragmentShader: RES_FRAG, vertexColors: true, side: T.DoubleSide, uniforms: { uTime: A.uniformsT, uScan: { value: 0 } } });
     resGeos = resGeometries(T);
+    stockGeo = roundUnitBox(T); { const n = stockGeo.attributes.position.count, c = new Float32Array(n * 3).fill(1); stockGeo.setAttribute('color', new T.BufferAttribute(c, 3)); }
   }
 
   // ── sites: one per outpost, or one on the flattest land found by sampling ──
@@ -1087,7 +1154,8 @@ export function createWorld(THREE, ps, L, mods) {
     for (const f of floors) {
       for (let a = 0; a <= 6; a++) for (let b = 0; b <= 6; b++) {      // 7x7 lattice over the rect (was 5 points: terrain between the corners and the centre rose above the plane at the CVS -+ corner)
         _sw.set(f.x0 + (f.x1 - f.x0) * a / 6, f.top, f.z0 + (f.z1 - f.z0) * b / 6).applyMatrix4(M); const l = _sw.length(); if (!(l > 0)) continue;
-        const fl = ps.floorLocal(_sw.x / l, _sw.y / l, _sw.z / l); if (!(fl > 0)) continue;
+        let fl = ps.floorLocal(_sw.x / l, _sw.y / l, _sw.z / l); if (!(fl > 0)) continue;
+        if (ps.meshFloorLocal) { const fm = ps.meshFloorLocal(_sw.x / l, _sw.y / l, _sw.z / l); if (fm > fl) fl = fm; }      // B-A14: ps.groundTruth = max(DRAWN terrain, slab): seat on the drawn mesh too, or the mesh pokes through the slab (CVS lot: up to 0.03 H)
         _sg.copy(_sw).multiplyScalar(fl / l);
         s = Math.max(s, _sn.dot(_sg) - _sn.dot(_sw));
       }
@@ -1119,15 +1187,61 @@ export function createWorld(THREE, ps, L, mods) {
     site.node.matrix.copy(M); site.node.matrixWorldNeedsUpdate = true;
     st.interior.setMatrix(M, KS);
     if (st.shelves) st.shelves.forEach((sh) => sh.world.copy(sh.pos).applyMatrix4(M));
+    layoutApron(site);
+  }
+
+  // B2 (W2-W): the apron is a SKIN that follows the drawn terrain at every vertex: each vertex height = ps.meshFloorLocal under it (+ APRON_EPS), the outline rolls down APRON_DROP into the
+  // ground over the bevel width, no vertical faces (no skirt). Built in the site's store-local metres (the node matrix is M), rebuilt on every relayout. The registered apron rect (floors[2]) is unchanged.
+  const APRON_EPS = 0.008, APRON_DROP = 0.16, _am = new T.Matrix4(), _ap = new T.Vector3();
+  function apronLines(h) {      // local coordinate lines -h..h: dense at both outlines (the bevel + the rounded plan corners), 1.5 m pitch between
+    const e = [0, 0.12, 0.3, 0.5, 0.75, 1.05, 1.4], out = [];
+    e.forEach((v) => { out.push(-h + v, h - v); });
+    const lo = -h + 1.4, hi = h - 1.4, n = Math.max(1, Math.ceil((hi - lo) / 1.5));
+    for (let i = 1; i < n; i++) out.push(lo + (hi - lo) * i / n);
+    out.sort((a, b) => a - b);
+    return out.filter((v, i) => i === 0 || v - out[i - 1] > 1e-6);
+  }
+  function apronSdf(x, z, hx, hz, R, out) {      // signed distance to the rounded rect (negative inside); out = [nx, nz] outward gradient
+    const qx = Math.abs(x) - (hx - R), qz = Math.abs(z) - (hz - R), ox = Math.max(qx, 0), oz = Math.max(qz, 0), l = Math.hypot(ox, oz), sd = l + Math.min(Math.max(qx, qz), 0) - R;
+    let nx, nz; if (l > 1e-9) { nx = ox / l; nz = oz / l; } else if (qx > qz) { nx = 1; nz = 0; } else { nx = 0; nz = 1; }
+    out[0] = nx * (x < 0 ? -1 : 1); out[1] = nz * (z < 0 ? -1 : 1);
+    return sd;
+  }
+  function apronGeometry(M, sp) {
+    const hx = sp.w / 2, hz = sp.d / 2, xs = apronLines(hx), zs = apronLines(hz), nx = xs.length, nz = zs.length, pos = new Float32Array(nx * nz * 3), col = new Float32Array(nx * nz * 3), g = [0, 0];
+    _am.copy(M).invert(); const c = new T.Color(curTones().floor); c.multiplyScalar(0.8);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      let x = xs[i], z = zs[j]; const sd = apronSdf(x, z, hx, hz, sp.rc, g);
+      if (sd > 0) { x -= g[0] * sd; z -= g[1] * sd; }
+      const inset = sd > 0 ? 0 : -sd, t = Math.min(1, inset / sp.bevel), drop = APRON_DROP * (1 - t) * (1 - t);
+      let y = 0;
+      _ap.set(sp.cx + x, sp.top, sp.cz + z).applyMatrix4(M); const l = _ap.length();
+      if (l > 0 && ps && (ps.meshFloorLocal || ps.floorLocal)) {
+        const dx = _ap.x / l, dy = _ap.y / l, dz = _ap.z / l, r = ps.meshFloorLocal ? ps.meshFloorLocal(dx, dy, dz) : ps.floorLocal(dx, dy, dz);
+        if (r > 0) { _ap.set(dx * r, dy * r, dz * r).applyMatrix4(_am); y = _ap.y; } else y = sp.top;
+      } else y = sp.top;
+      const k = (j * nx + i) * 3; pos[k] = sp.cx + x; pos[k + 1] = y + APRON_EPS - drop; pos[k + 2] = sp.cz + z; col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
+    }
+    const idx = [];
+    for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, b = a + 1, d = a + nx, e = d + 1; idx.push(a, d, e, a, e, b); }
+    const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.BufferAttribute(pos, 3)); geo.setAttribute('color', new T.BufferAttribute(col, 3)); geo.setIndex(idx);
+    geo.computeVertexNormals(); geo.computeBoundingSphere();
+    return geo;
+  }
+  function layoutApron(site) {
+    const sp = A && A.geoms && A.geoms.apron; if (!sp || !site.node) return;
+    const geo = apronGeometry(site.M, sp);
+    if (!site.apron) { site.apron = new T.Mesh(geo, A.matBody); site.apron.name = 'store-apron'; site.apron.frustumCulled = false; site.node.add(site.apron); hookRide(site.apron); }
+    else { site.apron.geometry.dispose(); site.apron.geometry = geo; }
   }
 
   // Burger House: first outpost, on the nearest flat-ish land, window facing the pad
   function layoutBurger(site0) {
     if (!burger || !site0) return;
     const R = ps.radius || 1, pm = site0.pad;
-    const cands = [[-6, -4], [-8, -9], [5, -8], [-10, 0], [7, -3], [0, -14], [-14, -6], [12, -10]];
+    const padRr = site0.padR > 0 ? site0.padR : PAD_R_L * OS * L, padA = HEX_APO * padRr + (PAD_GAP_L + 1.4) * L, off = storeOffset(padRr), stZ = -(off + PD.HD * KS), stX = -0.75 * OS * L;     // the lot is ~1.4 L from its centre to a corner
+    const cands = burgerPlazaCands(L, padRr, off, stX).map((q) => [q.x / (OS * L), q.z / (OS * L)]);      // D5 locked: the Burger House stands on the plaza (one mechanism)
     let best = null;
-    const padRr = site0.padR > 0 ? site0.padR : PAD_R_L * OS * L, padA = HEX_APO * padRr + (PAD_GAP_L + 1.4) * L, stZ = -(storeOffset(padRr) + PD.HD * KS), stX = -0.75 * OS * L;     // the lot is ~1.4 L from its centre to a corner
     for (const c of cands) {
       const cx = c[0] * OS * L, cz = c[1] * OS * L, hx1 = cx * HEX_APO;
       const onPad = Math.abs(cz) < padA && Math.abs(hx1 + cz * 0.5) < padA && Math.abs(hx1 - cz * 0.5) < padA, onStore = Math.hypot(cx - stX, cz - stZ) < 5 * L;      // never on the hex plate, never on the 7/11
@@ -1164,8 +1278,8 @@ export function createWorld(THREE, ps, L, mods) {
     if (cvs || !cvsSite || !world.node || String(world.node.id) !== cvsSite.id || !A) return;
     const cg = A.cvsGeoms();
     const node = new T.Group(); node.name = 'pokemans-cvs'; node.matrixAutoUpdate = false;
-    const body = new T.Mesh(cg.body, A.matBody), emi = new T.Mesh(cg.emi, A.matEmi), sign = new T.Mesh(A.cGeo, A.cMat);
-    [body, emi, sign].forEach((m) => { m.frustumCulled = false; node.add(m); });
+    const body = new T.Mesh(cg.body, A.matBody), emi = new T.Mesh(cg.emi, A.matEmi), sign = new T.Mesh(A.cGeo, A.cMat), roof = new T.Mesh(cg.roof, A.matRoofC);
+    [body, emi, sign, roof].forEach((m) => { m.frustumCulled = false; node.add(m); });
     group.add(node); hookRide(node);
     cvs = { node, matrix: new T.Matrix4() };
     world.cvs = { id: world.node.id + '-cvs', name: 'POKEMANS CVS', pos: new T.Vector3(), reviveWin: new T.Vector3(), healWin: new T.Vector3(), radius: 3.0 * KS, matrix: new T.Matrix4(), unit: KS, floors: cg.floors, walls: boxV(T, cg.walls), tris: cg.tris + 12 };
@@ -1304,15 +1418,15 @@ export function createWorld(THREE, ps, L, mods) {
     const bg = A.burgerGeoms();
     world.burgerTris = bg.tris + 6;
     const node = new T.Group(); node.name = 'burger-house'; node.matrixAutoUpdate = false;
-    const body = new T.Mesh(bg.body, A.matBody), emi = new T.Mesh(bg.emi, A.matEmi), sign = new T.Mesh(A.bGeo, A.bMat);
-    [body, emi, sign].forEach((m) => { m.frustumCulled = false; node.add(m); });
+    const body = new T.Mesh(bg.body, A.matBody), emi = new T.Mesh(bg.emi, A.matEmi), sign = new T.Mesh(A.bGeo, A.bMat), roof = new T.Mesh(bg.roof, A.matRoofB);
+    [body, emi, sign, roof].forEach((m) => { m.frustumCulled = false; node.add(m); });
     const lex = hashStr((world.node ? world.node.id : 'p') + '-lex');
     const humans = new T.Group(); node.add(humans);
     const clerk = makeNpc(T, humans, { id: (world.node ? world.node.id : 'p') + '-burger-clerk', color: ROLE_COLOR.fries, role: 'fries', lex, known: world.known, x: BH.CLERK[0], z: BH.CLERK[1], yaw: -2.4, name: lingo.name(hashStr('fries' + lex)) });
     clerk.say = (ctx, item) => lingo.line(clerk, ctx || 'fries');
     clerk.state.face = 0; clerk.yaw = -2.4;
     group.add(node);
-    burger = { node, meshes: [body, emi, sign], matrix: new T.Matrix4(), clerk, humans };
+    burger = { node, meshes: [body, emi, sign, roof], matrix: new T.Matrix4(), clerk, humans };
     world.burgerHouse = {
       id: (world.node ? world.node.id : 'p') + '-burger', name: 'BURGER HOUSE', pos: new T.Vector3(), windowPos: new T.Vector3(), radius: 5.5 * KS, matrix: new T.Matrix4(), unit: KS,
       clerk: { name: clerk.name, seed: lex, role: 'fries', known: world.known, human: clerk.human, npc: clerk, say: clerk.say, lines: [clerk.say('fries'), clerk.say('greeting'), clerk.say('fries')] },
@@ -1345,14 +1459,18 @@ export function createWorld(THREE, ps, L, mods) {
         };
         fillStoreRecord(store, crowd, f.id);
         if (!shelfShared) shelfShared = { geo: roundUnitBox(T), mat: unlitMat(T, { color: 0xFFFFFF }), zero: new T.Matrix4().makeScale(0, 0, 0) };
-        const shelfMesh = makeShelves(T, shelfShared, store, f.id, PD); node.add(shelfMesh);
+        const shelfMesh = makeShelves(T, shelfShared, store, f.id, PD, curTones()); node.add(shelfMesh);
+        const blocks = stockBlocks(A.geoms.stockRows || [], mulberry(hashStr('stock:' + f.id)), curTones()), stockMesh = new T.InstancedMesh(stockGeo, A.matBody, Math.max(1, blocks.length)), sm = new T.Matrix4(), sc4 = new T.Vector3(), sq = new T.Quaternion(), sp4 = new T.Vector3(), scol = new T.Color();
+        blocks.forEach((b, bi) => { sm.compose(sp4.set(b.x, b.y, b.z), sq, sc4.set(b.sx, b.sy, b.sz)); stockMesh.setMatrixAt(bi, sm); stockMesh.setColorAt(bi, scol.set(b.hex)); });
+        stockMesh.count = blocks.length; stockMesh.name = 'store-stock'; stockMesh.frustumCulled = false; stockMesh.instanceMatrix.needsUpdate = true; if (stockMesh.instanceColor) stockMesh.instanceColor.needsUpdate = true; node.add(stockMesh);
+        store.stock = { rows: (A.geoms.stockRows || []).length, blocks: blocks.length, tris: blocks.length * (stockGeo.attributes.position.count / 3), colors: Array.from(new Set(blocks.map((b) => b.hex))).length };
         makeSecurity(T, store, crowd);
         crowd.frame = new T.Matrix4();           // planet-local frame of this store (layoutStore keeps it equal to site.M)
-        sites.push({ pad: f.m.clone(), padR: f.radius, M: crowd.frame, store, node, crowd, shelfMesh });
+        sites.push({ pad: f.m.clone(), padR: f.radius, M: crowd.frame, store, node, crowd, shelfMesh, stockMesh, apron: null });
         world.stores.push(store);
       });
       // Burger House (first outpost only)
-      buildBurger(sites[0]);
+      if (!(mods && mods.structuresFor) || mods.structuresFor(world.node).indexOf('burger') >= 0) buildBurger(sites[0]);      // P02: planetSpec lists 'burger'; no hook = old behaviour
       if (world.stores[0]) world.stores[0].burgerHouse = world.burgerHouse;
       // shard records
       world.shards = [];
@@ -1360,15 +1478,15 @@ export function createWorld(THREE, ps, L, mods) {
       buildResources();
       // instanced meshes
       const n = Math.max(1, sites.length);
-      bodies = new T.InstancedMesh(A.geoms.body, A.matBody, n); emis = new T.InstancedMesh(A.geoms.emi, A.matEmi, n); signs = new T.InstancedMesh(A.signGeo, A.matSign, n); glasses = new T.InstancedMesh(A.glassGeo, A.matGlass, n);
+      bodies = new T.InstancedMesh(A.geoms.body, A.matBody, n); emis = new T.InstancedMesh(A.geoms.emi, A.matEmi, n); roofs = new T.InstancedMesh(A.geoms.roof, A.matRoof, n); signs = new T.InstancedMesh(A.signGeo, A.matSign, n); glasses = new T.InstancedMesh(A.glassGeo, A.matGlass, n);
       glasses.renderOrder = 2;
       shardMesh = new T.InstancedMesh(shardGeo, matShard, SHARDS_PER_PLANET);
       const palette = [0x5CE8FF, 0xFF5CE1, 0x8A6CFF];
       world.shards.forEach((s, i) => shardMesh.setColorAt(i, new T.Color(palette[i % 3]).multiplyScalar(1.35)));
       shardMesh.instanceColor.needsUpdate = true;
-      [bodies, emis, signs, glasses, shardMesh].forEach((m) => { m.frustumCulled = false; group.add(m); });
-      bodies.name = 'store-bodies'; emis.name = 'store-emissive'; signs.name = 'store-signs'; glasses.name = 'store-glass'; shardMesh.name = 'shards';
-      bodies.count = emis.count = signs.count = glasses.count = sites.length;
+      [bodies, roofs, emis, signs, glasses, shardMesh].forEach((m) => { m.frustumCulled = false; group.add(m); });
+      bodies.name = 'store-bodies'; roofs.name = 'store-roofs'; emis.name = 'store-emissive'; signs.name = 'store-signs'; glasses.name = 'store-glass'; shardMesh.name = 'shards';
+      bodies.count = roofs.count = emis.count = signs.count = glasses.count = sites.length;
     }
     frames.forEach((f, i) => { sites[i].pad.copy(f.m); sites[i].padR = f.radius; layoutStore(sites[i]); });
     layoutBurger(sites[0]);
@@ -1376,41 +1494,52 @@ export function createWorld(THREE, ps, L, mods) {
     layoutShards(frames);
     layoutResources(frames);
     for (let i = 0; i < sites.length; i++) {
-      bodies.setMatrixAt(i, sites[i].M); emis.setMatrixAt(i, sites[i].M); signs.setMatrixAt(i, sites[i].M); glasses.setMatrixAt(i, sites[i].M);
+      bodies.setMatrixAt(i, sites[i].M); roofs.setMatrixAt(i, sites[i].M); emis.setMatrixAt(i, sites[i].M); signs.setMatrixAt(i, sites[i].M); glasses.setMatrixAt(i, sites[i].M);
     }
-    bodies.instanceMatrix.needsUpdate = emis.instanceMatrix.needsUpdate = signs.instanceMatrix.needsUpdate = glasses.instanceMatrix.needsUpdate = true;
+    bodies.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = emis.instanceMatrix.needsUpdate = signs.instanceMatrix.needsUpdate = glasses.instanceMatrix.needsUpdate = true;
     hookRide(group);
     group.updateMatrixWorld(true);
   }
 
   // 2026-11-11: pads are (re)built after the structures can already be laid out (outposts reseed, site pads arrive from ship.js, a pad grows over a new footprint). ps calls this
   // after every pad rebuild so each slab is re-seated on the FINAL pad plane: one ground, never a slab seated on a hill that a later pad flattened.
+  // F1 audit: where the Burger House ended up relative to the pad and the first 7/11 (pad frame, L): distance pad centre -> Burger, store door -> Burger door (straight), `along` (>0 = pad side of the
+  // store front; the village keep-out is along <= 14 L past it), and whether the door-to-door line stays out of the store body (|x| < HW, |z| < HD in store-local metres).
+  world.burgerPlan = function () {
+    const st = sites[0], bh = world.burgerHouse; if (!st || !bh || !burger) return null;
+    const inv = new T.Matrix4().copy(st.pad).invert(), invS = new T.Matrix4().copy(st.M).invert();
+    const pb = new T.Vector3().copy(bh.pos).applyMatrix4(inv), ds = new T.Vector3(0, FY, PD.HD).applyMatrix4(st.M), dsP = ds.clone().applyMatrix4(inv);
+    const bd = new T.Vector3(BH.DOOR_X, FY, BH.WZ).applyMatrix4(burger.matrix), a = ds.clone().applyMatrix4(invS), b = bd.clone().applyMatrix4(invS), q = new T.Vector3();
+    let clear = true; for (let i = 1; i <= 64; i++) { q.lerpVectors(a, b, i / 64); if (Math.abs(q.x) < PD.HW && Math.abs(q.z) < PD.HD - 0.01) { clear = false; break; } }
+    return { padDistL: Math.hypot(pb.x, pb.z) / L, doorDistL: ds.distanceTo(bd) / L, alongL: (pb.z - dsP.z) / L, padFrameZL: pb.z / L, lineClear: clear, plaza: true };
+  };
+
   function relayoutGround() {
     if (!world.node || !sites.length) return;
     sites.forEach((st) => layoutStore(st));
     if (burger) layoutBurger(sites[0]);
     layoutCvs();
     if (bodies) {
-      for (let i = 0; i < sites.length; i++) { bodies.setMatrixAt(i, sites[i].M); emis.setMatrixAt(i, sites[i].M); signs.setMatrixAt(i, sites[i].M); glasses.setMatrixAt(i, sites[i].M); }
-      bodies.instanceMatrix.needsUpdate = emis.instanceMatrix.needsUpdate = signs.instanceMatrix.needsUpdate = glasses.instanceMatrix.needsUpdate = true;
+      for (let i = 0; i < sites.length; i++) { bodies.setMatrixAt(i, sites[i].M); roofs.setMatrixAt(i, sites[i].M); emis.setMatrixAt(i, sites[i].M); signs.setMatrixAt(i, sites[i].M); glasses.setMatrixAt(i, sites[i].M); }
+      bodies.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = emis.instanceMatrix.needsUpdate = signs.instanceMatrix.needsUpdate = glasses.instanceMatrix.needsUpdate = true;
     }
     group.updateMatrixWorld(true);
   }
   world.relayoutGround = relayoutGround;
 
   function disposeSites() {
-    sites.forEach((s) => { s.crowd.dispose(); if (s.shelfMesh) s.shelfMesh.dispose(); group.remove(s.node); });
+    sites.forEach((s) => { s.crowd.dispose(); if (s.shelfMesh) s.shelfMesh.dispose(); if (s.stockMesh) s.stockMesh.dispose(); if (s.apron) s.apron.geometry.dispose(); group.remove(s.node); });
     world.cart = []; world.heat = 0; world.heatStore = null;
     if (burger) { if (burger.clerk.human) { try { burger.clerk.human.dispose(); } catch (e) { /* ignore */ } } group.remove(burger.node); burger = null; }
     world.burgerHouse = null; disposeCvs();
     sites = []; world.stores = [];
-    [bodies, emis, signs, glasses, shardMesh].forEach((m) => { if (m) { group.remove(m); m.dispose(); } });
-    bodies = emis = signs = glasses = shardMesh = null;
+    [bodies, roofs, emis, signs, glasses, shardMesh].forEach((m) => { if (m) { group.remove(m); m.dispose(); } });
+    bodies = roofs = emis = signs = glasses = shardMesh = null;
     disposeResources();
   }
 
   world.attach = function (node) {
-    world.detach(); world.node = node; taken = new Set(); rstate.clear(); build();
+    world.detach(); world.node = node; taken = new Set(); rstate.clear(); rethemeAssets(matSpec(node)); build();
     return world;
   };
   world.detach = function () { if (ps && ps.floorClear) ps.floorClear(); disposeSites(); world.shards = []; world.node = null; world.nearStore = world.nearBurger = world.nearCvs = world.nearNpc = null; lastKey = ''; };
@@ -1449,16 +1578,17 @@ export function createWorld(THREE, ps, L, mods) {
     if (n.role === 'dealer' && !state.item && n.menu && n.menu.length) state.item = n.menu[hashStr(n.id + (state.steps | 0)) % n.menu.length];
     return lingo.converse(n, state);
   };
+  const lineRng = mulberry(0x11AE);      // seeded (no Math.random in game code)
   const CYCLE = ['greeting', 'pitch', 'cashier', 'gossip'];
   world.npcLine = function (id) {
     const f = findNpc(id); if (!f) return '';
     const n = f.npc; n.known = world.known;
     let ctx = n.role === 'fries' ? 'fries' : n.role === 'dealer' ? 'dealer' : n.role === 'cashier' ? CYCLE[(f.store ? f.store.lineIdx++ : 0) % CYCLE.length] : ['shopper', 'gossip', 'warning', 'lore'][(n._cyc = (n._cyc | 0) + 1) % 4];
     if (n.patrol && n.isGuard) ctx = f.store && f.store.security && f.store.security.state === 'chase' ? 'copchase' : world.heat >= 1 ? 'copwarn' : 'warning';
-    else if (n.role === 'cashier' && world.cart.length && Math.random() < 0.6) ctx = 'cart';
-    else if (n.role !== 'cashier' && n.role !== 'dealer' && n.role !== 'fries' && world.heat > 0 && Math.random() < 0.5) ctx = 'shoplift';
-    if (ctx === 'pitch' && f.store) return n.say('pitch', f.store.menu[Math.floor(Math.random() * f.store.menu.length)]);
-    if (ctx === 'dealer' && n.menu) return n.say('dealer', n.menu[Math.floor(Math.random() * n.menu.length)]);
+    else if (n.role === 'cashier' && world.cart.length && lineRng() < 0.6) ctx = 'cart';
+    else if (n.role !== 'cashier' && n.role !== 'dealer' && n.role !== 'fries' && world.heat > 0 && lineRng() < 0.5) ctx = 'shoplift';
+    if (ctx === 'pitch' && f.store) return n.say('pitch', f.store.menu[Math.floor(lineRng() * f.store.menu.length)]);
+    if (ctx === 'dealer' && n.menu) return n.say('dealer', n.menu[Math.floor(lineRng() * n.menu.length)]);
     return n.say(ctx);
   };
 
@@ -1485,6 +1615,12 @@ export function createWorld(THREE, ps, L, mods) {
     const sec = site.store.security;
     if (sec && sec.cop && world._pl && sec.sees(world._pl)) { world.heat = Math.min(3, Math.floor(world.heat + 0.25) + 1); world.heatStore = sh.storeId; secUpdate(site, 0); }
     return sh.item;
+  };
+  // A6: what is on the planet 7/11's shelves: the grabbable racks (id, item, n) + the instanced stock rows (rows, blocks, colours). Mirrors ship.js dbg.shelfState (station deck) so a test reads either.
+  world.shelfState = function () {
+    const shelves = [], stock = [];
+    for (const s of sites) { (s.store.shelves || []).forEach((sh) => shelves.push({ id: sh.id, id2: sh.item && sh.item.id, name: sh.item && sh.item.name, n: sh.n, nMax: sh.nMax, price: sh.item && sh.item.price })); if (s.store.stock) stock.push(Object.assign({ store: s.store.id }, s.store.stock)); }
+    return { shelves, stock, cart: world.cart.length, total: world.cartTotal() };
   };
   world.cartTotal = function () { return world.cart.reduce((a, c) => a + priceOf(c.item), 0); };
   world.checkout = function () {
@@ -1535,9 +1671,24 @@ export function createWorld(THREE, ps, L, mods) {
     return ia;
   };
 
+  // B-A13 cutaway roofs. Head = pl + 1.3 KS along the local up (planet-local). 7/11: the instanced roof shader undoes each site matrix itself, the CPU only needs "inside any site" to drive the one shared fade;
+  // Burger House / CVS are single nodes, so the head is brought into their local metres here. Exact footprint = interior half extents, head below the roof underside.
+  const _hd = new T.Vector3(), _hl = new T.Vector3(), _im = new T.Matrix4();
+  function inFoot(M, hx, hz, yMax, hd) { _hl.copy(hd).applyMatrix4(_im.copy(M).invert()); return Math.abs(_hl.x) < hx && Math.abs(_hl.z) < hz && _hl.y < yMax; }
+  function stepRoofs(dt, pl) {
+    if (!A) return;
+    if (!pl) { roofStep(A.matRoof, dt, 0, -1e9, 0, false); roofStep(A.matRoofB, dt, 0, -1e9, 0, false); roofStep(A.matRoofC, dt, 0, -1e9, 0, false); return; }
+    _hd.copy(pl); if (pl.lengthSq() > 1e-9) _hd.addScaledVector(_up.copy(pl).normalize(), 1.3 * KS);
+    let ins = false; for (const s of sites) if (inFoot(s.M, PD.HW, PD.HD, PD.H + 0.2, _hd)) { ins = true; break; }
+    roofStep(A.matRoof, dt, _hd.x, _hd.y, _hd.z, ins);
+    if (burger) { const l = _hl.copy(_hd).applyMatrix4(_im.copy(burger.matrix).invert()); roofStep(A.matRoofB, dt, l.x, l.y, l.z, inFoot(burger.matrix, BH.WX, BH.WZ, BH.H + 0.2, _hd)); } else roofStep(A.matRoofB, dt, 0, -1e9, 0, false);
+    if (cvs) { const l = _hl.copy(_hd).applyMatrix4(_im.copy(cvs.matrix).invert()); roofStep(A.matRoofC, dt, l.x, l.y, l.z, inFoot(cvs.matrix, 5, 3, 3.6, _hd)); } else roofStep(A.matRoofC, dt, 0, -1e9, 0, false);
+  }
+  world.roofMats = () => (A ? { store: A.matRoof, burger: A.matRoofB, cvs: A.matRoofC } : null);
   world.update = function (t, dt, pl) {
     if (!world.node || !bodies) return;
     A.uniformsT.value = t;
+    stepRoofs(dt, pl);
     // planet rescaled (pilot blend) or outposts re-laid: re-seat everything
     const outs = ps.outposts || [];
     let key = '';
@@ -1603,4 +1754,4 @@ export function createWorld(THREE, ps, L, mods) {
   return world;
 }
 // dev / smoke-test hook (node scripts build the geometry without a planet)
-export const _dev = { buildStoreGeomsH, buildBurgerGeoms, buildCvsGeoms, makeSoup, PD };
+export const _dev = { buildStoreGeomsH, buildBurgerGeoms, buildCvsGeoms, makeSoup, PD, CD };
