@@ -1,15 +1,16 @@
 ---
 id: emgor.archive
-title: ARCHIVE
-blurb: The grab-bag — older devices, experiments, and pages that still work
+title: 2023 PORTFOLIO
+blurb: The production portfolio: six tracks and three videos, streaming in-site, with the older devices and experiments orbiting it
 parent: emgor
-source: _EMGOR_SYNTH (older folders)
-tags: [archive, max-for-live, portfolio, experiments]
-updated: 2026-09-30
+source: ____EMGOR_ONLINE/EMGOR/resources/
+tags: [portfolio, production, video, 2023, max-for-live, experiments]
+updated: 2026-12-31
 draft: false
+launch: music.html
 size: 1.2
 ---
 
-# ARCHIVE
+# 2023 PORTFOLIO
 
-Everything that came before the current season and still runs. Max for Live devices, the 2024 production portfolio, the latency perception test. Nothing here is deleted, it is just not the front of the house any more.
+The production portfolio: six tracks and three videos, kept as they were made. The older devices and experiments that still run orbit it as moons.

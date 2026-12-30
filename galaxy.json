@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-04",
+  "generated": "2026-12-30",
   "nodes": [
     {
       "id": "emgor",
@@ -20,23 +20,26 @@
     },
     {
       "id": "emgor.archive",
-      "title": "ARCHIVE",
-      "blurb": "The grab-bag — older devices, experiments, and pages that still work",
+      "title": "2023 PORTFOLIO",
+      "blurb": "The production portfolio: six tracks and three videos, streaming in-site, with the older devices and experiments orbiting it",
       "parent": "emgor",
       "path": "universe/archive/_index.md",
       "route": "/archive",
       "depth": 1,
-      "children": 6,
+      "children": 4,
       "downloads": [],
       "links": [],
       "tags": [
-        "archive",
-        "max-for-live",
         "portfolio",
+        "production",
+        "video",
+        "2023",
+        "max-for-live",
         "experiments"
       ],
-      "updated": "2026-09-30",
-      "size": 1.2
+      "updated": "2026-12-31",
+      "size": 1.2,
+      "launch": "music.html"
     },
     {
       "id": "emgor.archive.generative-pieces",
@@ -510,51 +513,6 @@
       "order": 11
     },
     {
-      "id": "emgor.archive.portfolio-2024",
-      "title": "2024 PORTFOLIO",
-      "blurb": "Six produced tracks and three videos from 2024, streaming in-site",
-      "parent": "emgor.archive",
-      "path": "universe/archive/portfolio-2024.md",
-      "route": "/archive/portfolio-2024",
-      "depth": 2,
-      "children": 0,
-      "downloads": [],
-      "links": [],
-      "tags": [
-        "portfolio",
-        "production",
-        "video",
-        "2024"
-      ],
-      "updated": "2026-09-30",
-      "launch": "music.html",
-      "order": 3
-    },
-    {
-      "id": "emgor.archive.latency-test",
-      "title": "LATENCY PERCEPTION TEST",
-      "blurb": "Find the smallest audio delay you can actually feel",
-      "parent": "emgor.archive",
-      "path": "universe/archive/latency-test/_index.md",
-      "route": "/archive/latency-test",
-      "depth": 2,
-      "children": 0,
-      "downloads": [],
-      "links": [],
-      "tags": [
-        "latency",
-        "psychoacoustics",
-        "web-audio",
-        "perception",
-        "measurement",
-        "guitar"
-      ],
-      "updated": "2026-08-11",
-      "size": 1.4,
-      "launch": "latency-test.html",
-      "order": 4
-    },
-    {
       "id": "emgor.archive.4-i-gor",
       "title": "4-i-Gor",
       "blurb": "Teensy 4.0 quad-in / quad-out USB audio interface with MIDI",
@@ -661,7 +619,7 @@
       "path": "universe/music/_index.md",
       "route": "/music",
       "depth": 1,
-      "children": 3,
+      "children": 2,
       "downloads": [],
       "links": [
         {
@@ -734,29 +692,6 @@
         "release",
         "ep",
         "streaming"
-      ],
-      "updated": "2026-07-28"
-    },
-    {
-      "id": "emgor.music.portfolio",
-      "title": "2024 PORTFOLIO",
-      "blurb": "Six produced tracks and three videos from 2024, streaming in-site",
-      "parent": "emgor.music",
-      "path": "universe/music/portfolio.md",
-      "route": "/music/portfolio",
-      "depth": 2,
-      "children": 0,
-      "downloads": [],
-      "links": [
-        {
-          "label": "Listen — portfolio page",
-          "url": "music.html"
-        }
-      ],
-      "tags": [
-        "portfolio",
-        "production",
-        "video"
       ],
       "updated": "2026-07-28"
     },
