@@ -3880,7 +3880,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
                 var r = base[i * 3], gg = base[i * 3 + 1], b = base[i * 3 + 2];
                 if (gg < 0.6 * Math.min(r, b) && b > 0.5 * r && r > 0.5 * b) {
                     var lum = 0.3 * r + 0.59 * gg + 0.11 * b, k = clamp(lum / 0.2, 0.3, 1.6);
-                    if (lum < splitL) { c.copy(deep).multiplyScalar(clamp(lum / lumB, 0.7, 1.3)); } else c.copy(main).multiplyScalar(k);
+                    c.copy(main).multiplyScalar(k);      // W7: the rev 26-27 hull is back, one profile tint (the W6 luminance split made the jittered body patchy)
                     col.setXYZ(i, c.r, c.g, c.b);
                 } else col.setXYZ(i, r, gg, b);
             }
