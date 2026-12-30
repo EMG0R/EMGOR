@@ -50,9 +50,26 @@ test('7/11 stock: >= 20 shelf rows, every row long enough for >= 2 blocks; accen
   assert.ok(kinds.has('gondola') && kinds.has('wallL') && kinds.has('wallR'));
 });
 
-// ── F1: Burger House plaza (D5 pending; BURGER_ON_PLAZA is the one-line flip) ──
+// ── D3: every door opening is 2.2-2.4 H tall and >= 1.2 H wide (H = 1.75 m) ──
+test('D3: door heights land in 2.2-2.4 H (7/11, Burger House, station 7/11 front; CVS is a walk-up with service windows, no door)', () => {
+  const inR = (nm, h) => assert.ok(h >= 2.2 - 1e-6 && h <= 2.4 + 1e-6, nm + ' door ' + h.toFixed(3) + ' H');
+  inR('7/11', D.PD.gh / HMET); inR('station 7/11', D.CD.gh / HMET);
+  const lin = burgerG.walls.find((w) => w.name === 'lintel'); inR('Burger House', (lin.min[1] - 0.2) / HMET);
+  assert.ok(D.PD.DW * 2 / HMET >= 1.2 && D.CD.gl.DW * 2 / HMET >= 1.2, 'store door widths >= 1.2 H');
+  assert.ok((lin.max[0] - lin.min[0]) / HMET >= 1.2, 'Burger door width >= 1.2 H');
+});
+test('D3: hut door 2.3 H x 1.3 H (ship-village exports)', async () => {
+  const V = await import('../../js/ship-village.js');
+  assert.ok(V.HUT_DOOR_H_M / HMET >= 2.2 && V.HUT_DOOR_H_M / HMET <= 2.4, 'hut door ' + (V.HUT_DOOR_H_M / HMET).toFixed(3));
+  assert.ok(V.HUT_DOOR_W_M / HMET >= 1.2);
+});
+test('D3: hub arch opening + room gates land in 2.2-2.4 H, gate gap >= 1.2 H wide', async () => {
+  const Hb = await import('../../js/ship-hub.js');
+  for (const [nm, m] of [['arch', Hb.HUB_ARCH_DOOR_H_M], ['gate', Hb.HUB_GATE_H_M]]) assert.ok(m / HMET >= 2.2 && m / HMET <= 2.4, nm + ' ' + (m / HMET).toFixed(3) + ' H');
+});
+
+// ── F1: Burger House plaza (D5 locked: always on the plaza) ──
 const GEN = await import('../../js/ship-planet-gen.js');
-test('F1: BURGER_ON_PLAZA defaults true', () => assert.equal(W.BURGER_ON_PLAZA, true));
 test('F1: on every planet whose spec lists burger, the plaza candidates are 20-40 L from the 7/11 door, within 40 L of the pad, on the pad side, door-to-door line clear of the store body', () => {
   const RAMP = [0x3C2960, 0x8B6FC2, 0xA28AD3, 0xB9A5E3, 0xF0ECF9], look = (b) => ({ biome: b, palette: { ramp: RAMP, accent: 0xFF9AA8, sea: 0x3E6C99, atmo: 0xA8D8FF } });
   const L = 1, OS = 2.5, padR = 6 * OS * L, apo = 0.8660254 * padR, off = apo + 1.2 * L + (D.PD.parkZ1 - D.PD.HD) * (0.27 * L / 1.75), doorX = -0.75 * OS * L, BIOMES = ['lush', 'rocky', 'icy', 'sea'];

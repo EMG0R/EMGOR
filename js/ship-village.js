@@ -48,7 +48,8 @@ const VS = 1;                    // 2026-10-14: the whole village layout is 2.5x
 const RP = 7 * VS;                // plaza ring radius (villagers walk it)
 const BIG = 1.0;            // Q60: human scale (1 m, H = 1.75). 2026-11-25 plush pass: interior >= 3.5 x 3 H (6.1 x 5.2 m), ceiling 2.8 H (4.9 m), door 1.03 H x 1.63 H
 const TW = 0.9,      // wall thickness 0.9 m = 0.51 H (half-thickness >= 0.25 H so the 0.3 H foot step can never tunnel a wall)
-   DOOR_W = 2.275 * BIG, DOOR_H = 3.85 * BIG, FOUND = 1.6 * VS;     // wall thickness, door gap (1.8 m = 1.03 H), door height (2.85 m = 1.63 H), foundation depth
+   DOOR_W = 2.275 * BIG, DOOR_H = 4.025 * BIG, FOUND = 1.6 * VS;     // D3 (2026-12-30): door gap 2.275 m = 1.3 H, door height 4.025 m = 2.3 H (was 2.2 H: unified 2.2-2.4 H), foundation depth
+export const HUT_DOOR_H_M = DOOR_H, HUT_DOOR_W_M = DOOR_W;      // exported for the node door clause (tests/node/structure-budgets.test.mjs)
 const TMPL = [{ id: 'cottage', w: 9.675 * BIG, d: 8.8 * BIG, h: 5.95 * BIG, roof: 'gable' }];      // 2026-11-27: interior 4.5 x 4 H (7.875 x 7.0 m), ceiling 3.4 H (5.95 m), door 1.3 x 2.2 H      // E2: one hut template (A13: longhouse + tower retired); outer = interior + 2 x TW
 const HUT_R = [25 * BIG, 41 * BIG];      // inner / outer hut ring radius (m): the bigger hut keeps clear of the plaza, plots and stall
 const BELL_POST = [1.35, 1.35];

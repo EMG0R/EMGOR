@@ -14,6 +14,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PARTS, mulberry as pmul } from './ship-parts.js';
 import { normRig } from './ship-styles.js';
 import { VILLAGER_GEO, VILLAGER_TRI_BUDGET } from './ship-geo-cache.js';
+import { NEAR_FADE, nearBasic, nearBlend } from './ship-look.js';
 
 const VERT = /* glsl */`
 varying vec3 vC; varying vec3 vV; varying vec3 vN;
@@ -35,7 +36,7 @@ void main(){
 }`;
 // soft 3-band toon ramp (shadow / mid / light, blurred band edges), smooth normals, accent-coloured rim, no specular
 const FRAG = /* glsl */`
-uniform vec3 uRim; uniform vec3 uShade; uniform vec3 uLight;
+uniform vec3 uRim; uniform vec3 uShade; uniform vec3 uLight; uniform float uLMax; uniform float uNear;
 varying vec3 vC; varying vec3 vV; varying vec3 vN;
 #include <common>
 #include <logdepthbuf_pars_fragment>
@@ -51,11 +52,14 @@ void main(){
   gl_FragColor = vec4(vC * ramp + rim * uRim * 0.5, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  if (uLMax < 1.0) { float l = 0.5 * (max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)) + min(gl_FragColor.r, min(gl_FragColor.g, gl_FragColor.b))); if (l > uLMax) gl_FragColor.rgb *= uLMax / l; }      // pets: the finished colour (after the light + rim terms) never reads lighter than HSL L = uLMax (noon light made the partner near-white pink)
+  if (uNear > 0.0) { float na = smoothstep(0.5 * uNear, uNear, length(vV)); if (na < 0.01) discard; gl_FragColor.a = na; }      // near-fade (pets): dissolves inside the lens radius like the world
 }`;
 
-function mkToon(THREE) {
-  return new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, vertexColors: true, uniforms: {
+function mkToon(THREE, pet) {
+  const m = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, vertexColors: true, uniforms: { uLMax: { value: pet ? 0.62 : 1 }, uNear: pet ? NEAR_FADE : { value: 0 },
     uRim: { value: new THREE.Color(0xB89CFF) }, uShade: { value: new THREE.Color(0.50, 0.44, 0.70) }, uLight: { value: new THREE.Color(1.1, 1.08, 1.12) } } });
+  return pet ? nearBlend(m) : m;
 }
 
 // bone name -> world-space joint position at bind pose, parent. Round rig: head joint sits at the head centre (so headScale is exact about it), hands / feet / face / wings / orbs have their own bones
@@ -731,7 +735,7 @@ export function createPet(THREE, o = {}) {
   // W4c-H: the cap runs on EVERY path (with a ramp, without one: the interior dash partner has no rec / ramp and its seed colour was uncapped)
   { const fit = (c, lMax, sMin) => { const h = { h: 0, s: 0, l: 0 }; c.getHSL(h); c.setHSL(h.h, Math.max(h.s, sMin), Math.min(h.l, lMax)); };
     fit(body, 0.46, 0.38); fit(belly, 0.58, 0.3); }
-  const litMat = mkToon(THREE), emiMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const litMat = mkToon(THREE, true), emiMat = nearBasic(new THREE.MeshBasicMaterial({ vertexColors: true }));
   const geoms = [], root = new THREE.Group(), bodyG = new THREE.Group();
   root.add(bodyG);
   const paint = (g, c) => {      // W4e-S: WELDED + indexed (was toNonIndexed per-primitive normals): the shimmer is a function of position so coincident seam vertices stay equal and weld; then smooth vertex normals over the welded mesh = a plush blob at every distance

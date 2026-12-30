@@ -52,7 +52,6 @@ import { SEAT } from './ship-foot.js';
 
 export const STORE_NAME = 'INTERGALACTIC 7/11';
 export const STORE_COLOR = 0x8A3CFF;
-export const BURGER_ON_PLAZA = true;      // F1 (owner decision D5 pending): Burger House on the plaza, 20-40 L from the 7/11 door on the pad side. false = the old spot search around the pad (one line to flip)
 export const SHARDS_PER_PLANET = 20;
 export const SHARD_VALUE = 25;
 import { H_RATIO as HUMAN_H } from './ship-scale.js';   // human height in L (one definition, ship-scale.js)
@@ -152,6 +151,7 @@ function makeSoup(T, geoMin) {
 export function makeLitMaterial(T, ps) { return softMat(T, ps); }      // ship-look.js: the one lit material (planet light rig + soft toon ramp)
 
 // ── layout plan for a store of W x D x H metres (all store-local metres, front +Z). Planet stores are PD (64x40x15, ~2.5x the old floor area); the station store is CD (the old 40x26 footprint, same look). ──
+const DOOR_H_STATION = 2.4 * 1.75;      // D3: the compact (station) store door + glass front is 2.4 H tall (was H/2 = 6 m = 3.4 H)
 function makeDims(W, D, H) {
   const HW = W / 2, HD = D / 2, P = 5.6;                     // P = lane pitch: 1.6 m gondola + 4 m aisle (2.3 human heights)
   const xs = -HW + 3.2, nL = Math.floor((HW - 5.5 - xs) / P) + 1, lanes = [], gondolas = [];
@@ -160,7 +160,7 @@ function makeDims(W, D, H) {
   const gz0 = -HD + 5.8, gz1 = HD - 12.5, zN = -HD + 4.0, zS = gz1 + 2.4, cX = W * 0.1625, cZ = HD - 4.2;
   const la = lanes[1], lb = lanes[Math.min(3, nL - 2)];
   const racks = []; for (let i = 0; i < 6; i++) racks.push([lanes[1 + (i >> 1)] - 1.3, gz0 + (gz1 - gz0) * (i % 2 ? 0.75 : 0.25)]);
-  return { W, D, H, HW, HD, P, lanes, gondolas, gz0, gz1, zN, zS, cX, cZ, qx: lanes[nL - 1], racks, guard: [{ x: la, z: zS }, { x: la, z: zN }, { x: lb, z: zN }, { x: lb, z: zS }], gh: Math.min(7, H * 0.5), signW: Math.round(W * 0.5), signH: Math.round(W * 0.5) / 4.57,
+  return { W, D, H, HW, HD, P, lanes, gondolas, gz0, gz1, zN, zS, cX, cZ, qx: lanes[nL - 1], racks, guard: [{ x: la, z: zS }, { x: la, z: zN }, { x: lb, z: zN }, { x: lb, z: zS }], gh: DOOR_H_STATION, signW: Math.round(W * 0.5), signH: Math.round(W * 0.5) / 4.57,
     sg: { sY: H + 1.0 + Math.round(W * 0.5) / 4.57 / 2, sZ: HD + 0.5, tx: -HW + 3.5, tz: HD + 4.4, tcy: H + 6, tw: 7.0, th: 5.6 }, gl: { DW: 2.9, pier: 1.4, y0: 1.1 }, clerkDz: -2.4, custDz: 2.1, queueDz: 1.9, counterR: 4.5 };
 }
 // Q60 human-scaled planet store (store-local unit = 1 m, a 1.75 m human = 1 H). 2026-11-25 plush pass: door 1.0 H wide x 1.6 H tall, ceiling 2.8 H inside / 3.1 H roof, counter 0.6 H, shelves 0.6-1.2 H in 3 tiers, aisles 1.0 H, sign board 0.6 H.
@@ -656,13 +656,14 @@ function boxV(T, list) { return list.map((b) => ({ name: b.name, min: new T.Vect
 // ── the crowd: clerk, 3..6 shoppers wandering the aisles, 2 dealers outside. All logic in STORE-LOCAL metres; humans live in `parent` (a group in store-local metres). ──
 const ROLES = ['shopper', 'conspiracy', 'pilot', 'kid', 'cop', 'shopper', 'stationcop', 'tourist'];
 const ROLE_COLOR = { shopper: 0x8FA0FF, conspiracy: 0x66FF99, pilot: 0xFFB05C, kid: 0xFF5CE1, cop: 0x5C7AFF, stationcop: 0x3A5CFF, tourist: 0xFFA0D0, dealer: 0xFFE24A, cashier: STORE_COLOR, fries: 0xD8312F };
+function rngWait(id) { return mulberry(hashStr(id) ^ 0xB0A7)(); }      // D-seed: no Math.random in game code (seeded per NPC id)
 function makeNpc(T, parent, o) {
   let human = null;
   try { human = createHuman(T, { color: o.color }); human.group.traverse((q) => { q.frustumCulled = false; }); parent.add(human.group); } catch (e) { human = null; }
   const npc = {
     id: o.id, name: o.name || lingo.name(hashStr(o.id)), seed: o.lex, role: o.role, known: o.known, human, scale: o.scale || 1, radius: 3.5,
     lx: o.x, lz: o.z, yaw: o.yaw || 0, speed: o.speed || 1.4, pos: new T.Vector3(), local: new T.Vector3(o.x, FY, o.z),
-    state: { route: [], wait: 1 + Math.random() * 3, moving: false, face: o.yaw || 0 },
+    rng: mulberry(hashStr(o.id) ^ 0xA11CE), state: { route: [], wait: 1 + rngWait(o.id) * 3, moving: false, face: o.yaw || 0 },
     say(ctx, item) { return lingo.line(npc, item ? { ctx: ctx, item: item, price: item.price } : ctx); },
   };
   return npc;
@@ -705,7 +706,7 @@ function createCrowd(T, parent, cfg) {
   if (HS !== 1) crowd.npcs.forEach((n) => { n.speed *= HS; });
   crowd.setKnown = (set) => { crowd.known = set; crowd.npcs.forEach((n) => { n.known = set; }); };
   const pickTarget = (n) => {
-    const rr = Math.random;
+    const rr = n.rng;
     if (rr() < 0.14) return { x: dm.cX + (rr() - 0.5) * 3, z: dm.cZ + dm.queueDz, face: Math.PI, counter: true };       // queue at the counter
     const lane = LANES_X[Math.floor(rr() * LANES_X.length)], z = dm.gz0 + rr() * (dm.gz1 - dm.gz0);
     let face = lane === LANES_X[0] ? -Math.PI / 2 : lane === LANES_X[LANES_X.length - 1] ? Math.PI / 2 : lane === LANES_X[3] ? -Math.PI / 2 : (rr() < 0.5 ? Math.PI / 2 : -Math.PI / 2);
@@ -731,9 +732,9 @@ function createCrowd(T, parent, cfg) {
         // slow pacing: walk to a point within 1.8 m of home, wait, face the street (+z) mostly
         if (st.route.length) {
           const p = st.route[0], dx = p.x - n.lx, dz = p.z - n.lz, d = Math.hypot(dx, dz);
-          if (d < 0.1) { st.route.shift(); if (!st.route.length) st.wait = 2 + Math.random() * 5; }
+          if (d < 0.1) { st.route.shift(); if (!st.route.length) st.wait = 2 + n.rng() * 5; }
           else { const s = Math.min(d, n.speed * dt); n.lx += dx / d * s; n.lz += dz / d * s; st.face = Math.atan2(-dx, -dz); moving = true; }
-        } else { st.wait -= dt; st.face = Math.PI * (0.5 + 0.5 * Math.sin(n.lx)); if (st.wait <= 0) st.route.push({ x: n.home.x + (Math.random() - 0.5) * 3.6, z: n.home.z }); }
+        } else { st.wait -= dt; st.face = Math.PI * (0.5 + 0.5 * Math.sin(n.lx)); if (st.wait <= 0) st.route.push({ x: n.home.x + (n.rng() - 0.5) * 3.6, z: n.home.z }); }
       } else if (n.patrol) {
         const ch = crowd.chase;
         if (ch) {   // run at the thief; stop when close
@@ -743,7 +744,7 @@ function createCrowd(T, parent, cfg) {
         } else if (st.wait > 0) { st.wait -= dt; st.face += Math.sin(performance.now() * 0.0007 + n.lx) * 0.004; }
         else {
           const p = GUARD_LOOP[n.wp % GUARD_LOOP.length], dx = p.x - n.lx, dz = p.z - n.lz, d = Math.hypot(dx, dz);
-          if (d < 0.15) { n.wp = (n.wp + 1) % GUARD_LOOP.length; st.wait = Math.random() < 0.5 ? 1 + Math.random() * 2.5 : 0; }
+          if (d < 0.15) { n.wp = (n.wp + 1) % GUARD_LOOP.length; st.wait = n.rng() < 0.5 ? 1 + n.rng() * 2.5 : 0; }
           else { const sp = Math.min(d, n.speed * dt); n.lx += dx / d * sp; n.lz += dz / d * sp; st.face = Math.atan2(-dx, -dz); moving = true; }
         }
       } else if (n.role === 'cashier') {
@@ -753,7 +754,7 @@ function createCrowd(T, parent, cfg) {
       } else {
         if (st.route.length) {
           const p = st.route[0], dx = p.x - n.lx, dz = p.z - n.lz, d = Math.hypot(dx, dz);
-          if (d < 0.12) { st.route.shift(); if (!st.route.length) { st.wait = 2 + Math.random() * 5; st.face = st.target ? st.target.face : st.face; } }
+          if (d < 0.12) { st.route.shift(); if (!st.route.length) { st.wait = 2 + n.rng() * 5; st.face = st.target ? st.target.face : st.face; } }
           else { const s = Math.min(d, n.speed * dt); n.lx += dx / d * s; n.lz += dz / d * s; const want = Math.atan2(-dx, -dz); let df = want - st.face; df = Math.atan2(Math.sin(df), Math.cos(df)); st.face += df * Math.min(1, dt * 8); moving = true; }
         } else {
           st.wait -= dt;
@@ -1239,7 +1240,7 @@ export function createWorld(THREE, ps, L, mods) {
     if (!burger || !site0) return;
     const R = ps.radius || 1, pm = site0.pad;
     const padRr = site0.padR > 0 ? site0.padR : PAD_R_L * OS * L, padA = HEX_APO * padRr + (PAD_GAP_L + 1.4) * L, off = storeOffset(padRr), stZ = -(off + PD.HD * KS), stX = -0.75 * OS * L;     // the lot is ~1.4 L from its centre to a corner
-    const cands = BURGER_ON_PLAZA ? burgerPlazaCands(L, padRr, off, stX).map((q) => [q.x / (OS * L), q.z / (OS * L)]) : [[-6, -4], [-8, -9], [5, -8], [-10, 0], [7, -3], [0, -14], [-14, -6], [12, -10]];
+    const cands = burgerPlazaCands(L, padRr, off, stX).map((q) => [q.x / (OS * L), q.z / (OS * L)]);      // D5 locked: the Burger House stands on the plaza (one mechanism)
     let best = null;
     for (const c of cands) {
       const cx = c[0] * OS * L, cz = c[1] * OS * L, hx1 = cx * HEX_APO;
@@ -1510,7 +1511,7 @@ export function createWorld(THREE, ps, L, mods) {
     const pb = new T.Vector3().copy(bh.pos).applyMatrix4(inv), ds = new T.Vector3(0, FY, PD.HD).applyMatrix4(st.M), dsP = ds.clone().applyMatrix4(inv);
     const bd = new T.Vector3(BH.DOOR_X, FY, BH.WZ).applyMatrix4(burger.matrix), a = ds.clone().applyMatrix4(invS), b = bd.clone().applyMatrix4(invS), q = new T.Vector3();
     let clear = true; for (let i = 1; i <= 64; i++) { q.lerpVectors(a, b, i / 64); if (Math.abs(q.x) < PD.HW && Math.abs(q.z) < PD.HD - 0.01) { clear = false; break; } }
-    return { padDistL: Math.hypot(pb.x, pb.z) / L, doorDistL: ds.distanceTo(bd) / L, alongL: (pb.z - dsP.z) / L, padFrameZL: pb.z / L, lineClear: clear, plaza: BURGER_ON_PLAZA };
+    return { padDistL: Math.hypot(pb.x, pb.z) / L, doorDistL: ds.distanceTo(bd) / L, alongL: (pb.z - dsP.z) / L, padFrameZL: pb.z / L, lineClear: clear, plaza: true };
   };
 
   function relayoutGround() {
@@ -1577,16 +1578,17 @@ export function createWorld(THREE, ps, L, mods) {
     if (n.role === 'dealer' && !state.item && n.menu && n.menu.length) state.item = n.menu[hashStr(n.id + (state.steps | 0)) % n.menu.length];
     return lingo.converse(n, state);
   };
+  const lineRng = mulberry(0x11AE);      // seeded (no Math.random in game code)
   const CYCLE = ['greeting', 'pitch', 'cashier', 'gossip'];
   world.npcLine = function (id) {
     const f = findNpc(id); if (!f) return '';
     const n = f.npc; n.known = world.known;
     let ctx = n.role === 'fries' ? 'fries' : n.role === 'dealer' ? 'dealer' : n.role === 'cashier' ? CYCLE[(f.store ? f.store.lineIdx++ : 0) % CYCLE.length] : ['shopper', 'gossip', 'warning', 'lore'][(n._cyc = (n._cyc | 0) + 1) % 4];
     if (n.patrol && n.isGuard) ctx = f.store && f.store.security && f.store.security.state === 'chase' ? 'copchase' : world.heat >= 1 ? 'copwarn' : 'warning';
-    else if (n.role === 'cashier' && world.cart.length && Math.random() < 0.6) ctx = 'cart';
-    else if (n.role !== 'cashier' && n.role !== 'dealer' && n.role !== 'fries' && world.heat > 0 && Math.random() < 0.5) ctx = 'shoplift';
-    if (ctx === 'pitch' && f.store) return n.say('pitch', f.store.menu[Math.floor(Math.random() * f.store.menu.length)]);
-    if (ctx === 'dealer' && n.menu) return n.say('dealer', n.menu[Math.floor(Math.random() * n.menu.length)]);
+    else if (n.role === 'cashier' && world.cart.length && lineRng() < 0.6) ctx = 'cart';
+    else if (n.role !== 'cashier' && n.role !== 'dealer' && n.role !== 'fries' && world.heat > 0 && lineRng() < 0.5) ctx = 'shoplift';
+    if (ctx === 'pitch' && f.store) return n.say('pitch', f.store.menu[Math.floor(lineRng() * f.store.menu.length)]);
+    if (ctx === 'dealer' && n.menu) return n.say('dealer', n.menu[Math.floor(lineRng() * n.menu.length)]);
     return n.say(ctx);
   };
 
@@ -1752,4 +1754,4 @@ export function createWorld(THREE, ps, L, mods) {
   return world;
 }
 // dev / smoke-test hook (node scripts build the geometry without a planet)
-export const _dev = { buildStoreGeomsH, buildBurgerGeoms, buildCvsGeoms, makeSoup, PD };
+export const _dev = { buildStoreGeomsH, buildBurgerGeoms, buildCvsGeoms, makeSoup, PD, CD };

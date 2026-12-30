@@ -709,14 +709,20 @@ body.sh-photo #ship-hud { display: none; }      /* every HUD element lives insid
 .sh-ph {
     position: fixed;
     bottom: 22px;
-    left: 0;
-    right: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100vw - 32px);
+    padding: 5px 16px;
     text-align: center;
     font-family: var(--hud-font);
     font-size: 11px;
     letter-spacing: 0.12em;
-    color: color-mix(in srgb, var(--hud-ink-soft) 85%, transparent);
-    text-shadow: 0 0 8px color-mix(in srgb, var(--violet) 60%, transparent);
+    color: var(--hud-ink);
+    background: var(--hud-card);
+    border: var(--hud-border-w) solid var(--hud-line);
+    border-radius: var(--hud-radius);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
     pointer-events: none;
     opacity: 0;
     transition: opacity 0.5s ease;

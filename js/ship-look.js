@@ -10,7 +10,7 @@
 //     softMat(T, ps, opts)        THE lit material: vertex colour + vertex normal, shared planet light rig (sky fill + wrapped sun key + moon key + fog, exactly ship-planet LIGHT_GLSL) with a
 //                                 4-step soft toon ramp on the key and a faint view rim. opts.flat = true derives normals per pixel (geometry with no normal attribute), opts.ambient = the flat ambient floor (0.22; the station hangar uses a brighter one).
 //                                 Binds to ps.shared (uLightDir, uUpW, uFogCol, uFogK, uNight) or globalThis.EMGOR_SKY_UNIFORMS.
-//     NEAR_FADE                   { value } shared uniform: surfaces (not up-facing) closer than value world units to the camera dissolve to ~15 % coverage. ship-foot.js drives it (1.2 H on foot).
+//     NEAR_FADE                   { value } shared uniform: surfaces (not up-facing) closer than value world units to the camera alpha-blend down to 15 % (nearBlend flips `transparent` while value > 0). ship-foot.js drives it (1.2 H on foot).
 //     roofMat(T, ps, opts)        softMat for a ROOF group (B-A13 cutaway roofs): vertices carry aRf (cx,cz,hx,hz = the footprint, mesh-local metres) + aRy (head must be below this y). While the head is inside the footprint
 //                                 (+ROOF.MARGIN) the whole roof screen-door-dithers to uRoofA (<= ROOF.ALPHA); walls (plain softMat) never fade. opts.unlit = baked vertex colour, no light (hub stone).
 //     roofAttrs(T, geo, cx, cz, hx, hz, yMax)   add the footprint attributes to every vertex of a roof geometry (a per-hut footprint needs one call per hut on its own sub-geometry, or roofAttrAt on a raw array)
@@ -112,12 +112,12 @@ void main(){
     if (dot(N, N) < 0.5) N = normalize(cross(dFdx(vV), dFdy(vV)) * mat3(viewMatrix));
     vec3 Nv = normalize(mat3(viewMatrix) * N);
   #endif
-  // camera near-fade (ship-foot.js sets NEAR_FADE): a wall / ceiling / awning within uNear (1.2 H) of the lens dissolves to ~15 % coverage (screen-door dither, no sorting). Up-facing surfaces (floors, plate tops) never fade.
+  // camera near-fade (ship-foot.js sets NEAR_FADE): a wall / ceiling / awning within uNear (0.4 H) of the lens alpha-blends down to 0 at half the radius (D1b: true alpha, no dither; the material is in the transparent queue only while NEAR_FADE > 0, see nearBlend).
+  // Up-facing surfaces (floors, plate tops) never fade.
   float nd = length(vV);
-  if (uNear > 0.0 && nd < uNear && dot(N, Uw) < 0.75) {
-    float cov = mix(0.15, 1.0, smoothstep(0.55 * uNear, uNear, nd));
-    if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > cov) discard;
-  }
+  float na = 1.0;
+  if (uNear > 0.0 && nd < uNear && dot(N, Uw) < 0.75) na = smoothstep(0.5 * uNear, uNear, nd);
+  if (na < 0.01) discard;
   float h = dot(N, Uw) * 0.5 + 0.5;
   vec3 fill = mix(vC * vec3(0.2, 0.13, 0.3), uSky * 0.8 + vec3(0.04, 0.02, 0.09), h);
   float w = clamp((dot(N, Lw) + 0.3) / 1.3, 0.0, 1.0);
@@ -127,7 +127,7 @@ void main(){
   col += pow(1.0 - abs(dot(Nv, normalize(-vV))), 3.0) * uRim * vec3(0.5, 0.3, 0.85) * (0.4 + 0.6 * h);
   float f = min(1.0 - exp(-pow(length(vV) * uFogK, 2.0)), 0.985);
   col = mix(col, uSky, f);
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(col, na);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -141,13 +141,36 @@ void main(){
   gl_FragColor = vec4(vC * (0.94 + 0.08 * sin(uTime * 3.0 + vC.g * 9.0 + vV.x * 0.02)), 1.0);
   #include <colorspace_fragment>
 }`;
-export const NEAR_FADE = { value: 0 };      // world units: fade radius around the camera for every softMat surface (0 = off). ship-foot.js sets 1.2 H each foot frame.
+// world units: fade radius around the camera for every softMat surface (0 = off). ship-foot.js sets CAM.FADE_R x H each foot frame.
+// D1b true alpha: while value > 0 every near-fade material (softMat, the parts lit program) is `transparent` (alpha-blended, depthWrite stays on so the opaque-valued pixels still depth-test
+// exactly as before); at 0 (flight, space) they are plain opaque again, so the opaque path is unchanged. The flag flips only when value crosses 0.
+const _nearMats = new Set();
+let _nearV = 0;
+export const NEAR_FADE = {};
+Object.defineProperty(NEAR_FADE, 'value', { enumerable: true, get() { return _nearV; }, set(v) { const on = v > 0, was = _nearV > 0; _nearV = v; if (on !== was) for (const m of _nearMats) m.transparent = on; } });
+// MeshBasicMaterial twin of the near-fade (for unlit parts that sit beside lit ones, e.g. a pet's glow mesh): alpha -> 0 at half the radius, same colour. ship-human.js: `emiMat = nearBasic(new THREE.MeshBasicMaterial({ vertexColors: true }))`.
+export function nearBasic(m) {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uNear = NEAR_FADE;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vNd;').replace('#include <project_vertex>', '#include <project_vertex>\nvNd = length(mvPosition.xyz);');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNear; varying float vNd;')
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\nif (uNear > 0.0) { float na = smoothstep(0.5 * uNear, uNear, vNd); if (na < 0.01) discard; gl_FragColor.a *= na; }');
+  };
+  m.customProgramCacheKey = () => 'nearBasic';
+  return nearBlend(m);
+}
+export function nearBlend(m) {
+  _nearMats.add(m); m.transparent = _nearV > 0; m.userData.nearBlend = true;
+  if (m.addEventListener) m.addEventListener('dispose', () => _nearMats.delete(m));
+  return m;
+}
 export function softMat(T, ps, opts) {
   opts = opts || {};
   const m = new T.ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG_SOFT, vertexColors: true, side: T.DoubleSide, defines: Object.assign({ STEPS: LOOK.STEPS }, opts.flat ? { FLAT_N: 1 } : {}, opts.roof ? { ROOF: 1 } : {}, opts.roof && opts.unlit ? { UNLIT: 1 } : {}),
     uniforms: { uHead: { value: new T.Vector3(0, -1e9, 0) }, uRoofA: { value: 1 }, uRoofM: { value: ROOF.MARGIN }, uNear: NEAR_FADE, uLight: { value: new T.Vector3(-0.62, 0.52, 0.4).normalize() }, uUpW: { value: new T.Vector3(0, 1, 0) }, uSky: { value: new T.Color(0.36, 0.3, 0.5) }, uFogK: { value: 0 }, uNightF: { value: 0 }, uRim: { value: LOOK.RIM }, uSoft: { value: LOOK.SOFT }, uAmb: { value: opts.ambient != null ? opts.ambient : 0.22 } },
   });
+  nearBlend(m);
   const S = (ps && ps.shared) || (typeof globalThis !== 'undefined' && globalThis.EMGOR_SKY_UNIFORMS) || null;
   if (S) { const u = m.uniforms; u.uLight = S.uLightDir; u.uUpW = S.uUpW; u.uSky = S.uFogCol; u.uFogK = S.uFogK; u.uNightF = S.uNight; }
   return m;
@@ -175,18 +198,42 @@ export function unlitMat(T, opts) { return new T.MeshBasicMaterial(opts || {}); 
 // ── rounded boxes ──
 // rounded box shell centred on the origin (half extents hx,hy,hz, bevel r, m segments per 45 degrees): emit(pa, pb, pc, na, nb, nc) per triangle with smooth outward normals.
 export function rboxEmit(hx, hy, hz, rad, m, emit) {
-  const r = Math.max(1e-3, Math.min(rad, hx * 0.999, hy * 0.999, hz * 0.999));
-  const ang = []; for (let j = 0; j <= m; j++) ang.push(Math.tan(Math.PI / 4 * j / m));
-  for (let axis = 0; axis < 3; axis++) for (let sgn = -1; sgn <= 1; sgn += 2) for (let sa2 = -1; sa2 <= 1; sa2 += 2) for (let sb = -1; sb <= 1; sb += 2) {
-    const grid = [];
-    for (let i = 0; i <= m; i++) { const row = []; for (let j = 0; j <= m; j++) {
-      const dv = [0, 0, 0]; dv[axis] = sgn; dv[(axis + 1) % 3] = sa2 * ang[i]; dv[(axis + 2) % 3] = sb * ang[j];
-      const Ln = Math.hypot(dv[0], dv[1], dv[2]), nx = dv[0] / Ln, ny = dv[1] / Ln, nz = dv[2] / Ln;
-      row.push({ p: [(hx - r) * (nx >= 0 ? 1 : -1) + r * nx, (hy - r) * (ny >= 0 ? 1 : -1) + r * ny, (hz - r) * (nz >= 0 ? 1 : -1) + r * nz], n: [nx, ny, nz] });
-    } grid.push(row); }
-    for (let i = 0; i < m; i++) for (let j = 0; j < m; j++) {
-      const A = grid[i][j], B = grid[i + 1][j], C = grid[i + 1][j + 1], D = grid[i][j + 1];
-      emit(A.p, B.p, C.p, A.n, B.n, C.n); emit(A.p, C.p, D.p, A.n, C.n, D.n);
+  // D1b (2026-12-30): m = arc segments per 90 deg edge (m = 1 chamfer, m = 2 the old default look). Topology = 6 flat faces inset by r + 12 edge strips (m quads each) + 8 corner octants (m x m triangle grid).
+  // The old generator (patches per face half, m per 45 deg) started the negative-side patches at the positive corner, so on a long box the face tilted across its whole length (hip roof, error <= 0.29 r).
+  // Every vertex sits exactly on the ideal rounded-box surface with the ideal normal; the flat faces are exactly flat; m = 1 is 44 tris (was 48), m = 2 is 92 (was 192).
+  const h = [hx, hy, hz], r = Math.max(1e-3, Math.min(rad, hx * 0.999, hy * 0.999, hz * 0.999)), seg = Math.max(1, m | 0), Q = Math.PI / 2 / seg;
+  const P = (sg, n) => ({ p: [(h[0] - r) * sg[0] + r * n[0], (h[1] - r) * sg[1] + r * n[1], (h[2] - r) * sg[2] + r * n[2]], n });
+  const tri = (A, B, C) => {
+    const ux = B.p[0] - A.p[0], uy = B.p[1] - A.p[1], uz = B.p[2] - A.p[2], wx = C.p[0] - A.p[0], wy = C.p[1] - A.p[1], wz = C.p[2] - A.p[2];
+    const cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx;
+    if (cx * cx + cy * cy + cz * cz < 1e-24) return;                                   // degenerate (a zero-width flat region): nothing to draw
+    if (cx * (A.n[0] + B.n[0] + C.n[0]) + cy * (A.n[1] + B.n[1] + C.n[1]) + cz * (A.n[2] + B.n[2] + C.n[2]) < 0) emit(A.p, C.p, B.p, A.n, C.n, B.n); else emit(A.p, B.p, C.p, A.n, B.n, C.n);
+  };
+  const quad = (A, B, C, D) => { tri(A, B, C); tri(A, C, D); };
+  const unit = (axis, sgn) => { const n = [0, 0, 0]; n[axis] = sgn; return n; };
+  for (let axis = 0; axis < 3; axis++) for (let sgn = -1; sgn <= 1; sgn += 2) {
+    const a1 = (axis + 1) % 3, a2 = (axis + 2) % 3, nA = unit(axis, sgn);
+    const cf = (s1, s2) => { const sg = [0, 0, 0]; sg[axis] = sgn; sg[a1] = s1; sg[a2] = s2; return P(sg, nA); };
+    quad(cf(-1, -1), cf(1, -1), cf(1, 1), cf(-1, 1));                                            // flat face
+    for (const [b, s] of [[a1, 0], [a2, 1]]) {                                                    // edge strips, each edge once (from the lower axis index)
+      if (axis > b) continue;
+      for (let sb = -1; sb <= 1; sb += 2) {
+        const o = s ? a1 : a2, arc = (k, e) => {                                                  // k = arc step, e = end (-1 / +1) along the edge
+          const th = Q * k, n = [0, 0, 0]; n[axis] = sgn * Math.cos(th); n[b] = sb * Math.sin(th);
+          const sg = [0, 0, 0]; sg[axis] = sgn; sg[b] = sb; sg[o] = e; return P(sg, n);
+        };
+        for (let k = 0; k < seg; k++) quad(arc(k, -1), arc(k, 1), arc(k + 1, 1), arc(k + 1, -1));
+      }
+    }
+  }
+  for (let sx = -1; sx <= 1; sx += 2) for (let sy = -1; sy <= 1; sy += 2) for (let sz = -1; sz <= 1; sz += 2) {
+    const sg = [sx, sy, sz], V = (u, v) => {                                                      // octant grid point: weights sin(Q i), sin(Q j), sin(Q l) with i + j + l = seg (edge points match the strips)
+      const j = u, l = v, i = seg - u - v, d = [sx * Math.sin(Q * i), sy * Math.sin(Q * j), sz * Math.sin(Q * l)], L = Math.hypot(d[0], d[1], d[2]);
+      return P(sg, [d[0] / L, d[1] / L, d[2] / L]);
+    };
+    for (let u = 0; u < seg; u++) for (let v = 0; v < seg - u; v++) {
+      tri(V(u, v), V(u + 1, v), V(u, v + 1));
+      if (v < seg - u - 1) tri(V(u + 1, v), V(u + 1, v + 1), V(u, v + 1));
     }
   }
 }

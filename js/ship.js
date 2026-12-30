@@ -1420,7 +1420,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (rs.f === 'world') { P.copy(rs.pos); shipRoot.quaternion.copy(rs.quat); gmode = 'fly'; return false; }
         if (rs.f === 'station') {
             if (!station || !station.pads[rs.pad]) return false;
-            gmode = 'sfoot'; sk.mode = 'deck'; sk.pad = rs.pad;
+            gmode = 'sfoot'; sk.mode = 'deck'; sk.pad = rs.pad; sk.seat = false;
             var pad = station.pads[rs.pad]; pad.free = false;
             sk.shipL.copy(pad.local);
             station.group.updateMatrixWorld(true);
@@ -1802,11 +1802,18 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     var SITE = { cache: {}, nid: '', R: 0, vill: null, villPos: new THREE.Vector3(), hubPos: new THREE.Vector3(), hubOk: false, prefer: new THREE.Vector3(), cvsOk: false, cvsTried: false, cvsDir: new THREE.Vector3(), cvsPos: new THREE.Vector3() };
     function siteRadOk(r) { var pr = ps.radius; return r > 0 && pr > 0 && Math.abs(r / pr - 1) < 0.004; }      // 2026-11-05: same 0.4 % tolerance ship-planet uses for a rescaled planet (strict equality re-ran the search on float noise)
     function fnv(s0) { var h = 2166136261, s = String(s0); for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }      // = ship-hub hashStr (its seed for hubSpot)
+    function burgerPlazaDirs(node) {      // planet-local unit directions of the two preferred Burger plaza lots (cands[0], cands[1]: the world takes the first flat one); [] when the spec lists no burger or the module / pad is not there yet
+        var o = [], o0 = ps && ps.outposts && ps.outposts[0];
+        if (!worldMod || !worldMod.burgerPlazaCands || !worldMod._dev || !o0 || !o0.pad || !o0.pad.matrix || !specHas(node, 'burger')) return o;
+        var OS = ps.outScale > 0 ? ps.outScale : 1, padR = o0.radius > 0 ? o0.radius : 6 * OS * L, K = H_RATIO * L / 1.75, PDd = worldMod._dev.PD;
+        var off = 0.8660254 * padR + 1.2 * L + (PDd.parkZ1 - PDd.HD) * K, cands = worldMod.burgerPlazaCands(L, padR, off, -0.75 * OS * L);
+        for (var i = 0; i < cands.length && i < 2; i++) { var v = new THREE.Vector3(cands[i].x, 0, cands[i].z).applyMatrix4(o0.pad.matrix).normalize(); if (v.lengthSq() > 0.5) o.push(v); }
+        return o;
+    }
     function villagePn(node) {             // the planetNode both villageSite (prediction) and createVillage (build) see: identical inputs -> identical site
         var pid = String(node.id), avoid = [], i;
         if (ps.outposts) for (i = 0; i < ps.outposts.length; i++) if (ps.outposts[i].dir) avoid.push(ps.outposts[i].dir.clone().normalize());
-        var bhw = world && world.node === node && world.burgerHouse;      // W3-L (W2-W OPEN 3): the Burger plaza lot is not a village site (same >= avoidNear keep-away as the pads); only known once the world is built, so a prediction made earlier simply cannot see it
-        if (bhw && bhw.pos && bhw.pos.lengthSq() > 1e-9) avoid.push(bhw.pos.clone().normalize());
+        var bpd = burgerPlazaDirs(node); for (i = 0; i < bpd.length; i++) avoid.push(bpd[i]);      // W4d: the Burger plaza lot is not a village site; derived from the spec + pad frame (ship-world burgerPlazaCands, the function the world places it with), never from the built world, so the site is identical before and after the world exists
         var o0 = ps.outposts && ps.outposts[0], pref = ps.siteDir ? SITE.prefer.copy(ps.siteDir).clone() : null, cap = ps.siteCap || 0.15, near;
         if (o0 && o0.dir && ps.radius > 0) { pref = o0.dir.clone().normalize(); cap = 52 * L / ps.radius; near = 36 * L / ps.radius; }      // E2: the village sits 36-52 L from the first 7/11 pad (roofs + beacon visible on stepping out), not on the far side of the planet
         var ko = null;      // B-A17: the 7/11 stands on the pad frame's -Z side (ship-world storeMatrix): a village behind it makes the walk from the store door run into the building
@@ -1826,7 +1833,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         try { if (ps.setColumns) ps.setColumns(node.id, cols); } catch (e2) { /* ignore */ }
     }
     function sitesTick() {
-        if (!ps || !ps.active || !villMod) return;
+        if (!ps || !ps.active || !villMod || !worldMod) return;      // W4d: the prediction reads ship-world's plaza function, so it waits for that module (same inputs on every client)
         var node = ps.active, nid = String(node.id);
         if (SITE.nid === nid && siteRadOk(SITE.R)) { if (SITE.colKey !== colKeyNow(node)) siteColsApply(node); if ((SITE.vill && !ps.sitePadOf(0)) || (SITE.hubOk && !ps.sitePadOf(1)) || (SITE.cvsOk && !ps.sitePadOf(2))) sitePads(); cvsEnsure(node); return; }
         SITE.nid = nid; SITE.R = ps.radius; SITE.vill = null; SITE.hubOk = false; SITE.cvsOk = false; SITE.cvsTried = false;
@@ -3860,7 +3867,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             g.traverse(function (o) { if (o.isMesh && o.geometry.userData.baseCol) { var ca = o.geometry.attributes.color; ca.array.set(o.geometry.userData.baseCol); ca.needsUpdate = true; } });
             return;
         }
-        var main = new THREE.Color(hex), c = new THREE.Color();
+        var main = new THREE.Color(hex), c = new THREE.Color(), hs = { h: 0, s: 0, l: 0 }, deep = new THREE.Color();
+        main.getHSL(hs); deep.setHSL(hs.h, hs.s * 0.9, hs.l * 0.55);      // material B (hauler pods, fighter fins, explorer skid: the panel shade) = the profile colour, deeper: body A vs B reads two-tone
+        var cA = new THREE.Color(0x8E3A9C), cB = new THREE.Color(0x5E2470), lumA = 0.3 * cA.r + 0.59 * cA.g + 0.11 * cA.b, lumB = 0.3 * cB.r + 0.59 * cB.g + 0.11 * cB.b;
+        var splitL = 0.5 * ((lumA - 0.7 * (lumA - lumB)) + (lumB + 0.18 * (lumA - lumB)));      // ship-hull: A runs CA -> 0.7 toward CB under the belly, B runs CB -> 0.18 toward CA: the darkest A sits above the lightest B
         g.traverse(function (o) {
             if (!o.isMesh || !o.geometry.attributes.color || !o.material.isShaderMaterial) return;
             var col = o.geometry.attributes.color;
@@ -3870,7 +3880,8 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
                 var r = base[i * 3], gg = base[i * 3 + 1], b = base[i * 3 + 2];
                 if (gg < 0.6 * Math.min(r, b) && b > 0.5 * r && r > 0.5 * b) {
                     var lum = 0.3 * r + 0.59 * gg + 0.11 * b, k = clamp(lum / 0.2, 0.3, 1.6);
-                    c.copy(main).multiplyScalar(k); col.setXYZ(i, c.r, c.g, c.b);
+                    if (lum < splitL) { c.copy(deep).multiplyScalar(clamp(lum / lumB, 0.7, 1.3)); } else c.copy(main).multiplyScalar(k);
+                    col.setXYZ(i, c.r, c.g, c.b);
                 } else col.setXYZ(i, r, gg, b);
             }
             col.needsUpdate = true;
@@ -5253,14 +5264,18 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     var fsR = new THREE.Vector3(), fsF = new THREE.Vector3(), fsC = new THREE.Vector3(), fsT = new THREE.Vector3();
     function mFloor(x, y, z, ref) { if (!ps) return hum.gr; var r = ps.groundTruth ? ps.groundTruth(x, y, z) : ps.meshFloorLocal ? ps.meshFloorLocal(x, y, z) : ps.floorLocal(x, y, z); return r > 0 ? r : hum.gr; }
     // ground radius under the footprint: max over the centre and four points at FOOT_R human heights around it (dir = unit local direction)
+    // W4d (smooth walking): the footprint is the centre + 4 samples FOOT_R out. A real edge (slab lip, step, curb, wall base) puts the feet on the HIGHEST sample, but a smooth slope must not: the uphill sample sits FOOT_R x tan(slope)
+    // above the floor under the feet (0.08-0.2 H hovering on a 30 deg slope, measured). Rule: an axis whose two opposite samples do not average to the centre sample (|avg - centre| > FOOT_CURV H, blended in over the next FOOT_CURV H) is an edge, otherwise the floor is the
+    // centre sample (a plane through it, a crest or a bowl bend by far less than the threshold at this radius). One rule for terrain, slabs, stairs and station / hub floors.
+    var FOOT_CURV = 0.04;
     function footFloor(dir, H, ref) {
-        var a = FOOT_R * H / ((ps && ps.radius) || 1), best, v; if (!(ref > 0)) ref = hum.hr; best = mFloor(dir.x, dir.y, dir.z, ref);
+        var a = FOOT_R * H / ((ps && ps.radius) || 1), c, v1, v2, v3, v4, e1, e2; if (!(ref > 0)) ref = hum.hr; c = mFloor(dir.x, dir.y, dir.z, ref);
         fsR.crossVectors(hum.hf, dir).normalize(); fsF.copy(hum.hf);
-        v = mFloor(dir.x + fsR.x * a, dir.y + fsR.y * a, dir.z + fsR.z * a, ref); if (v > best) best = v;
-        v = mFloor(dir.x - fsR.x * a, dir.y - fsR.y * a, dir.z - fsR.z * a, ref); if (v > best) best = v;
-        v = mFloor(dir.x + fsF.x * a, dir.y + fsF.y * a, dir.z + fsF.z * a, ref); if (v > best) best = v;
-        v = mFloor(dir.x - fsF.x * a, dir.y - fsF.y * a, dir.z - fsF.z * a, ref); if (v > best) best = v;
-        return best;
+        v1 = mFloor(dir.x + fsR.x * a, dir.y + fsR.y * a, dir.z + fsR.z * a, ref); v2 = mFloor(dir.x - fsR.x * a, dir.y - fsR.y * a, dir.z - fsR.z * a, ref);
+        v3 = mFloor(dir.x + fsF.x * a, dir.y + fsF.y * a, dir.z + fsF.z * a, ref); v4 = mFloor(dir.x - fsF.x * a, dir.y - fsF.y * a, dir.z - fsF.z * a, ref);
+        e1 = Math.abs((v1 + v2) * 0.5 - c); e2 = Math.abs((v3 + v4) * 0.5 - c); e1 = e1 > e2 ? e1 : e2;      // bend of the footprint (0 on any plane)
+        e1 = (e1 - FOOT_CURV * H) / (FOOT_CURV * H); e1 = e1 < 0 ? 0 : e1 > 1 ? 1 : e1;      // soft switch (a hard one popped the feet 0.15 H where it flipped, and stalled the walk on the flip)
+        return c + e1 * (Math.max(c, v1, v2, v3, v4) - c);
     }
     // jetpack flame: two fx cones (the ship's exhaust shader) under the backpack tanks, rotated to point down; throttled audio loop; ground dust when low
     var exJet = null, jetT = 0, jetLvl = 0, jetAud = 0, jetSnd = false, jetDust = 0;
@@ -5338,7 +5353,33 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function opBoxes(arr, rs) { return pushBoxes(opA, arr, rs, 3); }      // push opA (store metres) out of a box list; true if it moved (math in ship-pushout.js)
     // the capsule = two spheres (0.25 H and 0.75 H above the feet, FOOT_R H radius) against every box and the hull sphere; p (planet-local feet) is pushed out in place
-    function objPush(p, H) {
+    // the parked hull: an ELLIPSOID in the ship's frame (landed hull bbox 1.64 x 1.18 x 1.34 L: half-extents 0.82 / 0.59 / 0.67 L, + 0.1 L pad). Used by the walk push (objPush) and the foot camera (hullSlide, ship-foot.js): a point is
+    // inside when its ship-local coordinates scaled by 1 / half-extents have length < 1. hullEll(o) fills o.c (planet-local centre), o.q (ship quaternion), o.a (half-extents, world units); false when no ship is parked.
+    var HULL_HALF = [0.82, 0.59, 0.67], HULL_PADL = 0, hlQi = new THREE.Quaternion(), hlD = new THREE.Vector3();
+    var hlBox = { obj: null, c: new THREE.Vector3(), h: new THREE.Vector3(), ok: false }, hlI = new THREE.Matrix4(), hlM = new THREE.Matrix4(), hlV = new THREE.Vector3(), hlB = new THREE.Box3();
+    function hullMeasure() {      // the real hull bounding box in the ship's frame (geometry units x the ship root's scale), measured once per hull object; falls back to HULL_HALF
+        if (hlBox.obj === hullObj) return hlBox.ok;
+        hlBox.obj = hullObj; hlBox.ok = false; if (!hullObj) return false;
+        shipRoot.updateMatrixWorld(true); hlI.copy(shipRoot.matrixWorld).invert(); hlB.makeEmpty();
+        hullObj.traverse(function (m) {
+            if (!m.isMesh || !m.geometry || !m.visible) return; if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+            var bb = m.geometry.boundingBox, i; hlM.multiplyMatrices(hlI, m.matrixWorld);
+            for (i = 0; i < 8; i++) { hlV.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).applyMatrix4(hlM); hlB.expandByPoint(hlV); }
+        });
+        if (hlB.isEmpty()) return false;
+        hlB.getCenter(hlBox.c); hlB.getSize(hlBox.h).multiplyScalar(0.5 * shipRoot.scale.x); hlBox.c.multiplyScalar(shipRoot.scale.x); hlBox.ok = true;
+        return true;
+    }
+    function hullEll(o) {
+        if (!(land.node && land.sPos)) return false;
+        if (!o.cc) { o.cc = new THREE.Vector3(); o.a = new THREE.Vector3(); }
+        hullMeasure();
+        if (hlBox.ok) { o.a.copy(hlBox.h).addScalar(HULL_PADL * L); o.cc.copy(hlBox.c).applyQuaternion(land.sQuat).add(land.sPos); }
+        else { o.a.set(HULL_HALF[0] + HULL_PADL, HULL_HALF[1] + HULL_PADL, HULL_HALF[2] + HULL_PADL).multiplyScalar(L); o.cc.copy(land.sPos); }
+        o.c = o.cc; o.q = land.sQuat;
+        return true;
+    }
+    function objPush(p, H, noHull) {
         var pushed = false, li, si, o, rs, mv, dl, pass, again = true;
         opU.copy(p).normalize();
         for (pass = 0; pass < 2 && again; pass++) { again = false;      // Q47: pushing the upper sphere out can seat the lower one in a neighbouring box; one more sweep settles it
@@ -5355,12 +5396,16 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             }
         }
         }
-        if (land.node && land.sPos) {      // the parked hull: a sphere of 0.45 L at the ship's centre
-            var hr0 = 0.45 * L;
+        if (!noHull && land.node && land.sPos) {      // the parked hull ellipsoid (hullEll), grown by the capsule radius
+            hlQi.copy(land.sQuat).invert(); var ax = (HULL_HALF[0] + HULL_PADL) * L + FOOT_R * H, ay = (HULL_HALF[1] + HULL_PADL) * L + FOOT_R * H, az = (HULL_HALF[2] + HULL_PADL) * L + FOOT_R * H;
             for (si = 0; si < 2; si++) {
-                opA.copy(p).addScaledVector(opU, OP_HS[si] * H).sub(land.sPos); dl = opA.length();
-                var need = hr0 + FOOT_R * H;
-                if (dl < need) { if (dl < 1e-9) opA.copy(opU), dl = 1; opA.multiplyScalar((need - dl) / dl); var dU = opA.dot(opU); if (dU < 0) opA.addScaledVector(opU, -dU); p.add(opA); pushed = true; }      // hull push-out: sideways or up, never down through the floor
+                hlD.copy(p).addScaledVector(opU, OP_HS[si] * H).sub(land.sPos).applyQuaternion(hlQi);
+                opA.set(hlD.x / ax, hlD.y / ay, hlD.z / az); dl = opA.length();
+                if (dl < 1) {
+                    if (dl < 1e-9) { opA.set(0, 1, 0); dl = 1; }
+                    opA.multiplyScalar(1 / dl); opA.set(opA.x * ax - hlD.x, opA.y * ay - hlD.y, opA.z * az - hlD.z).applyQuaternion(land.sQuat);
+                    var dU = opA.dot(opU); if (dU < 0) opA.addScaledVector(opU, -dU); p.add(opA); pushed = true;      // hull push-out: sideways or up, never down through the floor
+                }
             }
         }
         return pushed;
@@ -5372,7 +5417,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (!foot) foot = createFoot({
             THREE: THREE, FOOT_SLIDE_A: FOOT_SLIDE_A, FOOT_SLIDE_K: FOOT_SLIDE_K, G_WALK: G_WALK, G_RUN: G_RUN, JET_HOLD: JET_HOLD, JET_UP: JET_UP, MOUSE_SENS: MOUSE_SENS,
             R27: R27, X: X, aPlay: aPlay, clamp: clamp, damp: damp, fl: fl, footFloor: footFloor, footWind: footWind, fsC: fsC, fsC2: fsC2, fsT: fsT,
-            gA: gA, gB: gB, gC: gC, gD: gD, gE: gE, gQ: gQ, gQi: gQi, groundCam: groundCam, hum: hum, jetFx: jetFx, mFloor: mFloor, mM: mM, objBegin: objBegin, objPush: objPush,
+            gA: gA, gB: gB, gC: gC, gD: gD, gE: gE, gQ: gQ, gQi: gQi, groundCam: groundCam, hum: hum, jetFx: jetFx, mFloor: mFloor, mM: mM, objBegin: objBegin, objPush: objPush, hullEll: hullEll,
             styUpW: styUpW, vTmp: vTmp,
             get fx() { return fx; }, get L() { return L; }, get ps() { return ps; }, get keys() { return keys; }, get cmdOpen() { return cmdOpen; },
             get fxJump() { return fxJump; }, get fxSpeed() { return fxSpeed; }, get scanT() { return scanT; },
@@ -5570,7 +5615,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             var src = engine.renderer.domElement, w = src.width, h = src.height, c = document.createElement('canvas'), g, fs, a;
             c.width = w; c.height = h; g = c.getContext('2d');
             g.fillStyle = '#05000a'; g.fillRect(0, 0, w, h); g.drawImage(src, 0, 0);
-            fs = Math.max(12, Math.round(h * 0.022)); g.font = fs + 'px monospace'; g.textAlign = 'right'; g.textBaseline = 'bottom';
+            fs = Math.max(12, Math.round(h * 0.022)); g.font = fs + 'px ' + (getComputedStyle(document.documentElement).getPropertyValue('--hud-font') || 'monospace'); g.textAlign = 'right'; g.textBaseline = 'bottom';
             g.shadowColor = 'rgba(0,0,0,0.8)'; g.shadowBlur = fs * 0.4; g.fillStyle = 'rgba(232,220,255,0.8)'; g.fillText(PHO.WATERMARK, w - fs, h - fs * 0.8);
             a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = 'nomansgor-' + Date.now() + '.png'; a.click();
         } catch (e0) { warnOnce('photoShot', e0); }
@@ -7424,14 +7469,18 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         hbC.set(p.x, p.y + 1.44, p.z); hbD.copy(hum.hf).applyQuaternion(HB.qi); hbD.y = 0; hbD.normalize();
         var cp = Math.cos(hum.pitch), sp = Math.sin(hum.pitch), d, dm = 0.2, ok = true, fl2, qx, qy, qz;
         var rm0 = I.roomAt([p.x, p.y + 0.3, p.z]), bx = rm0 && rm0.box, ins = bx ? Math.max(0, Math.min(0.5, p.x - bx.min[0], bx.max[0] - p.x, p.z - bx.min[2], bx.max[2] - p.z)) : 0;      // ins: a head already within 0.5 m of a wall lets the lens sit as close as the head      // B1 (hub): the lens stays inside the room the head is in (0.3 H = 0.5 m from the walls, 0.2 H = 0.35 m under the ceiling; hub metres, H = 1.75)
-        for (d = 0.2; d <= 5.5 && ok; d += 0.4) {
-            qx = hbC.x - hbD.x * cp * d; qy = hbC.y + sp * d; qz = hbC.z - hbD.z * cp * d;
-            fl2 = I.floorAt([qx, qy, qz]);
-            if (fl2 == null || qy < fl2 + 0.3 || qy > hubCeil(qx, qy - 0.3, qz) - 0.2 || !hubFree(qx, qy - 0.9, qz, 0.2) || (bx && (qx < bx.min[0] + ins || qx > bx.max[0] - ins || qz < bx.min[2] + ins || qz > bx.max[2] - ins || qy > bx.max[1] - 0.35))) ok = false; else dm = d;
-        }
-        if (dm < HB.camD) HB.camD = Math.max(dm, HB.camD - 28 * dt); else HB.camD += (dm - HB.camD) * damp(3, dt);
+        var hubOK = function (dd) {      // W4g-H: one boom length: is the lens clear of floor / ceiling / walls / the head's room
+            qx = hbC.x - hbD.x * cp * dd; qy = hbC.y + sp * dd; qz = hbC.z - hbD.z * cp * dd; fl2 = I.floorAt([qx, qy, qz]);
+            return !(fl2 == null || qy < fl2 + 0.3 || qy > hubCeil(qx, qy - 0.3, qz) - 0.2 || !hubFree(qx, qy - 0.9, qz, 0.2) || (bx && (qx < bx.min[0] + ins || qx > bx.max[0] - ins || qz < bx.min[2] + ins || qz > bx.max[2] - ins || qy > bx.max[1] - 0.35)));
+        };
+        for (d = 0.2; d <= 5.5 && ok; d += 0.4) { if (hubOK(d)) dm = d; else ok = false; }
+        if (!ok) { var bl = dm, bh = dm + 0.4, bm; for (k = 0; k < 5; k++) { bm = (bl + bh) * 0.5; if (hubOK(bm)) bl = bm; else bh = bm; } dm = bl; }      // W4g-H: the 0.4 m probe grid made the boom length (and the lens) jump 0.4 m: bisect the first failing interval to ~1 cm
+        // W4g-H: the boom is EASED toward the containment target (same rule as the foot boom: PULL_RATE 5 H/s pull-in (1 H = 1.75 m), grows back at damp 3); a teleport (> 3 m head step) snaps. The hard clamp below is the never-leave-the-dungeon guarantee: the room box grown by the boom's lag behind its target.
+        if (HB.lastP && HB.lastP.distanceToSquared(p) > 9) HB.camD = dm; HB.lastP = HB.lastP || new THREE.Vector3(); HB.lastP.copy(p);
+        if (dm < HB.camD) HB.camD = Math.max(dm, HB.camD - 5 * 1.75 * dt); else HB.camD += (dm - HB.camD) * damp(3, dt);
+        var lag = Math.max(0, HB.camD - dm); lag += 0.5 * Math.min(1, lag / 0.1);      // + the 0.2 m boom floor / 0.5 m inset the target itself may exceed
         d = HB.camD; hbE.set(hbC.x - hbD.x * cp * d, hbC.y + sp * d, hbC.z - hbD.z * cp * d);
-        if (bx && bx.max[0] - bx.min[0] > 1.2 && bx.max[2] - bx.min[2] > 1.2) { hbE.x = Math.min(Math.max(hbE.x, bx.min[0] + 0.5), bx.max[0] - 0.5); hbE.z = Math.min(Math.max(hbE.z, bx.min[2] + 0.5), bx.max[2] - 0.5); }      // W4b: the lens is a hard 0.5 m inside the room walls when the room allows it: a head within 0.5 m of a wall slides the lens sideways (the boom stays >= 0.2 m)
+        if (bx && bx.max[0] - bx.min[0] > 1.2 && bx.max[2] - bx.min[2] > 1.2) { hbE.x = Math.min(Math.max(hbE.x, bx.min[0] + 0.5 - lag), bx.max[0] - 0.5 + lag); hbE.z = Math.min(Math.max(hbE.z, bx.min[2] + 0.5 - lag), bx.max[2] - 0.5 + lag); }      // W4b: the lens is a hard 0.5 m inside the room walls when the room allows it (a head within 0.5 m of a wall slides the lens sideways); W4g-H: grown by the lag so the easing is not cut by the clamp
         hubToLocal(hbC, hbA); hubToLocal(hbE, hbB);
         gC.copy(hbA).applyQuaternion(qM).add(c); gD.copy(hbB).applyQuaternion(qM).add(c);
         mM.lookAt(gD, gC, gB); gQ.setFromRotationMatrix(mM);
@@ -8171,7 +8220,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var int = ensureInt(); if (!int) return false;
         jetKill(); eh.on = false; eh.t = 0; ehShow(0, '');
         if (!hum.obj) { hum.obj = makeHuman(effColor()); scene.add(hum.obj.group); }
-        ix.from = gmode; ix.w.copy(hum.w); ix.q.copy(hum.obj.group.quaternion); ix.sc = hum.obj.group.scale.x;
+        sk.seat = false; ix.from = gmode; ix.w.copy(hum.w); ix.q.copy(hum.obj.group.quaternion); ix.sc = hum.obj.group.scale.x;
         ix.on = true; gmode = 'ifoot'; shipRoot.visible = false; hum.obj.group.visible = true;
         int.setVisible(true); int.group.updateMatrixWorld(true);
         var sp = int.spawn, lp = sp.localPos ? sp.localPos : int.toLocal(sp.pos, new THREE.Vector3());
@@ -8329,6 +8378,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         lo = rb.min.z + 0.18 * H; hi = rb.max.z - 0.18 * H; d = B.z - A.z; if (d > 1e-9 && B.z > hi) t = Math.min(t, (hi - A.z) / d); else if (d < -1e-9 && B.z < lo) t = Math.min(t, (lo - A.z) / d);
         return t;
     }
+    var ixTe = 1;
     function interiorStep(dt) {
         var int = R25.int;
         if (!int) { leaveInterior(false); return; }
@@ -8362,7 +8412,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         ikA.set(p.x, p.y + 0.8 * H, p.z);
         ikB.set(ikA.x + sy * cp * cd, ikA.y + spn * cd, ikA.z + cy * cp * cd);
         var rb = int.room, rbT;      // W4c-S: the lens stays inside the room, pulled in along its own view ray so the aim never bends (ixBoomT); the smoothed camera gets the same hard clamp below
-        rbT = ixBoomT(ikA, ikB, rb, H); if (rbT < 1) ikB.lerpVectors(ikA, ikB, Math.max(0.2, rbT));
+        rbT = Math.max(0.2, ixBoomT(ikA, ikB, rb, H)); ixTe = ix.snap > 0 ? rbT : (rbT < ixTe ? Math.max(rbT, ixTe - 6 * dt / 3.6) : Math.min(rbT, ixTe + 4 * dt / 3.6)); if (ixTe < 1) ikB.lerpVectors(ikA, ikB, ixTe);      // eased boom fraction (6 H/s in, 4 H/s out): the hard clamp below still holds the lens inside the cabin
         ikB.x = clamp(ikB.x, rb.min.x + 0.18 * H, rb.max.x - 0.18 * H); ikB.y = clamp(ikB.y, rb.min.y + 0.35 * H, rb.ceilY - 0.3 * H); ikB.z = clamp(ikB.z, rb.min.z + 0.18 * H, rb.max.z - 0.18 * H);
         int.toWorld(ikA, ikC); int.toWorld(ikB, vTmp);
         vA.copy(Y).applyQuaternion(grp.quaternion);
@@ -8906,6 +8956,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     // ─── station docking: scripted approach, deck on foot, scripted launch ────────────────────────────────────────────────────────
     // The ship and the human are stored STATION-LOCAL (L units) and ride STN().pos / quat every frame, like the planet frame.
+    var SKC = { t: 2, lp: new THREE.Vector3() };      // W4g-S: eased station boom fraction (t > 1 = snap on the next frame)
     var SK_R = 0.022, SK_H = 0.09, SK_CAM = 0.54;   // station deck + ship interior stay at the old 0.09 human (ship-scale.js)
     var DOCK_LT = 1.2, LAUNCH_T = 2.4, LAUNCH_A = 0.85;      // B-A25: Z at the docked ship = lift + lane out in LAUNCH_T s of sim; the hangar part (pad -> mouth + 24 L) takes LAUNCH_A of it, the lane to 3 station half-lengths the rest
     // B-A25 dock approach beam: one dim tube from the ship to the free pad while `Z · DOCK` is live (unit cylinder along Y, re-posed in place; no allocations after init)
@@ -8920,7 +8971,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         dkBeam.position.copy(shipRoot.position).addScaledVector(dkV, 0.5); dkBeam.quaternion.setFromUnitVectors(Y, dkV.multiplyScalar(1 / ln));
         var w = Math.max(0.04 * L, 0.0012 * ln); dkBeam.scale.set(w, ln, w); dkBeam.visible = true;
     }
-    var sk = { mode: '', pad: 0, pts: [], cum: [], len: 0, t: 0, T: 6, q0: new THREE.Quaternion(), shipL: new THREE.Vector3(), hp: new THREE.Vector3(), yaw: 0, pitch: 0.3, vv: 0, air: false, moving: false, running: false, jumpHeld: false, nl: 0, cd: 0, fade: 0, lt: 0, ls: 0 };
+    var sk = { mode: '', pad: 0, pts: [], cum: [], len: 0, t: 0, T: 6, q0: new THREE.Quaternion(), shipL: new THREE.Vector3(), hp: new THREE.Vector3(), yaw: 0, pitch: 0.3, vv: 0, air: false, moving: false, running: false, jumpHeld: false, seat: false, nl: 0, cd: 0, fade: 0, lt: 0, ls: 0 };
     var skA = new THREE.Vector3(), skB = new THREE.Vector3(), skC = new THREE.Vector3(), skI = { kind: '', obj: null, label: '' };
     function skPathAt(s, out) {
         var c = sk.cum, p = sk.pts, n = p.length, i = 1;
@@ -8958,6 +9009,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     }
     function beginLaunch() {
         if (sk.mode !== 'deck' || !STN()) return;
+        sk.seat = false;
         closeStore();
         STN().group.updateMatrixWorld(true);
         skWalkout();
@@ -8971,7 +9023,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         aPlay('liftoff', { vel: 1 }); aPlay('warp');
     }
     function skAbort() {       // Esc / exit() while anywhere in the station sequence: put the ship outside the mouth and hand back to the exit cinematic
-        closeStore(); skWalkout();
+        closeStore(); sk.seat = false; skWalkout();
         if (hum.obj) hum.obj.group.visible = false;
         if (STN() && sk.mode) {
             try { STN().group.updateMatrixWorld(true); var lp = STN().launchPath(sk.pad); shipRoot.position.copy(lp[lp.length - 1]); } catch (e) { /* ignore */ }
@@ -8992,7 +9044,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         addRow('', '', 'DOCKING CANCELLED · you have the ship', 'is-sys');
     }
     function skLand() {
-        sk.mode = 'deck'; gmode = 'sfoot';
+        sk.mode = 'deck'; gmode = 'sfoot'; sk.seat = false; SKC.t = 2;
         var pad = STN().pads[sk.pad];
         if (pad) pad.free = false;
         sk.shipL.copy(pad ? pad.local : skA.set(0, 0.4, 0));
@@ -9048,6 +9100,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     function stationInteract() {
         skI.kind = ''; skI.obj = null; skI.label = '';
         if (!STN() || !hum.obj || sk.mode !== 'deck' || storeOpen) return skI;
+        if (sk.seat) { skI.kind = 'ship'; skI.label = R25.mod && !R25.noInt ? 'Z · STEP OUT · HOLD LAUNCH · F · INSIDE' : 'Z · STEP OUT · HOLD LAUNCH'; return skI; }      // W4d: seated at the docked ship (cockpit view): only the ship rule applies
         var hw = hum.w, st0 = STN().interior.stores[0], npcs = STN().interior.npcs, ped = STN().interior.mapPedestal, i;
         if (st0 && hw.distanceTo(st0.counter.pos) < Math.max(st0.counter.radius * 1.8, 2 * SK_H * L)) { if (STN().shelves && STN().shelves.cart.length) { skI.kind = 'checkout'; skI.obj = st0; skI.label = 'F · CHECKOUT ' + CRF.fmt(STN().shelves.cartTotal()); return skI; } skI.kind = 'store'; skI.obj = st0; skI.label = 'F · SHOP'; return skI; }      // B-A25: with a cart the counter is the checkout
         var shb = STN().shelves;      // B-A25: deck shelves; F at the counter with a cart = checkout, F at a rack = grab (same {kind, obj, label} shape as footTarget)
@@ -9061,7 +9114,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var tr = STN().interior.trade; if (tr && tr.pos && hw.distanceTo(tr.pos) < Math.max(tr.radius || 0, 1.8 * L)) { skI.kind = 'trade'; skI.obj = tr; skI.label = 'F · TRADE'; return skI; }
         var yd = STN().interior.shipyard; if (yd && yd.pos && yd.ships && hw.distanceTo(yd.pos) < Math.max(yd.radius || 0, 1.5 * L)) { skI.kind = 'shipyard'; skI.obj = yd; skI.label = 'F · SHIPYARD'; return skI; }
         if (hw.distanceTo(ped.pos) < ped.radius + 0.3 * L) { skI.kind = 'map'; skI.label = 'F · GALAXY MAP'; return skI; }
-        if (hw.distanceTo(shipRoot.position) < BOARD_L * L) { skI.kind = 'ship'; skI.label = R25.mod && !R25.noInt ? 'Z · BOARD · HOLD LAUNCH · F · INSIDE' : 'Z · LAUNCH';      return skI; }      // W4c-S: the planet rule on the deck (tap Z = board = seat + launch, hold Z = launch with the ring, F = inside); no F segment with the interior off
+        if (hw.distanceTo(shipRoot.position) < BOARD_L * L) { skI.kind = 'ship'; skI.label = R25.mod && !R25.noInt ? 'Z · BOARD · HOLD LAUNCH · F · INSIDE' : 'Z · BOARD · HOLD LAUNCH';      return skI; }      // W4d: the planet rule on the deck (tap Z = board = take the seat, ship stays docked; tap again = step out; hold Z = launch with the ring; F = inside); no F segment with the interior off
         return skI;
     }
     function stationE() {
@@ -9077,7 +9130,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             if (r28Talk({ id: 'station-' + n.name, name: n.name, role: 'shopper', kind: 'station', obj: n, seed: n.name })) return;
             addRow(String(n.name).toUpperCase(), '#ffd36a', n.lines[n.li] || '...'); aPlay('npc', { seed: n.name }); openQuests('station-' + n.name, n.name, 'board');
         } else if (si.kind === 'map') { setPrompt('', false); exit(); }
-        else if (si.kind === 'ship') beginLaunch();      // W4c-S: Z never enters the interior (F does, onKeyF)
+        else if (si.kind === 'ship') { sk.seat = !sk.seat; if (hum.obj) hum.obj.group.visible = !sk.seat; camRelInit = false; aPlay('ui', { vel: 0.5 }); }      // W4d: tap Z = seat <-> step out, never a launch (hold Z = beginLaunch via ehTick) and never the interior (F does, onKeyF)
     }
     var skQ = new THREE.Quaternion(), skQ2 = new THREE.Quaternion();
     // B-A25 launch time law (station-local L): t < LAUNCH_A eases out of the bay from rest (s = lenA (t/tA)^2), then constant acceleration covers the lane so s(T) = len exactly
@@ -9144,14 +9197,15 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         var H = SK_H, cmd = cmdOpen;
         if (cmd) { mdx = mdy = 0; }
         sk.yaw -= mdx * MOUSE_SENS * 1.3; sk.pitch = clamp(sk.pitch + mdy * MOUSE_SENS * 1.3, -0.3, 1.4); mdx = mdy = 0;
-        var fw = cmd ? 0 : ((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)), sd = cmd ? 0 : ((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0));
+        var cmdS = cmd || sk.seat;      // W4d: seated = no walking, no jump
+        var fw = cmdS ? 0 : ((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)), sd = cmdS ? 0 : ((keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0));
         var sy = Math.sin(sk.yaw), cy = Math.cos(sk.yaw);
         var mx = -sy * fw + cy * sd, mz = -cy * fw - sy * sd, ml = Math.sqrt(mx * mx + mz * mz);
         var moving = ml > 0.01, run = moving && !!(keys.ShiftLeft || keys.ShiftRight);
         sk.moving = moving; sk.running = run;
         var spd = (run ? 44 : 22) * H;
         if (moving) { mx /= ml; mz /= ml; }
-        var wantJump = !cmd && !!keys.Space;
+        var wantJump = !cmdS && !!keys.Space;
         if (!sk.air && wantJump && !sk.jumpHeld) { sk.air = true; sk.vv = 8.5 * H; }
         sk.jumpHeld = wantJump;
         var nSub = clamp(Math.ceil(spd * dt / (0.15 * H)), 1, 24), h = dt / nSub, k, p = sk.hp, ceil = STN().deck.bounds.max.y - H;
@@ -9171,9 +9225,22 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         skA.copy(sk.shipL); skShipPose(dt, true, skQ2.identity());
         // camera: 6 human heights behind, never outside the hangar volume
         var b = STN().deck.bounds, cp = Math.cos(sk.pitch), spn = Math.sin(sk.pitch);
-        skA.set(p.x, p.y + 0.8 * H, p.z);
+        if (sk.seat) { skA.set(sk.shipL.x, sk.shipL.y + 0.8 * H, sk.shipL.z); hum.obj.group.visible = false; }      // W4d: cockpit view = the camera orbits the docked ship, the walker is hidden
+        else skA.set(p.x, p.y + 0.8 * H, p.z);
         skB.set(skA.x + sy * cp * SK_CAM, skA.y + spn * SK_CAM, skA.z + cy * cp * SK_CAM);
-        skB.x = clamp(skB.x, b.min.x + 0.08, b.max.x - 0.08); skB.y = clamp(skB.y, 0.06, b.max.y - 0.1); skB.z = clamp(skB.z, b.min.z + 0.08, b.max.z - 0.1);
+        var skLag = 0;      // W4g-S: how far the eased boom trails its clear length (L): the hard clamp below is widened by it, so it never fights the easing
+        {      // W4g-S: the boom is EASED toward the hangar volume (the old per-axis clamp slid the lens 0.2-0.56 H per frame along a wall): t = the longest clear fraction of skA -> skB (ray vs the box shrunk by the margins), pull-in at 5 H/s, grows back at 2 H/s; a teleport (> 10 H head step) snaps; the per-axis clamp below stays as the hard guarantee
+            var bdx = skB.x - skA.x, bdy = skB.y - skA.y, bdz = skB.z - skA.z, blen = Math.sqrt(bdx * bdx + bdy * bdy + bdz * bdz) || 1, tm = 1, tq;
+            if (bdx > 1e-9 && skB.x > b.max.x - 0.08) { tq = (b.max.x - 0.08 - skA.x) / bdx; if (tq < tm) tm = tq; } else if (bdx < -1e-9 && skB.x < b.min.x + 0.08) { tq = (b.min.x + 0.08 - skA.x) / bdx; if (tq < tm) tm = tq; }
+            if (bdy > 1e-9 && skB.y > b.max.y - 0.1) { tq = (b.max.y - 0.1 - skA.y) / bdy; if (tq < tm) tm = tq; } else if (bdy < -1e-9 && skB.y < 0.06) { tq = (0.06 - skA.y) / bdy; if (tq < tm) tm = tq; }
+            if (bdz > 1e-9 && skB.z > b.max.z - 0.1) { tq = (b.max.z - 0.1 - skA.z) / bdz; if (tq < tm) tm = tq; } else if (bdz < -1e-9 && skB.z < b.min.z + 0.08) { tq = (b.min.z + 0.08 - skA.z) / bdz; if (tq < tm) tm = tq; }
+            tm = Math.max(0.05, Math.min(1, tm));
+            if (SKC.lp.distanceToSquared(p) > 100 * H * H || SKC.t > 1) SKC.t = tm; SKC.lp.copy(p);
+            if (tm < SKC.t) SKC.t = Math.max(tm, SKC.t - 5 * H * dt / blen); else SKC.t = Math.min(tm, SKC.t + 2 * H * dt / blen);
+            skB.set(skA.x + bdx * SKC.t, skA.y + bdy * SKC.t, skA.z + bdz * SKC.t);
+            skLag = Math.max(0, SKC.t - tm) * blen;
+        }
+        skB.x = clamp(skB.x, b.min.x + 0.08 - skLag, b.max.x - 0.08 + skLag); skB.y = clamp(skB.y, 0.06 - skLag, b.max.y - 0.1 + skLag); skB.z = clamp(skB.z, b.min.z + 0.08 - skLag, b.max.z - 0.1 + skLag);
         STN().toWorld(skA, skC); STN().toWorld(skB, vTmp);
         vA.copy(Y).applyQuaternion(STN().quat);
         mM.lookAt(vTmp, skC, vA); gQ.setFromRotationMatrix(mM);
@@ -9538,7 +9605,7 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
     // Rules are pure in js/pokemans-wild.js; this block is the world glue + HUD (chip, lock reticle, MISSED / BREAK OUT / CAUGHT text).
     var WL = { m: Object.create(null), n: 0, cw: new THREE.Vector3(), pw: new THREE.Vector3(), pend: [], msgT: 0, sig: '', foc: '' };
     var elWC = document.createElement('div'), elWLk = document.createElement('div'), elWM = document.createElement('div');
-    elWC.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:6;min-width:96px;padding:3px 7px 5px;text-align:center;white-space:nowrap;font:600 10px/1.25 var(--hud-font);letter-spacing:0.05em;color:#e8dcff;background:rgba(13,2,33,0.72);border-bottom:2px solid #a855f7';
+    elWC.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:6;min-width:96px;padding:3px 8px 5px;text-align:center;white-space:nowrap;font:600 10px/1.25 var(--hud-font);letter-spacing:0.05em;color:var(--hud-ink);background:var(--hud-card);border:var(--hud-border-w) solid var(--hud-line);border-radius:var(--hud-radius)';
     elWLk.style.cssText = 'position:absolute;left:0;top:0;display:none;pointer-events:none;z-index:6;width:46px;height:46px;margin:-23px 0 0 -23px;border:2px solid #C8A0FF;border-radius:50%;box-shadow:0 0 12px rgba(200,160,255,0.7), inset 0 0 8px rgba(200,160,255,0.4)';
     elWM.style.cssText = 'position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);opacity:0;pointer-events:none;z-index:7;font:700 24px/1 var(--hud-font);letter-spacing:0.12em;color:#fff;text-shadow:0 0 14px #a855f7,0 2px 0 #1B1033;transition:opacity 0.25s';
     elWC.className = 'sh-wc'; elWLk.className = 'sh-wl'; elWM.className = 'sh-wm';      // hooks for the real-input catch test (js/ship-catch-tests.js)
@@ -9824,15 +9891,15 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         petStow();
         var pet; try { var pal0 = p.rec ? palOf() : null; pet = humanMod.createPet(THREE, { seed: p.seed, plan: p.plan, rec: p.rec, size: p.hs ? p.hs / 0.4 : 1, ramp: pal0 ? pal0.ramp : null, accent: pal0 ? pal0.accent : null }); } catch (e0) { return false; }
         pet.group.traverse(function (o) { o.frustumCulled = false; });
-        var hsW = p.hs || 0.4;      // W3-L (burger-exterior pale solid = this partner): a 'blob' body is 2.2 x wider than tall (0.74 x 0.35 per unit of size), so a 2.7 H mon (hs = height) was 5 H wide and filled the left 40 % of the frame. Cap the LARGEST extent at 2.4 H
-        if (p.hs) { var pb = new THREE.Box3().setFromObject(pet.group), pxz = Math.max(pb.max.x - pb.min.x, pb.max.y - pb.min.y, pb.max.z - pb.min.z); if (pxz > 2.4) { pet.group.scale.multiplyScalar(2.4 / pxz); hsW = p.hs * 2.4 / pxz; } }
+        var hsW = p.hs || 0.4;      // W3-L (burger-exterior pale solid = this partner): a 'blob' body is 2.2 x wider than tall (0.74 x 0.35 per unit of size), so a 2.7 H mon (hs = height) was 5 H wide and filled the left 40 % of the frame. Cap the LARGEST extent at 1.4 H (owner: full visibility)
+        if (p.hs) { var pb = new THREE.Box3().setFromObject(pet.group), pxz = Math.max(pb.max.x - pb.min.x, pb.max.y - pb.min.y, pb.max.z - pb.min.z); if (pxz > 1.4) { pet.group.scale.multiplyScalar(1.4 / pxz); hsW = p.hs * 1.4 / pxz; } }
         var pr = new THREE.Box3().setFromObject(pet.group), prx = 0.5 * Math.max(pr.max.x - pr.min.x, pr.max.z - pr.min.z);      // W4e-S: horizontal body radius in H (the lens keeps 1.5 H + this from the CENTRE, so a 2.4 H blob does not swallow the lens)      // the group is still unparented here (identity frame, units = H)
         var hd = new THREE.Group(); hd.add(pet.group); scene.add(hd);
         f.rad = prx; f.key = it.id; f.pet = pet; f.holder = hd; f.init = false; f.name = p.name; f.chk = 0; f.hs = hsW;
         addRow('', '', p.name + ' follows you · right-click again to stow', 'is-sys'); aPlay('tame', { vel: 0.5 });
         return true;
     }
-    var pcAw = new THREE.Vector3(), pcSd = new THREE.Vector3(), pcDl = new THREE.Vector3();
+    var pcAw = new THREE.Vector3(), pcSd = new THREE.Vector3(), pcDl = new THREE.Vector3(), pcF = new THREE.Vector3(), pcRt = new THREE.Vector3();
     function petFollowTick(dt) {
         var f = R27.follow; if (!f.pet) return;
         f.chk -= dt; if (f.chk <= 0) { f.chk = 1; var pf = curProfile(); if (!pf || !(PKP.monById(pf, f.key) || pf.items.some(function (r) { return r.id === f.key; }))) { petStow(); return; } }
@@ -9854,12 +9921,19 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
         if (pcAw.lengthSq() > 1e-12) {
             pcAw.normalize(); pcSd.crossVectors(pcAw, r27U); pcDl.copy(f.pp).sub(hum.w); var sg = pcDl.dot(pcSd) < 0 ? -1 : 1;
             pcDl.copy(f.pp).sub(camera.position); pcDl.addScaledVector(r27U, -pcDl.dot(r27U));
-            var clr = (1.6 + (f.rad || 0)) * H;
+            var clr = (2.2 + (f.rad || 0)) * H;
             if (pcDl.length() < clr) {
                 f.pp.copy(hum.w).addScaledVector(pcAw, 0.5 * H).addScaledVector(pcSd, sg * 1.0 * H);
                 pcDl.copy(f.pp).sub(camera.position); pcDl.addScaledVector(r27U, -pcDl.dot(r27U)); var pdl = pcDl.length();
                 if (pdl < clr && pdl > 1e-9) f.pp.addScaledVector(pcDl, (clr - pdl) / pdl);
             }
+        }
+        // frame exclusion: while walking the follower stays out of the central 60 % of the frame (behind-left of the player; pushed along the lens-right to the frame edge band when it would cross the view centre)
+        camera.getWorldDirection(pcF); pcRt.crossVectors(pcF, r27U).normalize(); pcDl.copy(f.pp).sub(camera.position);
+        var pzf = pcDl.dot(pcF), pxr = pcDl.dot(pcRt);
+        if (pzf > 0.2 * H) {
+            var hw = Math.tan(camera.fov * Math.PI / 360) * camera.aspect, ndx = pxr / (pzf * hw), edge = 0.64;
+            if (Math.abs(ndx) < edge) { var dir0 = ndx > 0.25 ? 1 : -1; f.pp.addScaledVector(pcRt, (dir0 * edge * pzf * hw - pxr)); }
         }
         try {
             var fo = ps.floorAt(f.pp, r27Fo);
@@ -10856,6 +10930,10 @@ var firing = false, fireTapT = 0, fireCd = 0, fireSide = 0, playerFired = false;
             vF.copy(station.mouth.dir).negate(); shipRoot.quaternion.setFromUnitVectors(NEG_Z, vF);
             shipRoot.position.copy(station.mouth.pos).addScaledVector(station.mouth.dir, 40 * L);
             vel.copy(station.vel || vel.set(0, 0, 0)); speed = 0; throttle = 0; sk.cd = 0; dockAssist = false; return true;
+        }, siteAudit: function () {      // W4d: the village site as predicted (cached, before / without the built world) vs re-searched now with the world built, and its distance to the built Burger House (L)
+            var node = ps && ps.active; if (!node || !villMod || !SITE.vill) return null;
+            var pn = villagePn(node); pn.site = null; var again = villMod.villageSite(engine, GM * L, pn, L), bh = world && world.node === node && world.burgerHouse, bp = bh && bh.pos && bh.pos.lengthSq() > 1e-9 ? bh.pos : null;
+            return { pred: SITE.villPos.clone(), again: again ? again.d.clone().multiplyScalar(again.r0) : null, sameDir: !!again && again.d.distanceTo(SITE.vill.d) < 1e-6, burger: !!bp, distBurgerL: bp ? SITE.villPos.distanceTo(bp) / L : -1, lots: burgerPlazaDirs(node).length };
         }, stationState: function () { return { gmode: gmode, sk: sk.mode, lt: sk.lt, store: storeOpen, near: stationInteract().kind, dock: dockAssist, dist: station && station.mouth ? shipRoot.position.distanceTo(station.mouth.pos) / L : -1 }; },
         gotoCounter: function () {      // Q45: put the deck walker beside the 7/11 counter
             var st0 = sk.mode === 'deck' && STN() && STN().interior.stores[0]; if (!st0) return false;
@@ -10923,7 +11001,7 @@ setLocal: function (lx, ly, lz, qx, qy, qz, qw) {         // rev 18 test hook: p
         _gd: function () { return gdPool.filter(function (m) { return m.on; }).map(function (m) { return m.key + (m.edge ? '*' : '') + ':' + m.dist; }); },      // E2 harness: the live HUD markers (kind[*edge]:distance)
         _gb: { GB: GB, get fightSess() { return FG.sess; }, get party() { return ptMon ? ptMon() : null; }, wildNear: function (k) { var l = creatList(); return l.slice(0, 40).map(function (c) { return { id: c.id, kind: c.kind, d: c.lp.distanceTo(hum.pos) / hOf(L) }; }).sort(function (x, y) { return x.d - y.d; }).slice(0, k || 3); },
             warpToCreature: function (id, back) { var l = creatList(), c = l.filter(function (q) { return q.id === id; })[0]; if (!c || gmode !== 'foot' || !hum.obj) return false; var H = hOf(L), tmp = c.lp.clone().normalize(); hum.pos.copy(c.lp).multiplyScalar(1 + (back || 2) * H / c.lp.length()); hum.hr = hum.gr = hum.vh = hum.pos.length(); hum.air = true; hum.vv = 0; camRelInit = false; return true; }, throwBall: gbThrow, battle: function () { return null; }, battleCtrl: null, battleOn: false, wild: WL.m, wildBlast: wildBlast, catchNow: function (id) { var c = creatList().filter(function (q) { return q.id === id; })[0], e = c && wlGet(c); if (!e) return false; e.mon.hp = Math.max(1, Math.round(PKP.maxHp(e.mon) * PKW.hpFrac(e.w))); gbCatch(ensureProfile(userName()), e.mon, null, c); delete WL.m[wlKey(c)]; return true; }, wildHp: function (id) { var e = wlById(id); return e ? PKW.hpFrac(e.w) : -1; }, creatSize: function (id) { return ps.creatSize ? ps.creatSize(id) : null; }, catchChance: function (id, tier) { var e = wlById(id); return e ? wlChance(e, tier || 1) : -1; }, get hint() { return gbHintText; }, calm: function () { return ps; } },
-        _g: { obWon: function () { obWon(); }, G_WALK: G_WALK, G_RUN: G_RUN, hOf: hOf, hum: hum, land: land, fl: fl, world: function () { return world; }, objBegin: function () { return objBegin(); }, objPush: function (p, H) { return objPush(p, H); } },
+        _g: { obWon: function () { obWon(); }, sk: sk, SK_H: SK_H, G_WALK: G_WALK, G_RUN: G_RUN, hOf: hOf, hum: hum, land: land, fl: fl, world: function () { return world; }, objBegin: function () { return objBegin(); }, objPush: function (p, H) { return objPush(p, H); } },
         get stats() { return { hp: hp, wave: shownWave(), bossPhase: (api.boss || { bphase: 0 }).bphase, boss: (api.boss || { hp: 0 }).hp, bossMax: (api.boss || { maxHp: 0 }).maxHp, allies: allies.filter(function (a) { return a.alive; }).length, kills: kills, enemies: aliveCount(), L: L, dead: dead, gt: gt }; }
     };
     window.EMGOR_SHIP = api;   // debug / test hook

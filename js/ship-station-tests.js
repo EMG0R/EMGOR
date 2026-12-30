@@ -42,7 +42,7 @@ export async function run(engine, ship, opts) {
     chk('>= 3 shelf bays incl. GOR BALL 1-3, fries, parts', !!sh && sh.shelves.length >= 3 && [1, 2, 3].every(function (t) { return ids.indexOf('gorball-' + t) >= 0; }) && ids.some(function (x) { return /^fries/.test(x); }) && sh.shelves.some(function (q) { return !/^gorball|^fries|^lure/.test(q.id2); }), ids);
     chk('A6 every deck shelf lists >= 1 item (shelfState)', !!sh && sh.shelves.length >= 3 && sh.shelves.every(function (q) { return q.n >= 1; }), sh && sh.shelves.map(function (q) { return q.id2 + ':' + q.n; }));
     var sm = ship.station && ship.station.group && ship.station.group.children.filter(function (m) { return m.name === 'station-shelves'; })[0];
-    chk('A6 deck stock is instanced rounded blocks (48 tris each, not a 12-tri box)', !!sm && sm.geometry.attributes.position.count / 3 === 48 && sm.instanceColor && sm.count >= 24, sm && { trisPerBlock: sm.geometry.attributes.position.count / 3, count: sm.count });
+    chk('A6 deck stock is instanced rounded blocks (44 tris each since the ship-look flat-face rounded box, was 48; not a 12-tri box)', !!sm && sm.geometry.attributes.position.count / 3 === 44 && sm.instanceColor && sm.count >= 24, sm && { trisPerBlock: sm.geometry.attributes.position.count / 3, count: sm.count });
     pf.gor = 1000;
     var gi = ids.indexOf('gorball-1'), n0 = owned('gorball-1'), g0 = pf.gor;
     chk('walk to the GOR BALL rack', ship.dbg.gotoShelf(gi)); sstep(4);
@@ -74,7 +74,7 @@ export async function run(engine, ship, opts) {
     if (inI) { ship.rev25.leaveInterior(false); sstep(3); }
     chk('back on the deck after the interior', ship.gmode === 'sfoot', ship.gmode);
     ship.dbg.gotoShip(); sstep(20);
-    key('KeyZ');
+    T.kd('KeyZ'); sstep(45); T.ku('KeyZ'); sstep(1);      // W4d: Z on the deck is a HOLD (EH_T 0.6 s) to launch; a tap boards
     var li = ship.dbg.launchInfo(), k = 0;
     chk('launching, T <= 2.5 s', li.mode === 'launching' && li.T <= 2.5, li);
     chk('unpaid cart busted on the way out', ship.dbg.shelfState().cart === 0 && owned('gorball-2') === n2 && pf.gor < g0, { own: owned('gorball-2') - n2, gor: pf.gor - g0 });

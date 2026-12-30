@@ -250,7 +250,7 @@ var PATCH_FRAG = [
     'uniform vec3 uColHigh; uniform vec3 uColLow; uniform vec3 uColSea; uniform vec3 uAtmo; uniform vec3 uAccent; uniform vec3 uRDeep; uniform vec3 uRMid; uniform vec3 uRSky; uniform vec3 uMatA; uniform vec3 uMatB;',
     'uniform float uBiome; uniform float uBandFreq; uniform float uSpeckle; uniform vec3 uLightDir;',
     'uniform vec3 uSeed; uniform float uFreq; uniform float uWarp; uniform float uSeaLevel;',
-    'uniform float uFade; uniform float uSurf; uniform vec3 uFogCol; uniform float uFogK; uniform float uLook; uniform float uDetD; uniform float uDetK; uniform float uTime;',
+    'uniform float uBias; uniform vec3 uPadD[6]; uniform  vec3 uPadP[6]; uniform float uFade; uniform float uSurf; uniform vec3 uFogCol; uniform float uFogK; uniform float uLook; uniform float uDetD; uniform float uDetK; uniform float uTime;',
     'varying vec3 vDir; varying vec3 vN; varying vec3 vView; varying float vRim; varying float vH; varying vec3 vUp; uniform float uNightF;',
     '#include <common>',
     '#include <logdepthbuf_pars_fragment>',
@@ -297,27 +297,35 @@ var PATCH_FRAG = [
     // rev 18 biome looks (uLook 0 rocky / 1 lush / 2 icy), driven by slope + height on top of the palette; terra only
     '    float slope = 1.0 - clamp(dot(N, normalize(vUp)), 0.0, 1.0);',
     '    float hh = smoothstep(0.03, 0.2, vH);',
+    // relief above the plain datum = height over the nearest landing pad's tangent plane (the player stands on it), blended out to bias + 0.032 (the far plain level) outside the pad blend chord; plains <= 0.0105, hills reach 0.03 within 30 L
+    '    float padDm = 1e9; float datum = uBias + 0.022;',
+    '    for (int pi = 0; pi < 6; pi++) { if (uPadP[pi].y > 0.0) { float pdist = distance(sp, uPadD[pi]); if (pdist < padDm) { padDm = pdist; float plane = (1.0 + uPadP[pi].z) / max(dot(sp, uPadD[pi]), 0.5) - 1.0; datum = mix(uBias + 0.022, plane, 1.0 - smoothstep(uPadP[pi].x, uPadP[pi].y, pdist)); } } }',
+    '    float rvh = vH - datum;',
     '    float steep = smoothstep(0.035, 0.2, slope);',
     '    if (uBiome < 0.5) {',                                                   // A1/A13: one ramp, slope pushes one stop darker (no grey), no per-look colour hacks
-    '        col = mix(col, mix(uMatA, uMatB, 0.9 * smoothstep(0.0, 0.1, vH)), 0.92 * (1.0 - seaM));',      // W2-P A1: the planet's two materials: a on the plains, b creeping up the hills (never all the way: hills stay a different tone from the canopy)
-    '        vec3 cliff = mix(uRDeep, uMatA, 0.45);',
-    '        col = mix(col, cliff, steep * 0.8);',
+    '        col = mix(col, mix(uMatA, uMatB, 0.9 * smoothstep(0.0, 0.009, rvh)), 0.92 * (1.0 - seaM));',      // W2-P A1: the planet's two materials: a on the plains, b creeping up the hills (never all the way: hills stay a different tone from the canopy)
+    '        vec3 cliff = mix(uRDeep, uMatB, 0.55);',
+    '        col = mix(col, cliff, steep * 0.8 * smoothstep(0.0, 0.009, rvh));',
     '        col = mix(col, col * 1.12 + 0.02, hh * (1.0 - steep) * 0.6);',
     '        if (uLook > 1.5) col = mix(col, mix(uRSky, uColHigh, 0.5), (1.0 - steep) * 0.25);',          // icy: pale plains in the sky stop
     '        else if (uLook > 0.5) col = mix(col, uRSky, smoothstep(0.62, 0.9, hh) * (1.0 - steep * 0.8) * 0.7);',   // lush: pale summits
     '    }',
     // rev 19: height bands (lowland -> highland hue shift, pale cap above 70 % of the amplitude), 2-octave ground detail, stronger slope + sun shading
     '    if (uBiome < 0.5) {',
-    '        vec3 bandC = mix(uMatA, uMatB, 0.9 * smoothstep(0.0, 0.1, vH));',
+    '        vec3 bandC = mix(uMatA, uMatB, 0.9 * smoothstep(0.0, 0.009, rvh));',
     '        col = mix(col, bandC * (0.55 + 0.9 * dot(col, vec3(0.33))) , 0.28 * (1.0 - seaM));',
     '        float cap = smoothstep(0.7, 0.92, hh) * (1.0 - steep * 0.75);',
     '        col = mix(col, mix(uMatB, uRSky, 0.7), cap * 0.5 * (1.0 - seaM));',
     '        vec3 dpC = uRDeep;',                    // look rev 28: violet-anchored 4-stop height ramp, smooth bands
     '        vec3 rmp = mix(dpC, uMatA, smoothstep(-0.02, 0.05, vH));',
-    '        rmp = mix(rmp, uRMid, smoothstep(0.04, 0.11, vH));',
-    '        rmp = mix(rmp, mix(uMatA, uMatB, 0.9), smoothstep(0.1, 0.2, vH));',
+    '        rmp = mix(rmp, mix(uMatA, uMatB, 0.9), smoothstep(0.0, 0.009, rvh));',
+    '        rmp = mix(rmp, uRMid, smoothstep(0.11, 0.2, vH) * 0.6);',
     '        rmp = mix(rmp, uRSky, smoothstep(0.2, 0.32, vH) * 0.55);',
     '        col = mix(col, rmp * (0.7 + 0.6 * dot(col, vec3(0.33))), 0.5 * (1.0 - seaM));',
+    '    }',
+    '    if (uBiome < 0.5) {',                                                   // D1b (2026-12-30): hills read in material B (pushed 35 % past it so a lit hill still separates from a lit plain; g31 gate >= 0.6), plains stay in a: one decisive blend after the ramps, so no later stage drags the hills back toward a
+    '        float hillW = smoothstep(0.0, 0.009, rvh) * (1.0 - seaM);',
+    '        col = mix(col, clamp(mix(uMatA, uMatB, 1.35), 0.0, 1.0) * (0.75 + 0.5 * dot(col, vec3(0.33))), hillW);',
     '    }',
     '    if (uBiome > 0.5) {',                                                   // rev 20: cloud world. local latitude stripes (palette bands) + domain-warped swirls + puffs, all in L
     '        vec3 gp = sp * uDetK;',
@@ -1187,6 +1195,8 @@ function hash01(i, j, k, s) {
     h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
     return (h >>> 0) / 4294967296;
 }
+// seeded stream (D1b 2026-12-30): the streak + rain pools draw from this instead of Math.random, so a given allocation order always lays the same pool
+function mulberry32(a) { return function () { a = (a + 0x6D2B79F5) | 0; var t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function nodeSeed(node) { var s = 0, id = String(node.id); for (var i = 0; i < id.length; i++) s = (Math.imul(s, 31) + id.charCodeAt(i)) | 0; return s; }
 function col3(c) { return c && c.r !== undefined ? [c.r, c.g, c.b] : [c.x, c.y, c.z]; }
 function col3o(c, o) { if (c && c.r !== undefined) { o[0] = c.r; o[1] = c.g; o[2] = c.b; } else { o[0] = c.x; o[1] = c.y; o[2] = c.z; } return o; }
@@ -1673,12 +1683,13 @@ export function createPlanetSurface(engine, L) {
         a.streaks.onBeforeRender = function () { a.streaks.position.set(camera.position.x - scene.position.x, camera.position.y - scene.position.y, camera.position.z - scene.position.z); a.streaks.updateMatrixWorld(); };
         scene.add(a.streaks);
         a.st = [];
+        a.stRnd = mulberry32(0x57EA4 ^ NSTREAK);
         for (var z = 0; z < NSTREAK; z++) a.st.push({ x: 0, y: 0, z: 0, len: 1, sp: 1, w: 1, init: false });
 
         // rev 26 weather: rain (LineSegments, <= RAIN_MAX segments) + aurora ribbon. Both follow the camera; +2 draw calls while visible.
         var RN = Q_RAIN[qTier], rg2 = new THREE.BufferGeometry(), rs = new Float32Array(RN * 2 * 3), re = new Float32Array(RN * 2);
         for (var rq = 0; rq < RN; rq++) {
-            var r0 = Math.random(), r1 = Math.random(), r2 = Math.random();
+            var r0 = a.stRnd(), r1 = a.stRnd(), r2 = a.stRnd();
             for (var rv = 0; rv < 2; rv++) { rs[(rq * 2 + rv) * 3] = r0; rs[(rq * 2 + rv) * 3 + 1] = r1; rs[(rq * 2 + rv) * 3 + 2] = r2; re[rq * 2 + rv] = rv; }
         }
         rg2.setAttribute('position', new THREE.BufferAttribute(new Float32Array(RN * 2 * 3), 3)); rg2.setAttribute('aS', new THREE.BufferAttribute(rs, 3)); rg2.setAttribute('aEnd', new THREE.BufferAttribute(re, 1));
@@ -2929,10 +2940,10 @@ export function createPlanetSurface(engine, L) {
             var st = a.st[i];
             st.along = (st.along === undefined ? 0 : st.along);
             if (!st.init || st.along > span) {
-                var ang = Math.random() * 6.2832, rad = (2 + Math.sqrt(Math.random()) * 16) * L;
+                var ang = a.stRnd() * 6.2832, rad = (2 + Math.sqrt(a.stRnd()) * 16) * L;
                 st.cx = Math.cos(ang) * rad; st.cy = Math.sin(ang) * rad;
-                st.along = st.init ? -span * (0.4 + Math.random() * 0.6) : (Math.random() * 2 - 1) * span;
-                st.len = (8 + Math.random() * 22) * L; st.sp = 0.7 + Math.random() * 0.6; st.init = true;
+                st.along = st.init ? -span * (0.4 + a.stRnd() * 0.6) : (a.stRnd() * 2 - 1) * span;
+                st.len = (8 + a.stRnd() * 22) * L; st.sp = 0.7 + a.stRnd() * 0.6; st.init = true;
             }
             st.along += speed * st.sp * dt;
             var cx = sR.x * st.cx + sU.x * st.cy, cy = sR.y * st.cx + sU.y * st.cy, cz = sR.z * st.cx + sU.z * st.cy;

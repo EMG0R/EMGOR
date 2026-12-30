@@ -7,6 +7,10 @@ import { idleRuns } from './smash-idle.mjs';
 // Fast gate: 120 matches per pair. NMG_SLOW=1: 200 matches per pair + the full table printed.
 const SLOW = !!process.env.NMG_SLOW, N = SLOW ? 200 : 120;
 
+test('ladder: every step up wins: L7 beats L6 >= 60 %, L8 beats L7 >= 60 %, L9 beats L8 >= 55 %', () => {
+  const a = winRate(7, 6, N), b = winRate(8, 7, N), c = winRate(9, 8, N);
+  assert.ok(a >= 0.6, 'L7 v L6 ' + a); assert.ok(b >= 0.6, 'L8 v L7 ' + b); assert.ok(c >= 0.55, 'L9 v L8 ' + c);
+});
 test('ladder: L9 beats L6 >= 75 %', () => { const r = winRate(9, 6, N); assert.ok(r >= 0.75, 'L9 v L6 ' + r); });
 test('ladder: L9 beats the scripted competent human >= 70 %', () => { const r = winRate(9, 'human', N); assert.ok(r >= 0.7, 'L9 v human ' + r); });
 test('ladder: the scripted competent human beats L3 >= 70 % (L3 is beatable)', () => { const r = winRate('human', 3, N); assert.ok(r >= 0.7, 'human v L3 ' + r); });
@@ -19,6 +23,6 @@ test('ladder: deterministic (same seed, same winner)', () => { assert.equal(duel
 test('NMG_SLOW ladder: full table (L1..L9 + human), 200 matches per cell, plus 600-match L9 v L6', { skip: !SLOW }, () => {
   const K = [1, 2, 3, 4, 5, 6, 7, 8, 9, 'human'], T = table(K, 200);
   console.log('ladder (row beats col, %):\n      ' + K.map((k) => (k === 'human' ? 'HUM' : 'L' + k).padStart(5)).join('') + '\n' + T.map((row, i) => (K[i] === 'human' ? 'HUM  ' : 'L' + K[i] + '   ') + row.map((v) => (v == null ? '    -' : String(Math.round(v * 100)).padStart(5))).join('')).join('\n'));
-  assert.ok(T[8][5] >= 0.75 && T[8][9] >= 0.7 && T[9][2] >= 0.7);
+  assert.ok(T[8][5] >= 0.75 && T[8][9] >= 0.7 && T[9][2] >= 0.7 && T[6][5] >= 0.6 && T[7][6] >= 0.6 && T[8][7] >= 0.55);
   const big = winRate(9, 6, 600); console.log('L9 v L6 n=600: ' + big); assert.ok(big >= 0.72, 'L9 v L6 n=600 ' + big);
 });

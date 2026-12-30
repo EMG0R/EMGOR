@@ -42,7 +42,7 @@ test('dash: run start bursts above run speed, then settles; reversal inside the 
   const u = mk(); const h = u.fighters[0]; run(u, 30); h.x = -50; for (let i = 0; i < 30; i++) u.step([B.R, 0]); u.step([B.L, 0]); assert.equal(h.state, 'turn', 'pivot after a long run');
 });
 test('fast fall actually works: holding down after the apex snaps to 1.6x the cap at once', () => {
-  const S = mk(); const f = S.fighters[0], P = physOf(f.def); f.y = -300; f.x = 0; f.vy = 0.5; f.grounded = false; f.landed = false; f.state = 'air';
+  const S = mk(); const f = S.fighters[0], P = physOf(f.def); f.y = -200; f.x = 0; f.vy = 0.5; f.grounded = false; f.landed = false; f.state = 'air';
   S.step([B.D, 0]); near(f.vy, P.fall * PHYS.fastFall, 0.01, 'vy after one frame'); assert.ok(f.ff);
 });
 test('landing lag is short: generic landing 2 f, air-dodge landing 4 f; aerial landing lag x0.75', () => {
@@ -78,9 +78,9 @@ test('camera: width clamp 8.9..21 H, zoom lerp 0.12, fighters fill ~1/5 of the s
   const v = newView(); v.snap = true; S.fighters[0].x = -100; S.fighters[1].x = 100; updateView(v, S); v.snap = false; const z0 = v.z; S.fighters[0].x = -300; S.fighters[1].x = 300; updateView(v, S);
   const target = 480 / Math.min(21 * H, 600 + 3 * H); near(v.z - z0, (target - z0) * 0.12, 0.01, 'one step moves 12 % of the way');
 });
-test('stage still gives seconds of launch: a KO fsmash at 140 % flies >= 1.2 s before the blast zone; weak hits never KO', () => {
-  const S = mk(); const v = S.fighters[1]; v.x = 320; v.y = 0; v.grounded = true; v.def = FIGHTERS.pilot;
-  const a = launchArc(S.stage, v, 202, 38, 1, 0, 0); assert.ok(a.ko && a.t >= 72, 'flight ' + a.t + ' f'); assert.equal(launchArc(S.stage, v, 60, 38, 1, 0, 0).ko, false);
+test('stage still gives launch time: a KO fsmash at 140 % from mid-deck flies >= 0.4 s before the (stand-alone sized) blast zone; weak hits never KO', () => {
+  const S = mk(); const v = S.fighters[1]; v.x = 100; v.y = 0; v.grounded = true; v.def = FIGHTERS.pilot;
+  const a = launchArc(S.stage, v, 202, 38, 1, 0, 0); assert.ok(a.ko && a.t >= 24, 'flight ' + a.t + ' f'); assert.equal(launchArc(S.stage, v, 60, 38, 1, 0, 0).ko, false);
 });
 test('sim speed multiplier is a preset field (1.15 FAST local / bot / NPC fights; net lockstep never reads it); the sim itself is speed-agnostic (same hash)', () => {
   assert.equal(PHYS.speed, 1.15);

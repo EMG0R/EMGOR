@@ -28,7 +28,7 @@ import { unlitMat, roofMat, roofStep, bevelTemplate, TONES, mixHex } from './shi
 function mulberry(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function hashStr(s) { let h = 2166136261; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
-const ARCH = 1.65, ARCH_Y = 0.7;   // 2026-11-25: arch span 4.2 x 1.65 = 6.9 m = 4 H, height top 8.7 x 0.7 = 6.1 m = 3.5 H (1 H = 1.75 m); horizontal scale ARCH, vertical ARCH_Y. (was 0.5 = 2.5 H.)
+const ARCH = 1.65, ARCH_Y = 0.6, ARCH_OPEN_H = 6.9 * ARCH_Y, ARCH_ACCENT = 0x6FE08C;   // 2026-11-25: arch span 4.2 x 1.65 = 6.9 m = 4 H, height top 8.7 x 0.7 = 6.1 m = 3.5 H (1 H = 1.75 m); horizontal scale ARCH, vertical ARCH_Y. (was 0.5 = 2.5 H.)
 const DEPTH = 12, TILE = 1.5, FLOOR_T = 1.5, CEIL_T = 2.2, WALL_T = 1.5, GW = 2, PLINTH_H = 0.16;          // dungeon floor y = -DEPTH; gate/corridor half width GW; tile edge
 // z-chain of rooms (x half-width hw, height h). kind: corridor | arena | loot | boss
 const LAYOUT = [
@@ -49,6 +49,7 @@ const GATED = { arena1: 1, arena2: 1, arena3: 1, boss: 1 };
 const BOSS_PHASES = [{ at: 1, move: 'slam' }, { at: 0.5, move: 'summon', n: 3 }, { at: 0.25, move: 'charge' }];
 const BIOMES = ['rocky', 'lush', 'icy', 'exotic'];
 
+export const HUB_ARCH_DOOR_H_M = 6.9 * 0.6, HUB_GATE_H_M = 4;      // door heights (m) for the node door clause: arch opening, room gate gap (hub-local metres, 1 H = 1.75 m)
 export function createHub(engine, L, opts) {
   opts = opts || {};
   const T = engine.THREE;
@@ -180,9 +181,9 @@ export function createHub(engine, L, opts) {
     plane([x0, y0, z0], Z, Y, dz, dy, null, mossP, tile); plane([x1, y0, z0], Z, Y, dz, dy, null, mossP, tile);
     plane([x0, y1, z0], X, Z, dx, dz, null, mossP, tile);
   }
-  function box(x0, y0, z0, x1, y1, z1, mossP, tile, seg) {            // the entrance arch + its apron: rounded blocks
-    tile = (tile || TILE) * 2.6; const w = x1 - x0, h = y1 - y0, d = z1 - z0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2, rad = Math.min(0.35, 0.3 * Math.min(w, h, d)), tp = bevelTemplate(w, h, d, rad, seg || 2);
-    const cc = stoneCol((mossP ? mossP(cx, y0 + 0.5, cz) : 0.1) >= 0.5).clone(), S = tp.pos, N = tp.nrm;
+  function box(x0, y0, z0, x1, y1, z1, mossP, tile, seg, radMax, colHex) {            // the entrance arch + its apron: rounded blocks
+    tile = (tile || TILE) * 2.6; const w = x1 - x0, h = y1 - y0, d = z1 - z0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2, rad = Math.min(radMax || 0.35, 0.3 * Math.min(w, h, d)), tp = bevelTemplate(w, h, d, rad, seg || 2);
+    const cc = (colHex != null ? new T.Color(colHex) : stoneCol((mossP ? mossP(cx, y0 + 0.5, cz) : 0.1) >= 0.5)).clone(), S = tp.pos, N = tp.nrm;
     for (let i = 0; i < S.length; i += 9) {
       if (S[i + 1] + cy < y0 + 1e-6 && S[i + 4] + cy < y0 + 1e-6 && S[i + 7] + cy < y0 + 1e-6 && y0 > -0.5) continue;      // the underside of a block standing on the ground is never seen
       sub([S[i] + cx, S[i + 1] + cy, S[i + 2] + cz], [S[i + 3] + cx, S[i + 4] + cy, S[i + 5] + cz], [S[i + 6] + cx, S[i + 7] + cy, S[i + 8] + cz], [N[i], N[i + 1], N[i + 2]], [N[i + 3], N[i + 4], N[i + 5]], [N[i + 6], N[i + 7], N[i + 8]], tile, cc);
@@ -249,8 +250,11 @@ export function createHub(engine, L, opts) {
   plane([GW, -DEPTH, 0], Z, Y, 24, DEPTH + 0.7, null, () => 0, 3);
   tbox(-GW - 1.2, 0, 0, -GW, 0.7, 24, () => 0.2, 2); tbox(GW, 0, 0, GW + 1.2, 0.7, 24, () => 0.2, 2);
   // entrance arch: two pillars + lintel + capstones
-  { const A = ARCH; const V = ARCH_Y; box(-3.5 * A, 0, -0.7 * A, -2.1 * A, 7 * V, 0.7 * A, mossLow(0), 1.4); box(2.1 * A, 0, -0.7 * A, 3.5 * A, 7 * V, 0.7 * A, mossLow(0), 1.4);
-    box(-3.9 * A, 6.9 * V, -0.9 * A, 3.9 * A, 8.1 * V, 0.9 * A, () => 0.05, 1.3); box(-1.2 * A, 8.1 * V, -0.5 * A, 1.2 * A, 8.7 * V, 0.5 * A, () => 0.0, 1.2); }
+  // D3 + A3 (2026-12-30): the arch is the 7/11 family: R 0.55 m columns, a 1.8 m pillow lintel (R 0.54), one accent band (the veil green) on both lintel faces; opening 4.14 m = 2.37 H tall x 6.9 m = 3.9 H wide.
+  { const A = ARCH, V = ARCH_Y, yo = ARCH_OPEN_H, yt = yo + 1.8, RC = 0.55;
+    box(-3.5 * A, 0, -0.7 * A, -2.1 * A, 7 * V, 0.7 * A, mossLow(0), 1.4, 3, RC); box(2.1 * A, 0, -0.7 * A, 3.5 * A, 7 * V, 0.7 * A, mossLow(0), 1.4, 3, RC);
+    box(-3.9 * A, yo, -0.9 * A, 3.9 * A, yt, 0.9 * A, () => 0.05, 1.3, 3, 0.55);
+    for (const sz of [-1, 1]) box(-3.9 * A + 0.7, yo + 0.65, sz * 0.9 * A - 0.1 - (sz < 0 ? 0.1 : 0), 3.9 * A - 0.7, yo + 1.0, sz * 0.9 * A + 0.1 + (sz > 0 ? 0.1 : 0), null, 1.3, 2, 0.12, ARCH_ACCENT); }
   // Q53: arch apron slab (drawn here, handed to the foot floor via hub.floors: hub metres {x0,x1,z0,z1,top}); skips the trench mouth (|x| < GW+1.2, z >= 0)
   const floors = [];
   { const A = ARCH, X1 = 3.9 * A, ZF = -(0.9 * A + 2), ZB = 0.9 * A, XT = GW + 1.2, TOP = 0.15;
@@ -345,6 +349,9 @@ export function createHub(engine, L, opts) {
     }
   }
   slab(-GW - T_, -DEPTH, 0, -GW, 0.7, 24); slab(GW, -DEPTH, 0, GW + T_, 0.7, 24);
+  // W4g-H: the arena cage is a drawn lattice floating 0.65 m over the floor (bottom bars top at ~0.7 m = 0.4 H); the feet used to pass through it and a floor ray from the chest hit the bars (0.40 H floor error). It is solid until its room is cleared (the same moment its mesh vanishes). The boss cage stays walk-through: the WARDEN spawns inside it.
+  const cageWall = {};
+  for (const c of cages) if (c.room !== 'boss') { const hs = c.s * 0.55; cageWall[c.room] = slab(c.x - hs, c.y - hs, c.z - hs, c.x + hs, c.y + hs, c.z + hs); }
   for (const p of pillars) walls.push(p);
   const gateWall = {}; gates.forEach((g) => { gateWall[g.id] = slab(-GW, -DEPTH, g.z - 0.25, GW, -DEPTH + 4, g.z + 0.25, g.id); gateWall[g.id].active = false; });
   // entrance arch pillars as colliders
@@ -386,7 +393,7 @@ export function createHub(engine, L, opts) {
   function setCleared(id) {
     const r = roomById[id]; if (!r) return; state.cleared[id] = 1; r.cleared = true; r.doors.forEach((d) => applyGate(d, true));
     if (id === 'boss') chests.forEach((c, i) => { if (c.boss) { c.locked = false; } });
-    const ci = cages.findIndex((c) => c.room === id); if (ci >= 0) cageState[ci] = 0;
+    const ci = cages.findIndex((c) => c.room === id); if (ci >= 0) cageState[ci] = 0; if (cageWall[id]) cageWall[id].active = false;
     setCageMatrices(); locked = locked === id ? null : locked;
   }
   let locked = null, current = null;

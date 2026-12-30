@@ -1216,7 +1216,7 @@ async function g20(T, o) {         // Q45: station docking: gotoStation -> Z aut
     T.kd('KeyF'); T.ku('KeyF'); T.step(3);      // close the shop
     out.shopClosed = !ship.dbg.stationState().store;
     out.ship = ship.dbg.gotoShip(); T.step(20); out.near = ship.dbg.stationState().near;
-    T.kd('KeyZ'); T.ku('KeyZ'); T.step(3);
+    T.kd('KeyZ'); T.step(200); T.ku('KeyZ'); T.step(3);      // W6: deck Z is a HOLD to launch (a tap seats)
     for (i = 0; i < 1500 && ship.gmode !== 'fly'; i++) T.step(1);
     out.undocked = ship.gmode === 'fly';
     out.pass = !!(out.docked && !out.fEarly && out.lightsDone && out.counter && out.shopOpen && out.stock.every(Boolean) && out.bought && out.shopClosed && out.undocked);
@@ -2243,7 +2243,7 @@ tests.g30 = g30;
 
 // ── g31 (W3-L, W2-P OPEN 2): ground contrast at noon. Landed on the starter planet, sun pinned high (sunElev 0.9), 8 headings from the pad: rendered pixels of the near ground (<= 30 L) are split into PLAIN (within 0.6 H of the standing
 //   height) and HILL (> 4 H above it) by the terrain height under each pixel (ray march against ps.meshFloorLocal). Lab distance between the two mean colours / Lab distance of the planet's two materials (a vs a 0.9-mixed to b)
-//   should be >= 0.6 (REPORT-ONLY: `met` says whether it is; pass = the probe ran). Needs real pixels (`--render`); a black readback (headless without --render) skips with pass = true. Reports the numbers before / after any fog or ramp change. ──
+//   must be >= 0.6 (GATE since 2026-12-30: pass = met; a skipped probe still passes). Needs real pixels (`--render`); a black readback (headless without --render) skips with pass = true. Reports the numbers before / after any fog or ramp change. ──
 async function g31(T, o) {
     var ship = T.ship, THREE = T.THREE, L = T.L(), H = ship._g.hOf(L), ps = ship.ps, hum = ship._g.hum, cam = T.engine.camera, C = await landStructs(T);
     if (C.err) return { pass: false, error: C.err, tries: C.tries };
@@ -2275,7 +2275,7 @@ async function g31(T, o) {
     var m = ps.materials(), mixed = (function () { var a = m.a, b = m.b, k = 0.9, r = ((a >> 16) & 255) * (1 - k) + ((b >> 16) & 255) * k, gg = ((a >> 8) & 255) * (1 - k) + ((b >> 8) & 255) * k, bb = (a & 255) * (1 - k) + (b & 255) * k; return hex2([r, gg, bb]); })();
     res.renderedDE = +gen.labDist(hex2(mean(plain)), hex2(mean(hill))).toFixed(2); res.materialDE = +gen.labDist(m.a, mixed).toFixed(2); res.ratio = +(res.renderedDE / res.materialDE).toFixed(3);
     res.plainRGB = mean(plain).map(Math.round); res.hillRGB = mean(hill).map(Math.round);
-    res.target = 0.6; res.met = res.ratio >= 0.6; res.pass = true;      // report-only until the shading stack is decided (TWINK-LOG W3-L): fog is f < 0.002 inside 30 L, the loss is slope -> cliff tone, the deep->a height ramp and the grazing atmo rim
+    res.target = 0.6; res.met = res.ratio >= 0.6; res.pass = res.met;      // gate (D1b 2026-12-30): PATCH_FRAG pushes hills (relief over the pad datum) into material b; 0.44 before, 0.70 after
     ps.sunElev = null; T.fly();
     return res;
 }

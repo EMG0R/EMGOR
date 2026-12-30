@@ -23,7 +23,7 @@ export const CAM = {
   FADE_R: 0.4,          // H (W4f-L: was 1.2, stippled everything at arm's length): only surfaces clipping the lens dissolve (ship-look NEAR_FADE)
   MIN: 0.12,            // B-A16: the camera never comes closer than this to the head (was 0.3: in a jam the 0.3 H lens sat inside a gondola / wall; the head is always >= 0.26 H clear of solids, so 0.12 H back is clear too; the walker mesh hides under BODY_HIDE)
   STEP: 0.15,           // wall probe spacing along the boom
-  EASE_OUT: 6,          // H/s the boom grows back after a wall pull-in; pull-IN is instant
+  EASE_OUT: 6,          // H/s the boom grows back after a wall pull-in
   INDOOR_BOOM: 2.6,     // B4 (2026-12-27): boom under a roof (store, hut, Burger House, awning); was 2.2 (the hut shot had the player covering a third of the frame)
   INDOOR_LENS: 1.2,     // B4: default lens height over the floor indoors (H): the indoor pitch floor is asin((INDOOR_LENS - INDOOR_HEAD) / INDOOR_BOOM), so the room is seen past the head, not from above
   INDOOR_SIDE: 0.4,     // B4: indoor right-shoulder offset (H, absolute; replaces SHOULDER * INDOOR_SHOULDER): the player stands 0.4 H left of the view axis so the room is visible past them
@@ -32,8 +32,8 @@ export const CAM = {
   CONTAIN_PAD: 0.1,     // B1: wall clearance probes sit this far (H) beside the lens: walls stay >= 0.26 + this away
   CONTAIN_EDGE: 0.9,    // B1: the roof solid reaches past the OUTER wall face (7/11 roof +0.5 m, probe capsule +0.26 H, wall 0.3-0.9 m): this H is added to CONTAIN_WALL for the roof columns so the 0.3 H counts from the inner wall face
   CONTAIN_CEIL: 0.2,    // B1: the lens stays this far (H) under the ceiling (CEIL_GAP 0.45 already holds it; asserted by ship-camera-tests)
-  SWING_UP: 4, SWING_DOWN: 2,   // B1: rad/s the containment pitch swing eases in / out (1.2 rad in 0.3 s)
-  CONTAIN_RATE: 16,     // B1: H/s the boom may shrink because of containment (monotone blend: 2.6 H in 0.16 s, <= 0.27 H per frame at 60 fps); wall pull-in stays instant
+  SWING_UP: 1.5, SWING_DOWN: 1.5,   // B1: rad/s the containment pitch swing eases in / out (1.2 rad in 0.3 s)
+  CONTAIN_RATE: 8,      // B1: H/s the boom may shrink because of containment (monotone blend: 2.6 H in 0.16 s, <= 0.27 H per frame at 60 fps); wall pull-in stays instant
   INDOOR_HEAD: 0.85,    // focus height under a roof
   INDOOR_PITCH: 0.6,    // pitch scale under a roof (keeps the lens under the ceiling)
   INDOOR_SHOULDER: 0.5, // (unused since B4: INDOOR_SIDE) shoulder scale under a roof
@@ -46,6 +46,14 @@ export const CAM = {
   ROCK_PAD: 0.3,        // B-A16: boom samples closer than this (H) to a rock's bounding sphere block the boom
   COLLAPSE: 1.2,        // B-A16: a free boom shorter than this (H) triggers the up-and-over pitch search
   BODY_HIDE: 0.55,      // B-A16: the walker mesh is hidden while the lens is closer than this to the head (H): a jammed boom must not fill the screen with the back of the body
+  ROCK_IN: 0.95,        // x a rock's radius: the lens stays outside this sphere while the head is outside it (gW4 asserts 0.92)
+  AIM_FULL: 0.6,        // H: the lens -> head line carries full weight in the aim from this length up; a shorter (cut) boom leans on the boom axis
+  AIM_AXIS: 1,             // weight of the boom axis (looking along the facing) against the lens -> head line when the lens was slid off the axis / the boom is a stub: the player stays in frame, the horizon and the facing do too
+  HULL_BOOM: 1.8,      // H: the longest boom kept when the lens had to be lifted out of the hull sphere (a stub over the shoulder: the player stays in frame)
+  HULL_UP: 0.15,           // weight of 'up' against the natural azimuth when the lens is slid round the hull
+  HULL_SWING_RATE: 0.8,  // rad/s the hull swing angle eases back down (the angle that keeps the lens clear is applied at once)
+  HULL_PAD: 0.45,       // H the lens stays outside the parked hull sphere
+  ROCK_RATE: 3,         // W4d: H/s the boom may shrink / grow because of a rock's bounding sphere (instant pull-in is for walls only)
   ROCK_K: 8, ROCK_R: 14, ROCK_T: 0.25,  // B-A16: nearest rocks kept (cache), search radius (H), refresh period (s)
   ROOF_ON: 0.15, ROOF_OFF: 0.35,     // seconds the probes must agree before the mode flips (doorways do not flicker)
 };
@@ -62,9 +70,7 @@ export function createFoot(ctx) {
     var S = ctx, THREE = ctx.THREE;
     var FOOT_SLIDE_A = ctx.FOOT_SLIDE_A, FOOT_SLIDE_K = ctx.FOOT_SLIDE_K, G_WALK = ctx.G_WALK, G_RUN = ctx.G_RUN, JET_HOLD = ctx.JET_HOLD, JET_UP = ctx.JET_UP, MOUSE_SENS = ctx.MOUSE_SENS;
     var R27 = ctx.R27, X = ctx.X, aPlay = ctx.aPlay, clamp = ctx.clamp, damp = ctx.damp, fl = ctx.fl, footFloor0 = ctx.footFloor, footWind = ctx.footWind, mFloorC = ctx.mFloor;
-    // B-A14: the footprint takes the highest of 5 samples (right for a real edge) but on a tilted floor plane (a store / hut plane is tangent at its own seat, up to ~3 deg off the local radial) the up-slope sample
-    // lifts the feet 0.014 H off the floor under their centre (measured 7/11 interior). A rise under 0.03 H over the centre sample is slope (0.0135 H) plus the 0.011 H tile-on-slab step, not an edge: stand on the centre. Real edges (slab lip 0.12 H, steps, walls) are untouched.
-    function footFloor(dir, H, ref) { var s = footFloor0(dir, H, ref), c = mFloorC(dir.x, dir.y, dir.z, ref); return s - c < 0.03 * H ? c : s; }
+    function footFloor(dir, H, ref) { return footFloor0(dir, H, ref); }      // W4d: the one footprint rule (edge = the highest sample, smooth slope = the centre) lives in ship.js footFloor
     var fsC = ctx.fsC, fsC2 = ctx.fsC2, fsT = ctx.fsT, gA = ctx.gA, gB = ctx.gB, gC = ctx.gC, gD = ctx.gD, gE = ctx.gE, gQ = ctx.gQ, gQi = ctx.gQi;
     var groundCam = ctx.groundCam, hum = ctx.hum, jetFx = ctx.jetFx, mFloor = ctx.mFloor, mM = ctx.mM, objBegin = ctx.objBegin, objPush = ctx.objPush;
     var upW = ctx.styUpW, wallO = { x: 0, z: 0 }, vTmp = ctx.vTmp;
@@ -131,12 +137,94 @@ export function createFoot(ctx) {
             rkX[w * 4] = rkV.x; rkX[w * 4 + 1] = rkV.y; rkX[w * 4 + 2] = rkV.z; rkX[w * 4 + 3] = r; rkD[w] = d;
         }
     }
-    function rockHit(p, H) {
-        var i, dx, dy, dz, rr;
-        for (i = 0; i < rkN; i++) { dx = p.x - rkX[i * 4]; dy = p.y - rkX[i * 4 + 1]; dz = p.z - rkX[i * 4 + 2]; rr = rkX[i * 4 + 3] + CAM.ROCK_PAD * H; if (dx * dx + dy * dy + dz * dz < rr * rr) return true; }
-        return false;
+    // W4d: rocks are bounding SPHERES (radius up to 8 H around a rock a fraction of that), tested analytically (segment head -> lens vs sphere + ROCK_PAD: continuous in the head position, no 0.15 H sample grid, no cache
+    // flicker) and applied through their own EASED channel (camClip, CAM.ROCK_RATE H/s both ways): a sphere the head is inside of used to collapse the whole boom in one frame (3 H camera pops measured walking past a rock).
+    // Walls, slabs, shelves and the pad plate keep the instant pull-in (the lens must never show their inside).
+    // Rule: the lens is never inside a rock's bounding sphere while the head is outside it. A segment cut cannot do that without a pop (a head leaving a sphere with the boom running back through it would cut 3 H in one frame), so the
+    // lens is PROJECTED radially onto the sphere of radius ρ = min(ROCK_IN x r, head distance from the centre): continuous in the lens and in the head, hard every frame, and the lens slides round the rock toward the head instead of collapsing.
+    function rockSlide(head, lens, H) {
+        var i, dx, dy, dz, d, dh, rho, k, moved = false;
+        for (i = 0; i < rkN; i++) {
+            dh = Math.hypot(head.x - rkX[i * 4], head.y - rkX[i * 4 + 1], head.z - rkX[i * 4 + 2]);
+            rho = Math.min(CAM.ROCK_IN * rkX[i * 4 + 3], dh);
+            dx = lens.x - rkX[i * 4]; dy = lens.y - rkX[i * 4 + 1]; dz = lens.z - rkX[i * 4 + 2]; d = Math.hypot(dx, dy, dz);
+            if (d < rho && d > 1e-9) { k = rho / d; lens.set(rkX[i * 4] + dx * k, rkX[i * 4 + 1] + dy * k, rkX[i * 4 + 2] + dz * k); moved = true; }
+        }
+        return moved;
     }
-    function probeHit(p, up, H) { kQ.copy(p).addScaledVector(up, -0.5 * H); return objPush(kQ, H); }
+    // The parked hull (sphere HULL_R x L): the boom is not cut by it (a head beside the ship with the boom running back through it would collapse to a first-person pose and aim at the shoulder offset). The lens slides ROUND the
+    // sphere instead: kept outside radius rho = R + HULL_PAD H, and its angle round the ship centre from the head is capped at the two tangent angles (head + lens) so the line of sight just grazes the sphere. Continuous in the lens and the head.
+    var gT = new THREE.Vector3(), gAx = new THREE.Vector3(), hAx = new THREE.Vector3(), hLe = new THREE.Vector3(), hUh = new THREE.Vector3(), hEv = new THREE.Vector3();
+    var hE = {}, hQi = new THREE.Quaternion(), hHd = new THREE.Vector3(), hLn = new THREE.Vector3();
+    function hullSlide(head, lens, H) {
+        if (!(ctx.hullEll && ctx.hullEll(hE))) return false;
+        // work in the ellipsoid's unit-sphere space: ship-local coordinates / (half-extents + lens pad); slide there, map back
+        var c = hE.c, ax = hE.a.x + CAM.HULL_PAD * H, ay = hE.a.y + CAM.HULL_PAD * H, az = hE.a.z + CAM.HULL_PAD * H, sg = Math.cbrt(ax * ay * az), rho = 1;
+        hQi.copy(hE.q).invert();
+        hHd.copy(head).sub(c).applyQuaternion(hQi); hHd.set(hHd.x / ax, hHd.y / ay, hHd.z / az);
+        hLn.copy(lens).sub(c).applyQuaternion(hQi); hLn.set(hLn.x / ax, hLn.y / ay, hLn.z / az);
+        var dh = hHd.length(), dl, d0, a, th, tl, al, cs, bt;
+        if (dh < 1e-6) return false;
+        if (dh < rho * 1.02) rho = dh / 1.02;      // the head hugs the hull (the lens pad is wider than the walk push): slide round a slightly smaller shell instead of giving up
+        hUh.copy(hHd).multiplyScalar(1 / dh); hLe.copy(hLn); dl = hLe.length(); if (dl < 1e-9) { hLe.set(0, 1, 0); dl = 1e-9; }
+        hLe.multiplyScalar(1 / dl); d0 = dl; if (dl < rho) dl = rho;
+        cs = Math.max(-1, Math.min(1, hLe.dot(hUh))); al = Math.acos(cs); th = Math.acos(rho / dh); tl = Math.acos(rho / dl);
+        if (al <= th + tl && d0 >= rho) return false;      // already outside and in view of the head
+        hEv.copy(hLe).addScaledVector(hUh, -cs); if (hEv.lengthSq() < 1e-10) hEv.set(0, 1, 0).cross(hUh); if (hEv.lengthSq() < 1e-10) hEv.set(1, 0, 0);
+        hEv.normalize();
+        hAx.set(0, 1, 0).addScaledVector(hUh, -hUh.y);      // ship-local up (the hull sits on the planet: ship Y = planet up)
+        if (hAx.lengthSq() > 1e-4) { hAx.normalize().multiplyScalar(CAM.HULL_UP); hEv.add(hAx).normalize(); }      // the lens goes OVER the hull, not out sideways
+        if (d0 < rho) {      // the lens was INSIDE the ellipsoid: keep the boom length (scaled space) instead of collapsing onto the surface next to the head
+            bt = Math.min(hLn.distanceTo(hHd), CAM.HULL_BOOM * H / sg); var lo = rho, hi = dh + bt, mid, k, ang, dd;
+            for (k = 0; k < 14; k++) {
+                mid = 0.5 * (lo + hi); ang = Math.min(al, th + Math.acos(rho / mid));
+                dd = Math.hypot(mid * Math.cos(ang) - dh, mid * Math.sin(ang));
+                if (dd < bt) lo = mid; else hi = mid;
+            }
+            dl = 0.5 * (lo + hi); tl = Math.acos(rho / dl);
+        }
+        a = Math.min(al, th + tl);
+        lens.set(0, 0, 0).addScaledVector(hUh, dl * Math.cos(a)).addScaledVector(hEv, dl * Math.sin(a));
+        lens.set(lens.x * ax, lens.y * ay, lens.z * az).applyQuaternion(hE.q).add(c);
+        return true;
+    }
+    // Hull swing: the boom swings round the head (about planet up) until the lens is outside the hull ellipsoid and sees the head past it; pitch and length are kept, so the horizon stays level and the player stays in frame.
+    // The needed angle is HARD every frame (the lens is never inside the hull); the angle eases back down at HULL_SWING_RATE rad/s. The side is sticky (hysteresis), so the camera does not flip sides.
+    var hwSide = 1, hwPhi = 0, hwA = new THREE.Vector3(), hwB = new THREE.Vector3(), hwH = new THREE.Vector3(), hwL = new THREE.Vector3(), hwBh = new THREE.Vector3(), hwBv = new THREE.Vector3(), hwR = new THREE.Vector3();
+    function hwVisible(head, lens, H, rho) {      // lens outside the (padded) ellipsoid and the segment head -> lens misses it (scaled space: unit sphere test)
+        var ax = hE.a.x + CAM.HULL_PAD * H, ay = hE.a.y + CAM.HULL_PAD * H, az = hE.a.z + CAM.HULL_PAD * H;
+        hwA.copy(head).sub(hE.c).applyQuaternion(hQi); hwA.set(hwA.x / ax, hwA.y / ay, hwA.z / az);
+        hwB.copy(lens).sub(hE.c).applyQuaternion(hQi); hwB.set(hwB.x / ax, hwB.y / ay, hwB.z / az);
+        if (hwB.length() < rho) return false;
+        hwL.copy(hwB).sub(hwA); var l2 = hwL.lengthSq(), t = l2 > 1e-12 ? Math.max(0, Math.min(1, -hwA.dot(hwL) / l2)) : 0;
+        return hwH.copy(hwA).addScaledVector(hwL, t).length() >= rho;
+    }
+    function hullSwing(head, lens, up, H, dt) {
+        if (!(ctx.hullEll && ctx.hullEll(hE))) { hwPhi = 0; return false; }
+        hQi.copy(hE.q).invert();
+        var ax = hE.a.x + CAM.HULL_PAD * H, ay = hE.a.y + CAM.HULL_PAD * H, az = hE.a.z + CAM.HULL_PAD * H, dh;
+        hwA.copy(head).sub(hE.c).applyQuaternion(hQi); dh = Math.hypot(hwA.x / ax, hwA.y / ay, hwA.z / az); var rho = Math.min(1, dh / 1.02);
+        hwBh.copy(lens).sub(head); hwBv.copy(up).multiplyScalar(hwBh.dot(up)); hwBh.sub(hwBv);
+        var i, sd, need = [0, 0], ph, lo, hi, k, ok = [false, false], N = 30, st = 4 * Math.PI / 180 * 1;
+        function at(sgn, phi) { hwR.copy(hwBh).applyAxisAngle(up, sgn * phi).add(hwBv).add(head); return hwVisible(head, hwR, H, rho); }
+        if (at(1, 0)) { hwPhi = Math.max(0, hwPhi - CAM.HULL_SWING_RATE * dt); if (hwPhi < 1e-4) { hwPhi = 0; return false; } need[0] = need[1] = 0; ok[0] = ok[1] = true; }
+        else for (sd = 0; sd < 2; sd++) {
+            var sg = sd ? -1 : 1;
+            for (i = 1; i <= N; i++) if (at(sg, i * st)) { lo = (i - 1) * st; hi = i * st; for (k = 0; k < 6; k++) { ph = 0.5 * (lo + hi); if (at(sg, ph)) hi = ph; else lo = ph; } need[sd] = hi; ok[sd] = true; break; }
+        }
+        var use, phi;
+        if (ok[0] || ok[1]) {
+            if (ok[0] && ok[1]) use = need[hwSide > 0 ? 0 : 1] <= need[hwSide > 0 ? 1 : 0] + 0.2 ? (hwSide > 0 ? 0 : 1) : (hwSide > 0 ? 1 : 0); else use = ok[0] ? 0 : 1;
+            hwSide = use ? -1 : 1; phi = Math.max(need[use], hwPhi - CAM.HULL_SWING_RATE * dt); if (!ok[0] || !ok[1] || need[use] > 0) hwPhi = phi; else phi = hwPhi;
+            if (phi <= 1e-5) return false;
+            lens.copy(hwBh).applyAxisAngle(up, hwSide * phi).add(hwBv).add(head); return true;
+        }
+        hwPhi = 0; return false;      // no clear swing within 120 deg: the slide handles it
+    }
+    function up0(p) { return hUp.copy(p).normalize(); }
+    var hUp = new THREE.Vector3();
+    var cfR = 1;      // cfR = terrain under the boom (soft channel, eased at ROCK_RATE)
+    function probeHit(p, up, H) { kQ.copy(p).addScaledVector(up, -0.5 * H); return objPush(kQ, H, true); }      // the parked hull is not a boom cut: hullSlide places the lens round it
     // pad plate (ship-planet lathe: a disc of ps.outposts[i].radius, tangent to the pad plane, top CAM.PLATE H above it, skirt 0.03 L below): is planet-local point q inside the plate solid?
     function plateHit(q, H) {
         var os = S.ps && S.ps.outposts, i, o, rad, al, r2;
@@ -149,14 +237,16 @@ export function createFoot(ctx) {
         return false;
     }
     // never below floor + CAM.FLOOR H: ground truth under q (pad plane, store / apron slabs) and, over a pad, the plate top. q planet-local, moved in place; true when it moved.
+    var PLATE_BAND = 1.5;
     function liftLocal(q, H) {
-        var moved = false, r = q.length() || 1, need = mFloor(q.x, q.y, q.z) + CAM.FLOOR * H, os = S.ps && S.ps.outposts, i, o, rad, al, r2;
+        var moved = false, r = q.length() || 1, need = mFloor(q.x, q.y, q.z) + CAM.FLOOR * H, os = S.ps && S.ps.outposts, i, o, rad, al, r2, rb, pk;
         if (r < need) { q.multiplyScalar(need / r); moved = true; }
         if (os) for (i = 0; i < os.length; i++) {
             o = os[i]; if (!o || !o.dir || !o.pad || !o.pad.parent || !(o.radius > 0)) continue;
             rad = o.pad.position.length(); al = q.dot(o.dir); if (al < rad - 0.1 * H || al > rad + 2.5 * H) continue;
-            r2 = q.lengthSq() - al * al; if (r2 > o.radius * o.radius) continue;
-            need = rad + (CAM.PLATE + CAM.FLOOR) * H; if (al < need) { q.addScaledVector(o.dir, need - al); moved = true; }
+            r2 = q.lengthSq() - al * al; rb = o.radius + PLATE_BAND * H; if (r2 > rb * rb) continue;
+            pk = r2 <= o.radius * o.radius ? 1 : 1 - (Math.sqrt(r2) - o.radius) / (PLATE_BAND * H); pk = pk * pk * (3 - 2 * pk);      // W4d: the plate top lifts the lens by a smooth ramp over PLATE_BAND H outside the rim (a hard 0.12 H step popped the camera crossing the pad edge)
+            need = rad + (CAM.PLATE * pk + CAM.FLOOR) * H; if (al < need) { q.addScaledVector(o.dir, need - al); moved = true; }
         }
         return moved;
     }
@@ -164,7 +254,7 @@ export function createFoot(ctx) {
     // B1 containment: is planet-local point p inside the room the head is in? (a) under the same roof: the centre and four columns +-inset (H) along right / forward each need a solid overhead at the roof
     // height ceilH (the probe indoorTick uses); this is what closes an open front (glass, doorway), where no wall solid exists. (b) clear of wall solids: four capsule probes +-CONTAIN_PAD H around p (the
     // capsule itself is 0.26 H, so walls stay >= 0.26 + CONTAIN_PAD H away: the 0.3 H wall inset). contIns < 0 = off (head not under a roof / CAM.CONTAIN false); contPad 0 = head already nearer a wall.
-    var contIns = -1, contPad = 0, kC = new THREE.Vector3(), kN = new THREE.Vector3(), kT1 = new THREE.Vector3(), kT2 = new THREE.Vector3(), kQ2 = new THREE.Vector3(), cfW = 1, cfC = 1;
+    var contIns = -1, contPad = 0, kC = new THREE.Vector3(), kN = new THREE.Vector3(), kT1 = new THREE.Vector3(), kT2 = new THREE.Vector3(), kQ2 = new THREE.Vector3(), cfW = 1, cfWl = 1, cfC = 1;
     var COL = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, 0.7071], [-0.7071, -0.7071]];      // 8 columns around p (the room axes are unknown: 22.5 deg worst case, so the radius is ins / 0.924)
     function underRoof(p, ins, H) {
         var rr = hum.hr + ceilH * H, k, ri = ins > 0 ? ins / 0.924 : 0;
@@ -196,15 +286,24 @@ export function createFoot(ctx) {
     }
     // head -> wanted lens (planet-local): the free fraction of the boom (pure: rocks, terrain, structure solids, pad plate; indoors also containment). Samples every CAM.STEP H, first blocked sample minus CAM.MARGIN H.
     // Returns min(wall free, contained free); cfW = wall-only free, cfC = containment-only free (camClip smooths them differently). Containment = the lens end first, then a bisection along the boom (rooms are convex).
-    function camFreeT(head, want, up, H) {
-        var len = head.distanceTo(want), n = Math.max(3, Math.min(24, Math.ceil(len / (CAM.STEP * H)))), i, t = 1, tc = 1, fl0 = Math.min(1, CAM.MIN * H / len), lo, hi, mid, it;
-        if (len < 1e-9) { cfW = cfC = 1; return 1; }
+    function hardAt(p, up, H) { return probeHit(p, up, H) || plateHit(p, H); }      // walls, shelves, the hull, the pad plate: instant pull-in
+    function softAt(p, up, H) { return p.length() < mFloor(p.x, p.y, p.z) + CAM.TERRAIN_PROBE * H; }      // the ground under the boom: eased with the rocks (camClip)
+    function firstBlock(head, want, n, len, hard, up, H) {      // free fraction of head -> want: first blocked sample, bisected (the 0.15 H sample grid was a 0.15 H camera pop per crossing); 1 when free
+        var i, lo, hi, mid, it, f = hard ? hardAt : softAt;
         for (i = 1; i <= n; i++) {
             kP.lerpVectors(head, want, i / n);
-            if (rockHit(kP, H)) { CAMDBG.rockHit++; t = Math.max(0, (i - 1) / n - CAM.MARGIN * H / len); break; }
-            if (kP.length() < mFloor(kP.x, kP.y, kP.z) + CAM.TERRAIN_PROBE * H) { CAMDBG.terrHit++; t = Math.max(0, (i - 1) / n - CAM.MARGIN * H / len); break; }
-            if (probeHit(kP, up, H) || plateHit(kP, H)) { t = Math.max(0, (i - 1) / n - CAM.MARGIN * H / len); break; }
+            if (f(kP, up, H)) {
+                lo = (i - 1) / n; hi = i / n;
+                for (it = 0; it < 6; it++) { mid = (lo + hi) / 2; kP.lerpVectors(head, want, mid); if (f(kP, up, H)) hi = mid; else lo = mid; }
+                return Math.max(0, lo - CAM.MARGIN * H / len);
+            }
         }
+        return 1;
+    }
+    function camFreeT(head, want, up, H) {
+        var len = head.distanceTo(want), n = Math.max(3, Math.min(24, Math.ceil(len / (CAM.STEP * H)))), t, ts, tc = 1, fl0 = Math.min(1, CAM.MIN * H / len), lo, hi, mid, it;
+        if (len < 1e-9) { cfW = cfWl = cfR = cfC = 1; return 1; }
+        t = firstBlock(head, want, n, len, true, up, H); ts = firstBlock(head, want, n, len, false, up, H); if (ts < 1) CAMDBG.terrHit++;
         if (contIns >= 0) {
             kQ2.copy(want); kQ2.sub(head).multiplyScalar(t).add(head);      // only the wall-free part of the boom needs the containment test
             if (!contained(kQ2, H)) {
@@ -213,18 +312,21 @@ export function createFoot(ctx) {
                 tc = Math.max(0, lo - CAM.MARGIN * H / len);
             }
         }
-        cfW = Math.max(t, fl0); cfC = Math.max(tc, fl0);
+        cfWl = Math.max(t, fl0); cfR = Math.max(ts, fl0);
+        cfW = cfWl; cfC = Math.max(tc, fl0);      // rocks are soft: the jam / up-and-over searches and the containment compare walls only
         return Math.min(cfW, cfC);
     }
     // smoothing: pull-in is instant (the smoother follows faster so the lens never lags through the wall), the boom grows back at CAM.EASE_OUT H/s. Returns the fraction to apply to (want - head).
-    var camTc = 1, pBoostC = 0;
+    var camTc = 1, pBoostC = 0, camTr = 1;
     function camClip(dt, head, want, up, H) {
-        var len = head.distanceTo(want), t = camFreeT(head, want, up, H), tw = cfW, tcn = cfC;
+        var len = head.distanceTo(want), t = camFreeT(head, want, up, H), tw, tcn = cfC, rs;
         if (len < 1e-9) return 1;
-        camSnap = tw < camT;
-        if (camSnap) camT = tw; else camT = Math.min(tw, camT + CAM.EASE_OUT * H * dt / len);
+        // Rule: a CUT (a solid, wall, rock or the ground between head and lens) is hard every frame, never eased or spread; only the RELEASE (boom lengthening, way clear) is eased.
+        rs = CAM.ROCK_RATE * H * dt / len; camTr += Math.max(-rs, Math.min(rs, cfR - camTr)); tw = Math.min(cfWl, Math.max(camTr, CAM.MIN * H / len)); cfW = tw;
+        if (tw < camT) { camT = tw; camSnap = true; }      // hard cut: the lens is on the LOS clamp this frame, and follows it without the yaw smoother's lag
+        else { camT = Math.min(tw, camT + CAM.EASE_OUT * H * dt / len); camSnap = false; }
         // B1: containment shrinks the boom at <= CONTAIN_RATE H/s (monotone, no pop when the head steps under a roof), grows back at EASE_OUT like a wall pull-in
-        if (tcn < camTc) camTc = Math.max(tcn, camTc - CAM.CONTAIN_RATE * H * dt / len); else camTc = Math.min(tcn, camTc + CAM.EASE_OUT * H * dt / len);
+        if (tcn < camTc) { camTc = Math.max(tcn, camTc - CAM.CONTAIN_RATE * H * dt / len); camSnap = true; } else camTc = Math.min(tcn, camTc + CAM.EASE_OUT * H * dt / len);
         return Math.min(camT, camTc);
     }
     // roof / ceiling above the head? three vertical probes, >= 2 hits, debounced; indK is the 0..1 smoothed blend (CAM.INDOOR_EASE s)
@@ -359,12 +461,17 @@ export function createFoot(ctx) {
         up.copy(dir);
         // visual height: eases toward the physical one (hides the sub-height snaps of a patch re-centre), never below the ground
         if (!(hum.vh > 0)) hum.vh = hr;
+        var ea, rr;
         if (Math.abs(hum.vh - hr) > 1.5 * H && !hum.air) hum.vh = hr;      // teleported / dropped a long way: no easing
         else {
-            hum.vh += (hr - hum.vh) * damp(JET.VH_EASE, dt);      // same time-constant on ground and in air
+            ea = damp(JET.VH_EASE, dt); rr = hr - (hum.hrP > 0 ? hum.hrP : hr); rr = rr > 0.06 * H ? 0 : rr < -0.06 * H ? 0 : rr;      // W4d: a ramp (slope, stairs) is followed with the lag cancelled (the plain ease left the drawn feet 0.04-0.07 H above a downhill and under an uphill); a step bigger than 0.06 H per frame is eased as before
+            hum.rrS = (hum.rrS || 0) + (rr - (hum.rrS || 0)) * 0.2; if (hum.air || Math.abs(hum.rrS) < 1e-6) hum.rrS = hum.air ? 0 : hum.rrS;      // the ramp rate is low-passed so floor jitter is not amplified by the lag cancel
+            hum.vh += (hr + (hum.air ? 0 : clamp(hum.rrS * (1 - ea) / ea, -0.08 * H, 0.08 * H)) - hum.vh) * ea;      // same time-constant on ground and in air
             if (hum.vh > hr + JET.VH_LAG * H) hum.vh = hr + JET.VH_LAG * H; else if (hum.vh < hr - JET.VH_LAG * H) hum.vh = hr - JET.VH_LAG * H;
-            if (hum.vh < hr - 0.03 * H) hum.vh = hr - 0.03 * H;
+            if (hum.vh < hr - 0.015 * H) hum.vh = hr - 0.015 * H;
+            if (!hum.air && hum.vh > hr + 0.02 * H) hum.vh = hr + 0.02 * H;      // W6: on the ground the drawn feet never float more than 0.02 H over the mesh (the ramp look-ahead left 0.03 H on a crest after a steep face)
         }
+        hum.hrP = hr;
         fsT.copy(up).multiplyScalar(hum.vh);
         hum.w.copy(fsT).applyQuaternion(qM).add(c);
         hum.face.addScaledVector(up, -hum.face.dot(up)); if (hum.face.lengthSq() < 1e-8) hum.face.copy(hum.hf); hum.face.normalize();
@@ -392,7 +499,7 @@ export function createFoot(ctx) {
         kR.crossVectors(hum.hf, up);                                                                          // planet-local right
         kH.copy(up).multiplyScalar(hum.vh + headH);                                                           // planet-local head
         kW.copy(kH).addScaledVector(kD, boom * H).addScaledVector(kR, shl);                                   // planet-local wanted lens
-        var lifted = liftLocal(kW, H), ct, c0;                                                                // floor + 0.4 H (and the plate top) first, then the line of sight head -> lens
+        var lifted = liftLocal(kW, H), ct, c0, aimL, slideD = 0;                                                                // floor + 0.4 H (and the plate top) first, then the line of sight head -> lens
         var tms = typeof performance !== 'undefined' ? performance.now() : 0;
         rocksTick(dt, kH, H); contStart(kH, H);
         camFreeT(kH, kW, up, H); c0 = cfW * kH.distanceTo(kW);      // B1: the jam test uses the wall-free part only (containment shortens the boom smoothly, it never triggers the instant up-and-over swing)
@@ -433,7 +540,8 @@ export function createFoot(ctx) {
         CAMDBG.head.copy(kH); CAMDBG.lens.copy(kW).sub(kH).multiplyScalar(ct).add(kH); CAMDBG.t = ct; CAMDBG.lifted = lifted;
         gE.copy(kR).applyQuaternion(qM);                                                                      // world right
         gC.copy(gB).multiplyScalar(headH).add(hum.w);                                                         // focus (head), dips a little on landing / sitting
-        gD.copy(kW).sub(kH).applyQuaternion(qM).multiplyScalar(ct).add(gC);                                   // the free part of the (floor-lifted) wanted lens
+        kQ2.copy(kW).sub(kH).multiplyScalar(ct).add(kH); kT1.copy(kQ2); var slid = rkN && rockSlide(kH, kQ2, H); if (hullSwing(kH, kQ2, up, H, dt) || hullSlide(kH, kQ2, H)) slid = true; slideD = slid ? kT1.distanceTo(kQ2) : 0; if (slid) { CAMDBG.rockHit++; liftLocal(kQ2, H); camSnap = true; }
+        gD.copy(kQ2).sub(kH).applyQuaternion(qM).add(gC);                                   // the free part of the (floor-lifted) wanted lens
         S.fovAdd = CAM.INDOOR_FOV * ik;                                                                       // degrees (ship.js adds it to the foot FOV)
         vTmp.subVectors(gD, c);
         var cr = vTmp.length();
@@ -442,7 +550,12 @@ export function createFoot(ctx) {
         if (lifted) camSnap = true;
         NEAR_FADE.value = CAM.FADE_R * H;                                                                     // structure surfaces within 1.2 H of the lens dissolve (ship-look softMat)
         gE.multiplyScalar(shl).add(gC);
-        mM.lookAt(gD, gE, gB); gQ.setFromRotationMatrix(mM);
+        // aim: the line lens -> shoulder point alone swings the view sideways whenever the lens is slid off the boom axis (hull) or the boom is cut to a stub (a 0.1 H stub aims at the 0.4 H shoulder offset: 70 deg of yaw).
+        // The aim is the lens -> head direction (weight = how long that line is, full at AIM_FULL H) added to the boom axis reversed (always full): a cut boom looks along the facing, a slid lens splits the difference with the player.
+        gT.copy(gE).sub(gD); aimL = gT.length(); var wv = Math.min(1, aimL / (CAM.AIM_FULL * H)), wA = Math.max(1 - wv, Math.min(1, slideD / (0.3 * H)));
+        if (wA > 1e-3 && aimL > 1e-9) { gT.multiplyScalar(wv / aimL).addScaledVector(gAx.copy(hum.hf).negate().multiplyScalar(Math.cos(pch)).addScaledVector(up, Math.sin(pch)).applyQuaternion(qM).negate(), wA * CAM.AIM_AXIS); gT.normalize().multiplyScalar(Math.max(aimL, 0.5 * H)).add(gD); mM.lookAt(gD, gT, gB); }
+        else mM.lookAt(gD, gE, gB);
+        gQ.setFromRotationMatrix(mM);
         groundCam(dt, gC, gD, gQ, camSnap ? 400 : 20);      // pull-in / floor lift is instant; yaw follow 20 (was 16)
         return gC;
     }

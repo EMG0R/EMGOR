@@ -149,6 +149,8 @@ export async function run(engine, ship, opts) {
         var spec = ship.dbg.planetSpec(); chk('metagor spec lists a village', !!(spec && spec.spec.structures.indexOf('village') >= 0), spec && spec.spec.structures);
         if (!ship.village.make()) { chk('village built', false); return false; }
         ship.village.night(0); ship.village.goto(0, 11); sstep(300, dt);
+        var sa = ship.dbg.siteAudit();      // W4d: the village site never depends on build order, and keeps off the Burger lot
+        if (sa) { P.site = { sameDir: sa.sameDir, burger: sa.burger, distBurgerL: sa.distBurgerL, lots: sa.lots }; chk('village site identical predicted before / re-searched after the world build', sa.sameDir, P.site); chk('village site >= 24 L from the built Burger House (when one stands)', !sa.burger || sa.distBurgerL >= 24, P.site); }
         var R = roster();
         chk('village has >= 5 NPCs', R.length >= 5, P.roles);
 

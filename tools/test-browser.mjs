@@ -31,7 +31,7 @@ const LIVE = flag('live') || LIVEALL || !!CLIP;
 const NEED_PIXELS = new Set(['g9', 'g26', 'gH1', 'subplanet', 'g31']);
 const SMOKE = ['g1', 'g10', 'gW3', 'interior'];
 // file-based suites: id -> js module (each exports run(engine, ship) -> { pass, ... }). Each runs alone on a clean page; add a line here for a new suite.
-const _FILE_SUITES = { interior: 'ship-interior-tests', catch: 'ship-catch-tests', subplanet: 'ship-subplanet-tests', village: 'ship-village-tests', npc: 'ship-npc-tests', hud: 'ship-hud-tests', roof: 'ship-roof-tests', station: 'ship-station-tests', party: 'ship-party-tests', verify: 'ship-verify-tests', camera: 'ship-camera-tests', hub: 'ship-hub-tests' };
+const _FILE_SUITES = { interior: 'ship-interior-tests', catch: 'ship-catch-tests', subplanet: 'ship-subplanet-tests', village: 'ship-village-tests', npc: 'ship-npc-tests', hud: 'ship-hud-tests', roof: 'ship-roof-tests', station: 'ship-station-tests', party: 'ship-party-tests', verify: 'ship-verify-tests', camera: 'ship-camera-tests', hub: 'ship-hub-tests', move: 'ship-move-tests' };
 
 const MIME = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.glb': 'model/gltf-binary', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 
@@ -445,7 +445,7 @@ const SHOT_PAGE = String.raw`(function(){
     if (ship.gmode !== 'sfoot') return { ok: false, why: 'never docked: ' + ship.gmode }; await settle(60); return { ok: true };
   };
   P.stationEnd = async function () {
-    var ship = S.ship, T = S.T; if (ship.gmode === 'sfoot') { ship.dbg.gotoShip(); T.step(20); T.kd('KeyZ'); T.ku('KeyZ'); T.step(3); for (var i = 0; i < 1500 && ship.gmode !== 'fly'; i++) T.step(1); }
+    var ship = S.ship, T = S.T; if (ship.gmode === 'sfoot') { ship.dbg.gotoShip(); T.step(20); T.kd('KeyZ'); T.step(200); T.ku('KeyZ'); T.step(3); for (var i = 0; i < 1500 && ship.gmode !== 'fly'; i++) T.step(1); }      // W6: deck Z is a HOLD to launch (tap = seat)
     return { ok: true, why: ship.gmode };
   };
   P.interior = async function () {
@@ -802,7 +802,7 @@ const SOAK_PAGE = String.raw`(function(){
         try { ship.rev25.noInterior = true; } catch (e) {}      // with the interior on, Z at the deck ship boards it (ifoot) instead of launching: the station suite runs with it off
         T.fly(); T.clearSpace && T.clearSpace(); T.step(4); var gs = ship.dbg.gotoStation(), gsw = gs ? null : { vis: !!(ship.station && ship.station.group.visible), gmode: ship.gmode, state: ship.state, ss: ship.dbg.stationState() }; T.step(12); key('KeyZ', 3);
         var docked = await until(function () { return ship.gmode === 'sfoot'; }, 1500); await stp(300);
-        var launched = false; if (docked) { ship.dbg.gotoShip(); T.step(20); var li0 = ship.dbg.stationState(); key('KeyZ', 3); launched = await until(function () { return ship.gmode === 'fly'; }, 600); if (!launched) W.notes.push('launch stuck c' + cyc + ': ' + JSON.stringify([li0, ship.dbg.stationState(), ship.dbg.launchInfo(), ship.gmode])); }
+        var launched = false; if (docked) { ship.dbg.gotoShip(); T.step(20); var li0 = ship.dbg.stationState(); key('KeyZ', 200); launched = await until(function () { return ship.gmode === 'fly'; }, 600); if (!launched) W.notes.push('launch stuck c' + cyc + ': ' + JSON.stringify([li0, ship.dbg.stationState(), ship.dbg.launchInfo(), ship.gmode])); }
         T.fly(); T.step(10); ph('station', docked && launched, { goto: !!gs, docked: docked, launched: launched, why: gsw });
         // exit to the galaxy, probe, re-enter
         T.fly(); ship.exit(); var out = await until(function () { return ship.state !== 'piloting'; }, 600); await stp(120); window.EMGOR_NORENDER = 0; await viewHome();

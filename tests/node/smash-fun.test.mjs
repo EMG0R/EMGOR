@@ -12,8 +12,8 @@ const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, (m || '') + ' got '
 const FIDS = ['pilot', 'swift', 'hauler', 'ranger'];
 
 // ---- 1. CPU difficulty ----------------------------------------------------------------------------------------------------------------------------
-test('reaction floor: 0.5 s at L1, 2 frames at L9, 8 at L6, 20 at L3, strictly faster every level', () => {
-  const T = BOT_TIERS.slice(1); assert.equal(T[0].react, 30); assert.equal(T[8].react, 2); assert.equal(T[5].react, 8); assert.equal(T[2].react, 20);
+test('reaction floor: 0.5 s at L1, 2 frames at L9, 9 at L6, 20 at L3, strictly faster every level', () => {
+  const T = BOT_TIERS.slice(1); assert.equal(T[0].react, 30); assert.equal(T[8].react, 2); assert.equal(T[5].react, 9); assert.equal(T[2].react, 20);
   for (let i = 1; i < 9; i++) assert.ok(T[i].react < T[i - 1].react);
 });
 test('L5 KOs an idle player in < 25 s (4 fighters x 5 seeds)', () => {
@@ -73,7 +73,7 @@ test('normal gravity: full hop ~0.65 s airborne, short hop ~0.4 s', () => {
 });
 test('fall speed cap and fast-fall 1.6x', () => {
   assert.equal(PHYS.fastFall, 1.6);
-  const S = mk({}, {}); const f = S.fighters[0]; f.grounded = false; f.y = -480; f.state = 'air'; f.vy = 0; const P = physOf(f.def);
+  const S = mk({}, {}); S.stage.blast = { l: -1e5, r: 1e5, t: -1e5, b: 1e5 }; const f = S.fighters[0]; f.grounded = false; f.y = -480; f.state = 'air'; f.vy = 0; const P = physOf(f.def);
   run(S, 50); near(f.vy, P.fall, 0.05, 'terminal'); S.step([B.D, 0]); near(f.vy, P.fall * 1.6, 0.05, 'fast fall');
 });
 test('dash burst + dash dance respond within 2 frames of the input', () => {
@@ -82,10 +82,10 @@ test('dash burst + dash dance respond within 2 frames of the input', () => {
 });
 
 // ---- 3. stage + camera ----------------------------------------------------------------------------------------------------------------------------
-test('stage is 1.5x wider (12 H -> 18 H) with the same blast : half-width ratio (16/6)', () => {
-  const st = ringStage(SAMPLES, 'w'), s = st.solids[0]; assert.equal(s.x1 - s.x0, 18 * H); assert.equal((s.x1 - s.x0) / (12 * H), 1.5);
-  near(st.blast.r / st.half, 16 / 6, 1e-9); near(-st.blast.l / st.half, 16 / 6, 1e-9);
-  assert.equal(st.blast.t, -14 * H); assert.equal(st.blast.b, 7 * H);
+test('ring deck matches the stand-alone stage band: 11 H deck (<= 10 fighter heights of 41 px), blast +-9.5 H, 7.5 H up, 4.7 H down', () => {
+  const st = ringStage(SAMPLES, 'w'), s = st.solids[0]; assert.equal(s.x1 - s.x0, 11 * H); assert.ok((s.x1 - s.x0) / 41 <= 10);
+  near(st.blast.r / st.half, 19 / 11, 1e-9); near(-st.blast.l / st.half, 19 / 11, 1e-9);
+  assert.equal(st.blast.t, -7.5 * H); assert.equal(st.blast.b, 4.7 * H);
   for (const t of st.thin) assert.ok(Math.abs(t.x0) < st.half && Math.abs(t.x1) < st.half, 'soft platform on the deck');
 });
 const dummy = (a, b) => [{ x: a, y: 0, state: 'idle' }, { x: b, y: 0, state: 'idle' }];

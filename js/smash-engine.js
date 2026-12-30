@@ -24,13 +24,13 @@ export function hitPitch(d) { return d >= 20 ? 0.6 : d <= 2 ? 1.5 : 1.5 - (d - 2
 function wscale(w) { const x = 100 / w - 1; return 1 + 0.8 * x - 0.08 * x * x + 0.032 * x * x * x; } // (100/w)^0.8
 function mulberry(a) { return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-// ---- the ring: terrain stage rebuilt to the stage contract (main platform 18 H (1.5x the old 12 H), two soft platforms at 2.2 H, blast +-24 H (same 8:3 blast : half-width ratio as before) / +14 H up / -7 H down) ----
+// ---- the ring: terrain stage rebuilt to the stage contract, sized like the stand-alone stages (smash-stages.js: deck 300-400 px = 7.3-9.8 fighter heights): main platform 11 H = 9.7 fighter heights (396 px), two soft platforms at 2.2 H, blast +-9.5 H / 7.5 H up / 4.7 H down (342 / 270 / 170 px), so the camera frames fighters the same on every stage ----
 export function ringStage(samples, id) {
-  const base = terrainStage(samples, id), H = PHYS.H, half = 9 * H, fw = 3 * H, fx = half * 0.5, fy = -2.2 * H, k = half / 180;
+  const base = terrainStage(samples, id), H = PHYS.H, half = 5.5 * H, fw = 3 * H, fx = half * 0.5, fy = -2.2 * H, k = half / 180;
   const floats = [{ x0: -fx - fw / 2, x1: -fx + fw / 2, y: fy }, { x0: fx - fw / 2, x1: fx + fw / 2, y: fy }];
   return Object.assign({}, base, {
     half, solids: [{ x0: -half, x1: half, y0: 0, y1: 70 }], thin: floats, floats: floats.length,
-    blast: { l: -24 * H, r: 24 * H, t: -14 * H, b: 7 * H },
+    blast: { l: -9.5 * H, r: 9.5 * H, t: -7.5 * H, b: 4.7 * H },
     spawns: [-110, -40, 40, 110].map((x) => ({ x: x * k * 0.9, y: -3 * H })), start: [-90, 90, -30, 30].map((x) => ({ x: x * k * 0.9, y: 0 })),
   });
 }

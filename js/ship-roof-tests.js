@@ -103,7 +103,7 @@ export async function run(engine, ship, opts) {
         // the hut numbers from 1fcbadf still hold (3.4 H ceiling, door 1.3 x 2.2 H)
         var hh = v.huts[0], yb = hh.door.pos[1], ceil = (hh.box.max[1] - 0.35 - yb) / 1.75, lint = v.walls.filter(function (q) { return q.name && q.name.indexOf('hut0-') === 0 && /l$/.test(q.name) && q.name.length === 7; })[0];
         var doorW = lint ? Math.max(lint.max.x - lint.min.x, lint.max.z - lint.min.z) / 1.75 : 0, doorH = lint ? (lint.min.y - yb) / 1.75 : 0;
-        chk('hut ceiling 3.4 H, door 1.3 x 2.2 H', Math.abs(ceil - 3.4) < 0.01 && Math.abs(doorW - 1.3) < 0.01 && Math.abs(doorH - 2.2) < 0.01, { ceilH: +ceil.toFixed(2), doorW: +doorW.toFixed(2), doorH: +doorH.toFixed(2), lint: lint && lint.name });
+        chk('hut ceiling 3.4 H, door 1.3 x 2.3 H', Math.abs(ceil - 3.4) < 0.01 && Math.abs(doorW - 1.3) < 0.01 && Math.abs(doorH - 2.3) < 0.01, { ceilH: +ceil.toFixed(2), doorW: +doorW.toFixed(2), doorH: +doorH.toFixed(2), lint: lint && lint.name });
     } else chk('hut present', false);
     out.forEach(function (o) { chk('roof ' + o.name, o.ok, o); });
     res.roof = out; res.budget = { down: 0.25, up: 0.5, target: ROOF.ALPHA };

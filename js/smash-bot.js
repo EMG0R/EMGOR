@@ -1,5 +1,5 @@
 // GOR BRAWL CPU: a utility-based planner with a 9-level difficulty ladder (L1-L9). Pure sim-side (no DOM), deterministic (seeded rng on the bot record).
-// It never reads anything a player could not: opponent state is a delayed copy (`react` frames old, 30 -> 6 across the ladder: 0.5 s at L1, 0.1 s at L9) and its output is an ordinary
+// It never reads anything a player could not: opponent state is a delayed copy (`react` frames old, 30 -> 2 across the ladder: 0.5 s at L1, 0.03 s at L9) and its output is an ordinary
 // input mask (press bits are edge-only, see out()).
 //
 // Every behaviour is a per-tier feature flag in BOT_TIERS (no `lvl === n` literals in the logic):
@@ -8,6 +8,7 @@
 //   tech     probability of teching       air  short-hop / jump-in aerial approach   fh  full-hop approach   spec  uses specials (projectiles)
 //   punish   0 none, 1 only on clear stuns / knockdowns, 2 also punishes whiff endlag on reaction            edge  0 none, 1 ground ledge guard, 2 offstage edgeguard
 //   kc       kill-confirm: scores moves by a launch-arc KO test (1), plans kill percent (2)     ff  fast-fall      dd  dash-dance spacing      adapt  habit reading
+//   age      aged punish windows (L7; kc tiers always)   rd  roll / dodge landing read (L8+)
 //   rec      recovery reliability (1 = always makes it back when physically possible)    vary  seeded score noise so it does not spam one poke
 //
 // This file must not import smash-engine.js (the engine imports this one): geometry + the launch predictor come from smash-geom.js (BRAWL_API).
@@ -23,9 +24,9 @@ export const BOT_TIERS = [null,
   T(3, 20, 5,  0.40, 0.12, { shield: 0.55, grab: 1, dodge: 0,    di: 0, tech: 0,    air: 0,    fh: 0,   spec: 0, punish: 0, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 5 }),
   T(4, 16, 3,  0.55, 0.06, { shield: 0.7,  grab: 1, dodge: 0,    di: 1, tech: 0.5,  air: 0.35, fh: 0,   spec: 1, punish: 1, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 4 }),
   T(5, 12, 2,  0.70, 0.03, { shield: 0.8,  grab: 1, dodge: 0.3,  di: 1, tech: 0.8,  air: 0.5,  fh: 0,   spec: 1, punish: 1, edge: 0, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 3.5 }),
-  T(6, 8, 1,  0.80, 0.01, { shield: 0.88, grab: 1, dodge: 0.5,  di: 2, tech: 1,    air: 0.6,  fh: 0.2, spec: 1, punish: 2, edge: 1, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 3 }),
-  T(7, 6,  1,  0.90, 0,    { shield: 0.93, grab: 1, dodge: 0.6,  di: 2, tech: 1,    air: 0.7,  fh: 0.4, spec: 1, punish: 2, edge: 1, kc: 0, ff: 1, dd: 0, adapt: 0, rec: 1,    vary: 2.5 }),
-  T(8, 4,  1,  0.95, 0,    { shield: 0.96, grab: 1, dodge: 0.7,  di: 2, tech: 1,    air: 0.8,  fh: 0.5, spec: 1, punish: 2, edge: 2, kc: 1, ff: 1, dd: 0, adapt: 0, rec: 1,    vary: 2, pace: 9 }),
+  T(6, 9, 1,  0.80, 0.01, { shield: 0.88, grab: 1, dodge: 0.5,  di: 2, tech: 1,    air: 0.6,  fh: 0.2, spec: 1, punish: 2, edge: 1, kc: 0, ff: 0, dd: 0, adapt: 0, rec: 1,    vary: 3 }),
+  T(7, 4,  1,  0.90, 0,    { shield: 0.93, grab: 1, dodge: 0.7,  di: 2, tech: 1,    air: 0.7,  fh: 0.4, spec: 1, punish: 2, edge: 2, kc: 1, ff: 1, dd: 0, adapt: 0, rec: 1,    vary: 2.5, age: 1 }),      // L7 = L6 + offstage edge-guard excursions, aged punish windows (a whiffed smash is punished at the right frame), kill-confirm
+  T(8, 3,  1,  0.95, 0,    { shield: 0.96, grab: 1, dodge: 0.7,  di: 2, tech: 1,    air: 0.8,  fh: 0.5, spec: 1, punish: 2, edge: 2, kc: 2, ff: 1, dd: 1, adapt: 1, rd: 1, rec: 1,    vary: 2, pace: 9 }),      // L8 = L7 + shield-habit grabs (adapt), roll / dodge landing reads (rd), dash-dance spacing, planned kill percent
   T(9, 2,  1,  1.0,  0,    { shield: 0.98, grab: 1, dodge: 0.75, di: 2, tech: 1,    air: 0.85, fh: 0.6, spec: 1, punish: 2, edge: 2, kc: 2, ff: 1, dd: 1, adapt: 1, rec: 1,    vary: 1.5, pace: 6 })];
 export const BOT_LABELS = ['', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9'];
 
@@ -119,7 +120,7 @@ function vulnOf(E) {
   return -1;
 }
 // the snapshot is `react` frames old, so the window it reports has already shrunk by that much: L8+ (kc) counts the age off (no commit that lands in the foe's recovery), lower tiers keep the stale number
-function vuAged(E, tr) { const v = vulnOf(E); if (v < 0 || !tr.kc) return v; const a = v - (tr.react - 1); return a < 0 ? -1 : a; }
+function vuAged(E, tr) { const v = vulnOf(E); if (v < 0 || !(tr.kc || tr.age)) return v; const a = v - (tr.react - 1); return a < 0 ? -1 : a; }
 // does vulnerability kind count for a tier? punish 1 = clear stuns only (not whiff endlag, not shield-stun)
 function vulnOk(tr, E) { if (tr.punish >= 2) return true; if (!tr.punish) return false; const s = E.state; return s === 'stun' || s === 'down' || s === 'egg' || s === 'sleep' || s === 'held' || s === 'land' || s === 'hit'; }
 
@@ -290,6 +291,12 @@ function botCore(S, f) {
   }
   if (thr >= 0 && thr <= 10 && !grounded && f.adUsed === 0 && tr.dodge > 0 && roll < tr.dodge * 0.7) return out(b, 0, SHD);
 
+  // 1b. roll / dodge read (tier `rd`, L8+): the foe is invulnerable for now but its landing spot is known (velocity x frames left): stand there instead of chasing the start point, so the endlag punish below is already in range
+  if (tr.rd && grounded && st !== 'attack' && (E.state === 'roll' || E.state === 'dodge') && ad < 170 && Math.abs(dy) < 50) {
+    const tx = E.x + E.vx * Math.max(0, (E.state === 'roll' ? 28 : 24) - E.st), gx = tx - f.x - (dirT * Math.min(I.best * 0.7, ad));
+    if (Math.abs(gx) > 8) { b.keepHold = dm(gx); return out(b, dm(gx) * (Math.abs(f.x - cx) > half - 12 && f.x * gx > 0 ? 0 : 1), 0); }
+    return out(b, 0, 0);
+  }
   // 2. punish: opponent stuck for `vu` frames
   if (vu >= 0 && st !== 'attack' && ad < 130 && Math.abs(dy) < 70 && vulnOk(tr, E)) {
     const choice = pickPunish(S, I, f, live, E, ad, dy, vu, tr, P, R_, b, dirT);
