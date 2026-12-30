@@ -26,7 +26,7 @@
       "path": "universe/archive/_index.md",
       "route": "/archive",
       "depth": 1,
-      "children": 4,
+      "children": 2,
       "downloads": [],
       "links": [],
       "tags": [
@@ -511,61 +511,6 @@
       ],
       "updated": "2026-09-30",
       "order": 11
-    },
-    {
-      "id": "emgor.archive.4-i-gor",
-      "title": "4-i-Gor",
-      "blurb": "Teensy 4.0 quad-in / quad-out USB audio interface with MIDI",
-      "parent": "emgor.archive",
-      "path": "universe/archive/4-i-gor/_index.md",
-      "route": "/archive/4-i-gor",
-      "depth": 2,
-      "children": 0,
-      "downloads": [
-        {
-          "name": "4-i-gor.ino",
-          "url": "universe/archive/4-i-gor/files/4-i-gor.ino"
-        },
-        {
-          "name": "4-i-gor-pcb.md",
-          "url": "universe/archive/4-i-gor/files/4-i-gor-pcb.md"
-        }
-      ],
-      "links": [],
-      "tags": [
-        "audio-interface",
-        "teensy",
-        "i2s",
-        "midi",
-        "pcb"
-      ],
-      "updated": "2026-04-07"
-    },
-    {
-      "id": "emgor.archive.speak",
-      "title": "SPEAK — neptr's voice",
-      "blurb": "Speak-&-Spell singing synth + a fully offline AI companion on a Pi",
-      "parent": "emgor.archive",
-      "path": "universe/archive/speak/_index.md",
-      "route": "/archive/speak",
-      "depth": 2,
-      "children": 0,
-      "downloads": [
-        {
-          "name": "persona.md",
-          "url": "universe/archive/speak/files/persona.md"
-        }
-      ],
-      "links": [],
-      "tags": [
-        "speech-synthesis",
-        "lpc",
-        "tms5100",
-        "llm",
-        "offline-ai",
-        "raspberry-pi"
-      ],
-      "updated": "2026-07-28"
     },
     {
       "id": "emgor.gorcave",

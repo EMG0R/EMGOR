@@ -1,11 +1,11 @@
 // P04: ship RANGE tiers (gorCoin sink that opens the galaxy). Pure: no DOM, no engine. Range unit = world L (ship length), measured between planet anchors.
 // Calibrated on galaxy.json with the pilot layout (js/galaxy-layout.js, PILOT_PLANET_SCALE {4,3}, T0 vibration), distances from metagor (the starter planet):
-//   starter system (generative-pieces + its 4 moons) max pair 8,273 L -> tier 0 = 10,000
-//   archive cluster (m4l, speak, 4-i-gor ...)  <= 52,580 L -> tier 1 = 60,000
+//   starter system (generative-pieces + its 4 moons) max pair 10,262 L (50-node galaxy, 2026-12-31) -> tier 0 = 12,000
+//   2023 PORTFOLIO cluster (plugins, generative pieces)  <= 52,580 L -> tier 1 = 60,000
 //   gorcave 226,691 L, web-synth family <= 392,606 L        -> tier 2 = 400,000
 //   whole galaxy, max pair 703,257 L                          -> tier 3 = 720,000
 export const RANGE_TIERS = [
-  { tier: 0, range: 10000 },
+  { tier: 0, range: 12000 },
   { tier: 1, cost: 200, range: 60000 },
   { tier: 2, cost: 600, range: 400000 },
   { tier: 3, cost: 1500, range: 720000 },
